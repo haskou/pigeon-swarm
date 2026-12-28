@@ -17,6 +17,7 @@ use crate::model::first_run::{
 };
 use crate::model::shell::strings::nodes::UNREADABLE;
 use crate::model::shell::strings::password::UNSURE;
+use crate::port::chat::ContactName;
 use crate::port::doubles::{Call, Script, account_number, saved_node};
 use crate::port::first_run::{
     AccountNode, IdOrigin, MemorySize, NodeEntry, NodeRefusal, OpenAppFault, OpenStop, Tier,
@@ -27,9 +28,11 @@ use crate::screens::first_run::forms;
 use crate::screens::first_run::handlers::Control;
 use crate::screens::first_run::unlock::{STATUS_ID, UNLOCKING_BODY_ID};
 use crate::test_probes::{
-    asking_in_dialog, catalogue, declarations, english, escaped, key_press, rule_body,
+    asking_in_dialog, assert_stranger_name_shows_text, catalogue, declarations, english, escaped,
+    key_press, rule_body,
 };
 use crate::text::first_run as keys;
+use crate::text::names::cut_name;
 use crate::text::{Language, Texts};
 
 /// What the derivation needs and what is free, in a test. Not the sample
@@ -530,6 +533,7 @@ fn the_button_of_the_gate_stands_over_everything_that_may_need_a_scroll() {
     let after_a_lock = Session::new().locked_set(LockNote {
         draft_dropped: true,
         send_unanswered: true,
+        name: Some(ContactName::chosen("W".repeat(32))),
         ..LockNote::default()
     });
     for language in [Language::ENGLISH, Language::SPANISH] {
@@ -584,6 +588,90 @@ fn the_button_of_the_gate_stands_over_everything_that_may_need_a_scroll() {
 fn takes_the_place_of_the_logo(html: &str) -> bool {
     let (_, content) = status(html).split_once('>').expect("the region");
     content.starts_with("<div class=\"note ")
+}
+
+/// The own display name of the account that was locked.
+const LOCKED: &str = "Samantha Rivera";
+
+/// A session after a lock of the account named `name`.
+fn after_the_lock_of(name: &str) -> Session {
+    Session::new().locked_set(LockNote {
+        name: Some(ContactName::chosen(cut_name(name))),
+        ..LockNote::default()
+    })
+}
+
+#[test]
+fn the_name_stands_wherever_the_password_is_asked_after_a_lock_and_nowhere_else() {
+    for (language, words) in [
+        (Language::ENGLISH, "Account that was open"),
+        (Language::SPANISH, "Cuenta que estaba abierta"),
+    ] {
+        let mut asking = 0;
+        for state in states() {
+            let page = |session| {
+                let script = Script::all_good();
+                Run::in_language(gate(None, state), session, script, catalogue().0, language).html()
+            };
+            let html = page(after_the_lock_of(LOCKED));
+            let asks = password_form(&html).is_some();
+            asking += usize::from(asks);
+            assert_eq!(html.contains(words), asks, "{state:?}: {html}");
+            assert_eq!(html.contains(LOCKED), asks, "{state:?}: {html}");
+            // The start of the app, and a lock that kept no name.
+            for session in [
+                Session::new(),
+                Session::new().locked_set(LockNote::default()),
+            ] {
+                assert!(!page(session).contains(words), "{state:?}");
+            }
+        }
+        // The control: some states ask and some do not.
+        assert!(asking > 0 && asking < states().len());
+    }
+}
+
+#[test]
+fn the_name_stands_once_in_an_element_of_its_own_under_the_title() {
+    for state in states() {
+        let html = Run::at(gate(None, state), after_the_lock_of(LOCKED)).html();
+        if password_form(&html).is_none() {
+            continue;
+        }
+        let drawn = format!("<p class=\"unlock-account-name\"><bdi>{LOCKED}</bdi></p>");
+        assert_eq!(html.matches(&drawn).count(), 1, "{state:?}: {html}");
+        assert_eq!(html.matches(LOCKED).count(), 1, "{state:?}: {html}");
+        let at = html.find(LOCKED).expect("counted");
+        let title = html.find("</h1>").expect("the title");
+        let region = html
+            .find(&format!("id=\"{STATUS_ID}\""))
+            .expect("the region");
+        let form = html.find("<form").expect("the form");
+        assert!(
+            title < at && at < region && region < form,
+            "{state:?}: {html}"
+        );
+    }
+}
+
+#[test]
+fn a_name_with_markup_or_direction_controls_is_drawn_as_text_and_cut() {
+    let form = || gate(None, UnlockState::Form { problem: None });
+    assert_stranger_name_shows_text(|name| Run::at(form(), after_the_lock_of(name)).html());
+    for (name, drawn) in [
+        ("Sam\u{2028}Rivera".to_owned(), "Sam Rivera".to_owned()),
+        ("a".repeat(200), format!("{}…", "a".repeat(31))),
+    ] {
+        let html = Run::at(form(), after_the_lock_of(&name)).html();
+        assert!(html.contains(&format!("<bdi>{drawn}</bdi>")), "{html}");
+    }
+    let sheet = sheet();
+    let body = rule_body(&sheet, ".unlock-account-name").expect("the rule of the name");
+    assert!(
+        declarations(&body)
+            .iter()
+            .any(|one| one == "overflow-wrap: anywhere")
+    );
 }
 
 #[test]
@@ -644,9 +732,10 @@ fn the_note_of_a_lock_says_what_became_of_a_draft_and_of_a_send_without_an_answe
                 draft_dropped: row & 2 != 0,
                 send_unanswered: row & 1 != 0,
                 password: PasswordDoubt::Settled,
+                name: None,
             };
             let gate = gate(None, UnlockState::Form { problem: None });
-            let session = Session::new().locked_set(note);
+            let session = Session::new().locked_set(note.clone());
             let script = Script::all_good();
             let html = Run::in_language(gate, session, script, catalogue().0, language).html();
             let region = above_the_form(&html);
@@ -2023,6 +2112,7 @@ fn after_a_lock_its_note_comes_first_and_another_key_store_has_the_next_screen_a
         draft_dropped: true,
         send_unanswered: true,
         password: PasswordDoubt::Settled,
+        name: None,
     };
     let of_the_lock = [
         keys::unlock::REMOVED_TITLE,

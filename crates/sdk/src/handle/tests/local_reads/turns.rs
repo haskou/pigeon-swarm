@@ -17,7 +17,7 @@ use super::{
 use crate::{
     Messenger, OwnProfile,
     handle::{
-        LocalContactName, MAX_QUEUE_DEPTH,
+        LocalName, MAX_QUEUE_DEPTH,
         command::{Command, Reply},
         interrupts::{Care, Interrupts},
         lifecycle::lifecycle,
@@ -72,7 +72,7 @@ async fn one_waiting_read_runs_after_each_of_the_commands_that_follow_one_anothe
         let (reply, answer) = Reply::<()>::channel();
         let command = Command::SetContactLocalName {
             account: Slot::new(bob_id()),
-            name: Slot::new(Some(LocalContactName::new(name).unwrap())),
+            name: Slot::new(Some(LocalName::new(name).unwrap())),
             reply,
         };
         writes.try_send(command).ok().unwrap();

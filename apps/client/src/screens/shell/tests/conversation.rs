@@ -599,14 +599,37 @@ fn show_older_messages_reads_the_page_before_the_oldest_message_read() {
 }
 
 #[test]
+fn a_message_that_was_not_sent_and_one_in_doubt_stand_apart_in_the_chat() {
+    let states = [Delivery::NotDelivered, Delivery::Unconfirmed(None)];
+    for (language, not_sent, in_doubt) in [
+        (
+            Language::ENGLISH,
+            "This message couldn’t be sent.",
+            "No confirmation so far. This person may have it.",
+        ),
+        (
+            Language::SPANISH,
+            "No se pudo enviar este mensaje.",
+            "Sin confirmación por ahora. Puede que esta persona lo tenga.",
+        ),
+    ] {
+        let shell = own_messages(ada(Trust::NotVerified), &states);
+        let html = Run::speaking(shell, language).html();
+        let places = ["first", not_sent, "second", in_doubt].map(|part| html.find(part));
+        assert!(places.iter().all(Option::is_some), "{places:?}: {html}");
+        assert!(places.is_sorted(), "{places:?}: {html}");
+        for line in [not_sent, in_doubt] {
+            assert_eq!(html.matches(line).count(), 1, "{line}: {html}");
+        }
+    }
+}
+
+#[test]
 fn the_delivery_line_shows_waiting_not_delivered_and_sent_with_no_label() {
     let run = Run::at(three_sends());
     let html = run.html();
     assert!(html.contains(&say(chat::WAITING)), "{html}");
-    assert!(
-        html.contains("Not delivered. This person may not have it."),
-        "{html}"
-    );
+    let failed = "This message couldn’t be sent.";
     assert!(run.page.shows_id(&retry_form(at(1))), "{html}");
     assert!(!run.page.shows_id(&retry_form(at(0))), "{html}");
     assert!(html.contains(">Sent<"), "{html}");
@@ -617,7 +640,7 @@ fn the_delivery_line_shows_waiting_not_delivered_and_sent_with_no_label() {
         "first",
         &say(chat::WAITING),
         "second",
-        "Not delivered",
+        failed,
         "third",
         ">Sent<",
     ];

@@ -112,6 +112,7 @@ fn alert_row(new: Option<RowNew>) -> String {
         let alert = RowState {
             icon: IconName::Alert,
             words: msg("Look here"),
+            also: None,
             tone: RowTone::Warn,
         };
         rsx! {

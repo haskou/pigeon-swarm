@@ -68,7 +68,8 @@ impl Handle {
 
     /// The rows of the devices of the own account, one per device key that the held own list or
     /// the observed set shows, in ascending key order: [`Profile::own_device_rows`]. The state of
-    /// each row is decided there, never by the caller. Nothing is read from the network, and a
+    /// each row is decided there, never by the caller. A row carries the name the user gave the
+    /// device ([`Handle::set_own_device_local_name`]). Nothing is read from the network, and a
     /// profile that holds no own list has no rows.
     ///
     /// [`Profile::own_device_rows`]: crate::Profile::own_device_rows

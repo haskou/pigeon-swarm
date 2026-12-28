@@ -92,8 +92,15 @@ pub(super) fn cancel(shell: &Shell) -> Step {
     }
 }
 
-/// "Save", with the text as typed. The spaces around it are not part of the
-/// alias.
+/// The name in the text `typed`, or `None` when nothing is in it: the spaces
+/// around a name are not part of it. The one rule of a typed local name before
+/// the account library checks it, for a contact and for an own device.
+pub(super) fn trimmed(typed: &LocalNameText) -> Option<LocalNameText> {
+    let name = typed.as_text().trim();
+    (!name.is_empty()).then(|| LocalNameText::new(name.to_owned()))
+}
+
+/// "Save", with the text as typed.
 pub(super) fn submit(shell: &Shell, typed: &LocalNameText) -> Step {
     let Some(Alias::Asking { with, .. }) = &shell.alias else {
         return Err(if matches!(shell.alias, Some(Alias::Saving { .. })) {
@@ -102,15 +109,14 @@ pub(super) fn submit(shell: &Shell, typed: &LocalNameText) -> Step {
             Refusal::Unexpected
         });
     };
-    let name = typed.as_text().trim();
     let mut next = shell.clone();
-    if name.is_empty() {
+    let Some(name) = trimmed(typed) else {
         next.alias = Some(Alias::Asking {
             with: with.clone(),
             fault: Some(AliasFault::Empty),
         });
         return Ok((next, ShellEffect::None));
-    }
+    };
     let op = next.take_op();
     next.alias = Some(Alias::Saving {
         with: with.clone(),
@@ -121,7 +127,7 @@ pub(super) fn submit(shell: &Shell, typed: &LocalNameText) -> Step {
         ShellEffect::SetAlias {
             op,
             with: with.account,
-            name: LocalNameText::new(name.to_owned()),
+            name,
         },
     ))
 }

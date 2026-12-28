@@ -251,10 +251,7 @@ fn row_of(
     let stored = transaction
         .get(&names::message_name_of(&head.account, head.newest_index))?
         .ok_or(HistoryError::HistoryDamaged)?;
-    let local_name = match local_names::load_in(transaction, &account) {
-        Err(StoreError::Contact(ContactError::LocalNameMalformed)) => None,
-        read => read?,
-    };
+    let local_name = local_names::shown(local_names::load_in(transaction, &account))?;
     let trust = match correspondents::trust::load_in(transaction, &account) {
         Err(StoreError::Contact(ContactError::TrustMalformed)) => None,
         read => Some(read?),

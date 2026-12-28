@@ -914,12 +914,13 @@ input {
 
 /* Something new stands low in a box that scrolls. While a node is asked, the text
    comes in above the buttons and moves them down, out of a low window. A question
-   or a comparison that is refused says why under its long text. So the box that
+   or a comparison that is refused says why under its long text, and a row of a
+   page says it under its buttons. So the box that
    scrolls snaps to the end of the buttons, or of the reason with its form: that
    part is in sight. It asks for it for a moment only, and after it the person
    scrolls as before. */
 .window:has(.node-asking),
-.settings-main:has(.node-asking),
+.settings-main:has(.node-asking, .asked-again),
 .dialog-layer:has(.node-asking, .asked-again),
 .dialog.scrolls .dialog-body:has(.node-asking, .asked-again) {
   scroll-padding-bottom: 8px;
@@ -1128,6 +1129,27 @@ input {
   display: flex;
   justify-content: center;
   width: 100%;
+}
+
+/* The account that a lock closed: a line of the app, and the own display name
+   under it, which can have no space to break at. */
+.unlock-account {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  text-align: center;
+}
+
+.unlock-account-words {
+  font: var(--type-support);
+  color: var(--text-2);
+}
+
+.unlock-account-name {
+  font: var(--type-support-strong);
+  color: var(--text-1);
+  overflow-wrap: anywhere;
 }
 
 /* The status region of the unlock gate: the words of its state, at the same
@@ -2804,7 +2826,7 @@ input {
   color: var(--text-3);
 }
 
-/* Not delivered: the alert, the words and "Try again" in one row. */
+/* Not sent: the alert, the words and "Try again" in one row. */
 .delivery.failed {
   gap: 8px;
   color: var(--danger);
@@ -3420,6 +3442,15 @@ input {
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
+}
+
+.device-who {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .device-fingerprint {

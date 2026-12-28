@@ -14,6 +14,7 @@ mod contacts;
 mod conversation;
 mod cut;
 mod delivery;
+mod device_name;
 mod devices;
 mod dialog;
 mod end;

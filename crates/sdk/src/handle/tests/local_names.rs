@@ -12,14 +12,14 @@ use super::{
 };
 use crate::{
     error::{SdkError, StoreCause},
-    handle::{ContactListPage, ContactListPageSize, Handle, HandleError, LocalContactName},
+    handle::{ContactListPage, ContactListPageSize, Handle, HandleError, LocalName},
     identifiers::AccountId,
     test_profile_net::Peer,
 };
 use pigeon_store::error::{ContactError, StoreError};
 
-fn local(text: &str) -> LocalContactName {
-    LocalContactName::new(text).unwrap()
+fn local(text: &str) -> LocalName {
+    LocalName::new(text).unwrap()
 }
 
 async fn page(handle: &Handle) -> ContactListPage {

@@ -56,7 +56,7 @@ requests-keys-title = The key of this account may have been stolen or broken
 requests-keys-text = Talk to the sender outside Pigeon Swarm, for example on a call you trust, and compare the number before you accept.
 requests-keys-wait = You can accept once the numbers match.
 requests-accept = Accept
-requests-accept-hint = If you accept, this person can write to you and is added to your contacts. You cannot undo this.
+requests-accept-hint = Accepting adds this person to your contacts and lets them message you. You can’t undo this decision.
 requests-delete = Delete
 requests-delete-hint = Deleting removes the request and what this device kept of it. We do not tell the person. They can write again, and a new request may appear.
 requests-gone-title = This request is no longer in the list.
@@ -76,7 +76,7 @@ requests-compare-nothing-text = The key of this account is not marked as changed
 ## Accepting a request
 
 requests-accept-title = Accept this request?
-requests-accept-body = The sender is not confirmed. If you accept, this person can write to you and is added to your contacts. You cannot undo this.
+requests-accept-body = It’s not confirmed who sent this request. Accepting adds them to your contacts and lets them message you. You can’t undo this decision.
 requests-accept-confirm = Accept and add
 requests-accepting = Accepting the request…
 requests-accepted = Added to your contacts. Their messages are now in the chat.

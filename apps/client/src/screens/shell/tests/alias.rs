@@ -5,7 +5,7 @@
 
 use super::details::details;
 use super::{Run, changed, held, open_with, say};
-use crate::model::shell::strings::alias::{AliasPlaced, alias_fault, remove_fault};
+use crate::model::shell::strings::alias::{NamePlaced, alias_fault, remove_fault};
 use crate::model::shell::{Alias, Check, Details, Main, Number, Op, Shell, Subject, Unalias};
 use crate::port::chat::{AliasFault, ContactLine, ContactName, ContactPage, LocalNameText, Trust};
 use crate::port::doubles::chat::{ChatCall, ChatScript, account_number, contact, key, me};
@@ -254,7 +254,7 @@ fn a_text_with_nothing_in_it_makes_no_call_and_says_why_under_the_field() {
     assert!(save(&mut run, "   "));
     assert!(saved_aliases(&run).is_empty(), "nothing is saved");
     let html = run.html();
-    let AliasPlaced::Help(help) = alias_fault(AliasFault::Empty) else {
+    let NamePlaced::Help(help) = alias_fault(AliasFault::Empty) else {
         panic!("a help line");
     };
     assert!(html.contains(&escaped(&say(help))), "{html}");
@@ -273,11 +273,11 @@ fn a_failed_save_stays_on_the_dialog_with_its_own_reason_and_both_buttons() {
         assert!(save(&mut run, "Mum"));
         let html = run.html();
         match alias_fault(fault) {
-            AliasPlaced::Help(help) => {
+            NamePlaced::Help(help) => {
                 assert!(html.contains(&escaped(&say(help))), "{fault:?}: {html}");
                 assert!(html.contains("field error"), "{fault:?}: {html}");
             }
-            AliasPlaced::Note(notice) => {
+            NamePlaced::Note(notice) => {
                 assert!(
                     html.contains(&escaped(&say(notice.text))),
                     "{fault:?}: {html}"
@@ -306,8 +306,8 @@ fn the_reasons_say_different_things() {
     let mut said = Vec::new();
     for fault in FAULTS {
         let words = match alias_fault(fault) {
-            AliasPlaced::Help(help) => say(help),
-            AliasPlaced::Note(notice) => format!("{} {}", say(notice.title), say(notice.text)),
+            NamePlaced::Help(help) => say(help),
+            NamePlaced::Note(notice) => format!("{} {}", say(notice.title), say(notice.text)),
         };
         said.push(words);
     }

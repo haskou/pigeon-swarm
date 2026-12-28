@@ -262,6 +262,11 @@ async fn settings_answer(
             op,
             answer: backend.own_devices().await,
         }),
+        ShellEffect::NameOwnDevice { op, device, name } => Ok(PortAnswer::OwnDeviceNamed {
+            op,
+            answer: backend.name_own_device(device, name.clone()).await,
+            name,
+        }),
         ShellEffect::LoadProfile { op } => Ok(PortAnswer::ProfileLoaded {
             op,
             answer: backend.own_profile().await,
@@ -506,6 +511,7 @@ async fn talk_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
         | ShellEffect::LoadSpace { .. }
         | ShellEffect::SetKeep { .. }
         | ShellEffect::LoadDevices { .. }
+        | ShellEffect::NameOwnDevice { .. }
         | ShellEffect::LoadProfile { .. }
         | ShellEffect::PublishProfile { .. }
         | ShellEffect::LoadUsername { .. }

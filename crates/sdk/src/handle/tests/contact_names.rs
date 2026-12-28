@@ -20,7 +20,7 @@ use crate::{
     Profile,
     handle::{
         ContactListPageSize, ContactNameChange, ContactNameChanges, ContactRow, Handle,
-        HandleError, LocalContactName, MessageRequestPageSize, OutgoingText,
+        HandleError, LocalName, MessageRequestPageSize, OutgoingText,
     },
     linking_code::CheckCode,
     profile::username::AccountHandle,
@@ -175,7 +175,7 @@ async fn a_name_that_the_user_sets_and_removes_is_told_each_time() {
         let mut changes = started(&handle).await;
 
         handle
-            .set_contact_local_name(&bob, LocalContactName::new("Bobby").unwrap())
+            .set_contact_local_name(&bob, LocalName::new("Bobby").unwrap())
             .await
             .unwrap();
         let set = next_or_quiet(&mut changes).await;
@@ -393,10 +393,7 @@ async fn a_reader_that_fell_behind_is_told_to_read_every_name_and_then_only_what
 
         for number in 0..=64 {
             handle
-                .set_contact_local_name(
-                    &bob,
-                    LocalContactName::new(&format!("Bob {number}")).unwrap(),
-                )
+                .set_contact_local_name(&bob, LocalName::new(&format!("Bob {number}")).unwrap())
                 .await
                 .unwrap();
         }

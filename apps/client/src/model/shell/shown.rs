@@ -78,10 +78,15 @@ impl Shell {
     /// chats cannot be read, nor while the chat is being marked.
     #[must_use]
     pub fn unread(&self, with: AccountKey) -> u64 {
+        self.unread_of(with, self.chats.unread(with))
+    }
+
+    /// The same for a chat whose number `read` is at hand.
+    pub(super) fn unread_of(&self, with: AccountKey, read: u64) -> u64 {
         if self.chats.fault.is_some() || self.marks.covers(with) {
             0
         } else {
-            self.chats.unread(with)
+            read
         }
     }
 

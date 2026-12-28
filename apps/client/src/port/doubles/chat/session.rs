@@ -4,9 +4,9 @@
 use super::{ChatCall, ChatDouble, Waits};
 use crate::port::account_at::AccountAt;
 use crate::port::chat::{
-    CardFault, CardText, ChatEvent, PortFuture, SessionPort, StartFault, StartReport,
+    CardFault, CardText, ChatEvent, LocalNameText, PortFuture, SessionPort, StartFault, StartReport,
 };
-use crate::port::devices::{DevicesFault, OwnDevices};
+use crate::port::devices::{DeviceNameFault, DevicesFault, OwnDeviceId, OwnDevices};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 use crate::port::paper::{PaperCopy, PaperFault};
 use crate::port::password::{BrokenRule, ChangeFault, PasswordChanged, PasswordRules};
@@ -51,6 +51,16 @@ impl SessionPort for ChatDouble {
     fn own_devices(&self) -> PortFuture<Result<OwnDevices, DevicesFault>> {
         self.record(ChatCall::OwnDevices);
         let answer = self.script.borrow().devices.clone();
+        Box::pin(std::future::ready(answer))
+    }
+
+    fn name_own_device(
+        &self,
+        device: OwnDeviceId,
+        name: Option<LocalNameText>,
+    ) -> PortFuture<Result<(), DeviceNameFault>> {
+        self.record(ChatCall::NameOwnDevice(device, name));
+        let answer = self.script.borrow().device_name;
         Box::pin(std::future::ready(answer))
     }
 

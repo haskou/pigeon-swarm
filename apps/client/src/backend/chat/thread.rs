@@ -48,7 +48,7 @@ use crate::port::chat::{
     TypedNumber,
 };
 use crate::port::deletion::DeletionFault;
-use crate::port::devices::{DevicesFault, OwnDevices};
+use crate::port::devices::{DeviceNameFault, DevicesFault, OwnDeviceId, OwnDevices};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 use crate::port::paper::{PaperCopy, PaperFault};
 use crate::port::password::{ChangeFault, PasswordChanged};
@@ -125,6 +125,12 @@ pub(super) enum ChatCommand {
     SetKeep(Option<KeepNewest>, Reply<Result<(), KeepFault>>),
     /// The port call `own_devices`.
     OwnDevices(Reply<Result<OwnDevices, DevicesFault>>),
+    /// The port call `name_own_device`.
+    NameOwnDevice(
+        OwnDeviceId,
+        Option<LocalNameText>,
+        Reply<Result<(), DeviceNameFault>>,
+    ),
     /// A port call about the own account.
     Own(OwnCommand),
     /// The port call `contact_profile`.
@@ -249,6 +255,7 @@ impl ChatCommand {
             | Self::HistorySpace(_)
             | Self::SetKeep(..)
             | Self::OwnDevices(_)
+            | Self::NameOwnDevice(..)
             | Self::Own(_)
             | Self::ContactProfile(..)
             | Self::KnownNames(_)
@@ -386,6 +393,11 @@ pub(super) async fn serve_one(shared: &SharedState, command: ChatCommand) -> Ser
         ChatCommand::OwnDevices(reply) => spawn(shared, reply, |state| async move {
             devices::own_devices(&state).await
         }),
+        ChatCommand::NameOwnDevice(device, name, reply) => {
+            spawn(shared, reply, |state| async move {
+                devices::name_own_device(&state, device, name.as_ref()).await
+            });
+        }
         ChatCommand::Own(command) => serve_own(shared, command),
         ChatCommand::ContactProfile(key, reply) => spawn(shared, reply, |state| async move {
             profile::contact_profile(&state, key).await

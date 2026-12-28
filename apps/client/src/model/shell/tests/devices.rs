@@ -36,13 +36,13 @@ fn settings_over(mut shell: Shell) -> Shell {
 }
 
 /// The press that opens the page of `page`.
-fn page_press(page: Page) -> ShellEvent {
+pub(super) fn page_press(page: Page) -> ShellEvent {
     user(UserEvent::SettingsPagePressed(page))
 }
 
 /// The operation of the read that `effect` asks for.
 #[track_caller]
-fn op_of(effect: &ShellEffect) -> Op {
+pub(super) fn op_of(effect: &ShellEffect) -> Op {
     let ShellEffect::LoadDevices { op } = effect else {
         panic!("no read of the devices in {effect:?}");
     };
@@ -57,7 +57,7 @@ fn devices_page() -> (Shell, Op) {
 }
 
 /// The Devices page after the read answered `answer`.
-fn answered(answer: Result<Vec<DeviceRow>, DevicesFault>) -> Shell {
+pub(super) fn answered(answer: Result<Vec<DeviceRow>, DevicesFault>) -> Shell {
     let (mut shell, op) = devices_page();
     moved(&mut shell, answer_event(op, answer));
     shell
@@ -72,7 +72,7 @@ const fn shown(rows: Vec<DeviceRow>) -> DevicesPage {
 }
 
 /// The answer of the read `op`.
-fn loaded_event(op: Op, rows: Vec<DeviceRow>) -> ShellEvent {
+pub(super) fn loaded_event(op: Op, rows: Vec<DeviceRow>) -> ShellEvent {
     answer_event(op, Ok(rows))
 }
 
@@ -364,8 +364,9 @@ fn only_two_or_more_active_devices_are_several() {
     for (rows, several) in cases {
         let (mut shell, op) = opened_chat(listed(), 1);
         assert!(!shell.active_devices.several());
-        moved(&mut shell, answer_event(op, Ok(rows.clone())));
-        assert_eq!(shell.active_devices.several(), several, "{rows:?}");
+        let states: Vec<DeviceState> = rows.iter().map(|row| row.state).collect();
+        moved(&mut shell, answer_event(op, Ok(rows)));
+        assert_eq!(shell.active_devices.several(), several, "{states:?}");
         // The read was for the conversation: the page of the settings waits
         // for nothing and shows nothing.
         assert_eq!(shell.devices, DevicesPage::Closed);

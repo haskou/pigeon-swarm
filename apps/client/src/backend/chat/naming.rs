@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The call of the chat port that gives a contact a name only this device
-//! keeps.
+//! keeps, and the one check of a typed name ([`checked`]), which the names of
+//! the own devices take too.
 //!
 //! The account library checks the text (1 to 128 bytes, no control
 //! character) and stores it in the profile file; it is never published or
@@ -8,19 +9,19 @@
 //! nothing is no name, the same rule a name the contact chose follows.
 
 use pigeon_sdk::error::SdkError;
-use pigeon_sdk::{AccountId, Handle, HandleError, LocalContactName, LocalContactNameError};
+use pigeon_sdk::{AccountId, Handle, HandleError, LocalName, LocalNameError};
 
 use super::session::SharedState;
-use crate::port::chat::{AccountKey, AliasFault, LocalNameText};
+use crate::port::chat::{AccountKey, AliasFault, LocalNameText, NameFault};
 use crate::text::names::first_visible;
 
 /// Why a text is no name.
-pub(super) const fn name_fault(error: LocalContactNameError) -> AliasFault {
+const fn name_fault(error: LocalNameError) -> NameFault {
     match error {
-        LocalContactNameError::Empty => AliasFault::Empty,
-        LocalContactNameError::TooLong => AliasFault::TooLong,
-        LocalContactNameError::ControlCharacter => AliasFault::ControlCharacter,
-        _ => AliasFault::Unclassified,
+        LocalNameError::Empty => NameFault::Empty,
+        LocalNameError::TooLong => NameFault::TooLong,
+        LocalNameError::ControlCharacter => NameFault::ControlCharacter,
+        _ => NameFault::Unclassified,
     }
 }
 
@@ -36,10 +37,10 @@ pub(super) const fn alias_fault(error: &HandleError) -> AliasFault {
 
 /// The checked name for `text`, or why it is none. The library's rule runs
 /// first, so a text it refuses is refused with its own reason.
-pub(super) fn checked(text: &LocalNameText) -> Result<LocalContactName, AliasFault> {
-    let name = LocalContactName::new(text.as_text()).map_err(name_fault)?;
+pub(super) fn checked(text: &LocalNameText) -> Result<LocalName, NameFault> {
+    let name = LocalName::new(text.as_text()).map_err(name_fault)?;
     if first_visible(name.as_str()).is_none() {
-        return Err(AliasFault::Empty);
+        return Err(NameFault::Empty);
     }
     Ok(name)
 }

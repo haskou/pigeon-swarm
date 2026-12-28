@@ -150,20 +150,52 @@ fn a_lost_copy_a_node_can_have_had_is_unconfirmed_and_a_reason_shows_only_when_a
 }
 
 #[test]
+fn every_way_to_not_delivered_is_one_where_no_copy_left() {
+    for never in [REMOVED_KEPT, ENDED_KEPT] {
+        // Alone, for every device, and beside a device nothing was made for.
+        for (devices, copies) in [(1, vec![never]), (2, vec![never, never]), (2, vec![never])] {
+            let state = fold(devices, &copies, Trust::NotVerified);
+            assert_eq!(state, Delivery::NotDelivered, "{devices} {copies:?}");
+        }
+        // One copy that any node can have had, or that nobody knows of, ends it.
+        for other in [
+            WAITS,
+            TAKEN,
+            UNANSWERED,
+            LOST,
+            GONE,
+            UNACKNOWLEDGED,
+            REVOKED,
+            NOT_ACTIVE,
+            REMOVED_QUEUED,
+            ENDED_QUEUED,
+        ] {
+            for copies in [[never, other], [other, never]] {
+                assert_ne!(of(&copies), Delivery::NotDelivered, "{copies:?}");
+            }
+            assert_ne!(of(&[other]), Delivery::NotDelivered, "{other:?}");
+        }
+    }
+    let both = [REMOVED_KEPT, ENDED_KEPT];
+    assert_eq!(of(&both), Delivery::NotDelivered);
+}
+
+#[test]
 fn only_a_message_no_node_can_have_had_is_called_not_delivered() {
     const NO_CONFIRMATION: [&str; 2] = [
         "No confirmation so far. This person may have it.",
         "Sin confirmación por ahora. Puede que esta persona lo tenga.",
     ];
     const NOT_DELIVERED: [&str; 2] = [
-        "Not delivered. This person may not have it.",
-        "No entregado. Puede que esta persona no lo tenga.",
+        "This message couldn’t be sent.",
+        "No se pudo enviar este mensaje.",
     ];
     for (copies, said, loudness) in [
         // Nobody confirmed it.
         (&[UNACKNOWLEDGED][..], NO_CONFIRMATION, Loudness::Warn),
         // It ended before anything was sent.
         (&[REMOVED_KEPT], NOT_DELIVERED, Loudness::Danger),
+        (&[ENDED_KEPT], NOT_DELIVERED, Loudness::Danger),
         (
             &[REMOVED_KEPT, REMOVED_KEPT],
             NOT_DELIVERED,

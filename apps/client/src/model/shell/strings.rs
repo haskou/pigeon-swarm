@@ -25,6 +25,7 @@ pub mod add;
 pub mod alias;
 pub mod chat;
 pub mod delete;
+pub mod device_name;
 pub mod history;
 pub mod language;
 pub mod nodes;

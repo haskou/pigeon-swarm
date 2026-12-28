@@ -173,8 +173,9 @@ typed_text! {
 }
 
 typed_text! {
-    /// The name the person typed for a contact: only this device keeps it.
-    /// Untrusted until the account library checks it.
+    /// The name the person gave a contact or a device of the own account: only
+    /// this device keeps it. A typed one is untrusted until the account library
+    /// checks it.
     LocalNameText
 }
 
@@ -1142,6 +1143,19 @@ pub enum DeleteFault {
     Unclassified,
 }
 
+/// Why a typed text is no name of a contact or of a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameFault {
+    /// The text has no character that draws anything.
+    Empty,
+    /// The text is longer than a name may be.
+    TooLong,
+    /// The text holds a control character.
+    ControlCharacter,
+    /// Anything else.
+    Unclassified,
+}
+
 /// Why a contact was not aliased. The name is as it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AliasFault {
@@ -1159,6 +1173,17 @@ pub enum AliasFault {
     Closed,
     /// Anything else.
     Unclassified,
+}
+
+impl From<NameFault> for AliasFault {
+    fn from(fault: NameFault) -> Self {
+        match fault {
+            NameFault::Empty => Self::Empty,
+            NameFault::TooLong => Self::TooLong,
+            NameFault::ControlCharacter => Self::ControlCharacter,
+            NameFault::Unclassified => Self::Unclassified,
+        }
+    }
 }
 
 /// What the app shell asks of the chat runtime: its seven ports in one, and the

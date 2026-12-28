@@ -734,9 +734,10 @@ nobody answers says "Sent" first and, once the wait for an answer is over, "No
 confirmation so far. This person may have it.": never as delivered and never as
 failed, and the sender is not told that it was ignored. A message that the app
 gave up for a reason of its own (it waited too long, no node could be reached,
-an account closed) has the same line in orange: a node can have had a copy. "Not
-delivered" stands only under a message that no node can have had: this device
-was removed from its account before the message was sealed.
+an account closed) has the same line in orange: a node can have had a copy. "This
+message couldn’t be sent." stands only under a message that no node can have
+had: this device was removed from its account, or the use of its network ended
+here, before the message was sealed.
 
 | State | Line under the message | String |
 | --- | --- | --- |
@@ -745,7 +746,7 @@ was removed from its account before the message was sealed.
 | A node took it | Sent | `SENT` (never Delivered, read or accepted) |
 | An unanswered request | Sent; once the wait is over: No confirmation so far. This person may have it. / If you send it again, it may arrive twice. + Try again. The standing note stays above the composer | `SENT`, `NO_ANSWER`, `shell-chat-partly-lost-more`, `TRY_AGAIN`, `HELD_NOTE` |
 | The app gave it up | No confirmation so far. This person may have it. / the reason when it is known (for example "It waited too long.") / If you send it again, it may arrive twice. + Try again; where the button does not stand, the first two only | `NO_ANSWER`, `ended_why`, `shell-chat-partly-lost-more`, `TRY_AGAIN` |
-| No node can have had it | Not delivered. This person may not have it. | `NOT_DELIVERED` |
+| No node can have had it | This message couldn’t be sent. | `NOT_DELIVERED` |
 
 Failures that stop a send before it is stored use the notes above the
 composer that every contact gets (`send_fault`): Not sent (node unreachable or
@@ -842,7 +843,7 @@ Rules:
 - **Loud once in a chat.** The newest paused message has the alert icon, the orange line and under it what to do. Every older one keeps its
   first line, quiet, with the clock. A line never goes away, because a message with no line reads as sent. "Paused" and "paused for some of
   the places" count together: one orange line in a chat, not one for each. A message in another state changes nothing.
-- **Orange, not red.** A pause needs a look. Red stays for "Not delivered", which is an end. A message that may be lost is orange too, because it may also have arrived.
+- **Orange, not red.** A pause needs a look. Red stays for "This message couldn’t be sent.", which is an end. A message that may be lost is orange too, because it may also have arrived.
 - **One way out.** A paused message has no "Try again" and no button to compare. "Compare number" is over the composer: in the bar for a
   verified contact, and under the warning for one who is not verified. There it is small and neutral, at the left, because Send is the main
   action. It is drawn whenever the warning is drawn, with or without a paused message.
@@ -893,7 +894,7 @@ Rules for a message:
 - **"Try again" stands only under a message with no confirmation** that the app does not send again by itself. The words are the same for all of them. A
   request whose wait for an answer is over is quiet, because nothing says that it is lost; any other one is orange, also one to a person who
   never answered that waited too long, because it may be lost. None is red and
-  none says "Not delivered". A device that was removed from the account has no such button.
+  none says "This message couldn’t be sent." A device that was removed from the account has no such button.
 - **Of equal texts only the last one can be sent again.** When a later own message of the chat, or one below it that was not sent, has the same text,
   the older one says that the same text is in a message below, and has no button. The app reads this from the messages, so it is the same after a restart.
 - **The button is under the words,** never beside them, so the words keep the whole width.
@@ -1102,10 +1103,10 @@ filled in by the client.
 | `REQ_DELETE` | Delete |
 | `REQ_DELETE_ALL` | Delete all |
 | `REQ_CANCEL` | Cancel |
-| `REQ_ACCEPT_HINT` | If you accept, this person can write to you and is added to your contacts. You cannot undo this. |
+| `REQ_ACCEPT_HINT` | Accepting adds this person to your contacts and lets them message you. You can’t undo this decision. |
 | `REQ_DELETE_HINT` | Deleting removes the request and what this device kept of it. We do not tell the person. They can write again, and a new request may appear. |
 | `REQ_ACCEPT_TITLE` | Accept this request? |
-| `REQ_ACCEPT_BODY` | The sender is not confirmed. If you accept, this person can write to you and is added to your contacts. You cannot undo this. |
+| `REQ_ACCEPT_BODY` | It’s not confirmed who sent this request. Accepting adds them to your contacts and lets them message you. You can’t undo this decision. |
 | `REQ_ACCEPT_CONFIRM` | Accept and add |
 | `REQ_ACCEPTED` | Added to your contacts. Their messages are now in the chat. |
 | `REQ_ACCEPTED_NO_TEXT` | Added to your contacts. |

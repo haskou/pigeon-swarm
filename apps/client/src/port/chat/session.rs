@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The calls on the open account and on its own person.
 
-use super::{CardFault, CardText, ChatEvent, PortFuture, StartFault, StartReport};
+use super::{CardFault, CardText, ChatEvent, LocalNameText, PortFuture, StartFault, StartReport};
 use crate::port::account_at::AccountAt;
-use crate::port::devices::{DevicesFault, OwnDevices};
+use crate::port::devices::{DeviceNameFault, DevicesFault, OwnDeviceId, OwnDevices};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 use crate::port::paper::{PaperCopy, PaperFault};
 use crate::port::password::{ChangeFault, PasswordChanged};
@@ -33,6 +33,16 @@ pub trait SessionPort {
     /// library lists, with the state of each, and why the removal of a device
     /// is not finished. Nothing is asked of the network.
     fn own_devices(&self) -> PortFuture<Result<OwnDevices, DevicesFault>>;
+
+    /// Gives the own device `device` the name `name`, or with `None` removes the
+    /// one it has. Only this device keeps the name: it is never published or
+    /// sent, so no other device and no contact learns it. After an error the
+    /// name is as it was.
+    fn name_own_device(
+        &self,
+        device: OwnDeviceId,
+        name: Option<LocalNameText>,
+    ) -> PortFuture<Result<(), DeviceNameFault>>;
 
     /// The node of the own account, as its encrypted profile holds it: the one
     /// the next unlock opens on. `None` when it holds none. No node is asked.

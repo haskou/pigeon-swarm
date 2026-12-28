@@ -57,7 +57,7 @@ requests-keys-title = La clave de esta cuenta puede haber sido robada o estar ro
 requests-keys-text = Habla con quien escribe fuera de Pigeon Swarm, por ejemplo en una llamada de confianza, y compara el número antes de aceptar.
 requests-keys-wait = Podrás aceptar cuando los números coincidan.
 requests-accept = Aceptar
-requests-accept-hint = Si aceptas, esa persona podrá escribirte y se añade a tus contactos. No se puede deshacer.
+requests-accept-hint = Si aceptas, añadirás a esta persona a tus contactos y podrá escribirte. No podrás deshacer la aceptación.
 requests-delete = Eliminar
 requests-delete-hint = Al eliminarla se borra la solicitud y lo que este dispositivo guardó de ella. No se lo decimos a la persona. Puede volver a escribir y es posible que aparezca una solicitud nueva.
 requests-gone-title = Esta solicitud ya no está en la lista.
@@ -77,7 +77,7 @@ requests-compare-nothing-text = La clave de esta cuenta no está marcada como ca
 ## Aceptar una solicitud
 
 requests-accept-title = ¿Aceptar esta solicitud?
-requests-accept-body = No se ha confirmado quién escribe. Si aceptas, esa persona podrá escribirte y se añade a tus contactos. No se puede deshacer.
+requests-accept-body = No se ha confirmado quién te envió esta solicitud. Si aceptas, añadirás a esta persona a tus contactos y podrá escribirte. No podrás deshacer la aceptación.
 requests-accept-confirm = Aceptar y añadir
 requests-accepting = Aceptando la solicitud…
 requests-accepted = Se ha añadido a tus contactos. Sus mensajes ya están en el chat.

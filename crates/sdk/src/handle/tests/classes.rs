@@ -12,13 +12,13 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
     ContactDeviceChange, DeliveryState, InboxOutcome, KeptText, MessageId, MessageRequestText,
-    MessageRequestTexts, NameKey, NoticeAnswer, ResendReport,
+    MessageRequestTexts, NameKey, NoticeAnswer, OwnDeviceRow, ResendReport,
     error::SdkError,
     handle::{
         AccountsWithUnsent, ContactListCursor, ContactListPage, ContactListPageSize, ContactNames,
         ContactRow, ContactTrustState, ConversationListCursor, ConversationListPageSize,
         ConversationPage, ConversationRow, DeletedMessageRequests, GatePassword, HandleError,
-        HistoryMessage, HistoryPage, LinkingCodeText, LocalContactName, MessagePlace,
+        HistoryMessage, HistoryPage, LinkingCodeText, LocalName, MessagePlace,
         MessageRequestCursor, MessageRequestName, MessageRequestPage, MessageRequestPageSize,
         MessageRequestRow, NewPassword, OutgoingText, OwnDeviceChange, OwnDeviceChangeId,
         PaperSeedCheck, PreviewLength, StoredUnsentText, ToSendPage, ToSendRow, TypedSafetyNumber,
@@ -75,11 +75,19 @@ fn an_unsent_text_and_the_lists_that_hold_or_name_one_are_not_debug_display_or_s
 }
 
 #[test]
-fn a_local_contact_name_is_not_debug_display_or_serde() {
-    assert!(!implements!(LocalContactName: Debug));
-    assert!(!implements!(LocalContactName: Display));
-    assert!(!implements!(LocalContactName: Serialize));
-    assert!(!implements!(LocalContactName: DeserializeOwned));
+fn a_local_name_is_not_debug_display_or_serde() {
+    assert!(!implements!(LocalName: Debug));
+    assert!(!implements!(LocalName: Display));
+    assert!(!implements!(LocalName: Serialize));
+    assert!(!implements!(LocalName: DeserializeOwned));
+}
+
+#[test]
+fn a_row_of_an_own_device_is_not_debug_display_or_serde() {
+    assert!(!implements!(OwnDeviceRow: Debug));
+    assert!(!implements!(OwnDeviceRow: Display));
+    assert!(!implements!(OwnDeviceRow: Serialize));
+    assert!(!implements!(OwnDeviceRow: DeserializeOwned));
 }
 
 #[test]

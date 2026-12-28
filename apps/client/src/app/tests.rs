@@ -797,8 +797,10 @@ fn in_the_shell() -> (Page, Rc<ScriptedBackend>, Rc<ChatDouble>) {
 }
 
 /// Presses the lock `control` and draws the page of the lock; then the account
-/// is closed, and the unlock screen must follow with its note.
-fn lock_that_ends_later(page: &mut Page, chat: &ChatDouble, control: &str) {
+/// is closed, and the unlock screen must follow with its note, and with the own
+/// display name when `named` says so.
+#[track_caller]
+fn lock_that_ends_later(page: &mut Page, chat: &ChatDouble, control: &str, named: bool) {
     chat.rewrite(|script| script.waits = Waits::Lock);
     assert!(page.submit(control, &[]));
     page.redraw();
@@ -806,6 +808,7 @@ fn lock_that_ends_later(page: &mut Page, chat: &ChatDouble, control: &str) {
     assert!(html.contains("id=\"locking\""), "{html}");
     assert!(!html.contains(&format!("id=\"{control}\"")), "{html}");
     assert!(!html.contains("id=\"unlock-submit\""), "{html}");
+    assert!(!html.contains("Sam Rivera"), "{html}");
 
     chat.end_the_lock();
     page.redraw();
@@ -813,6 +816,8 @@ fn lock_that_ends_later(page: &mut Page, chat: &ChatDouble, control: &str) {
     assert!(!html.contains("id=\"locking\""), "{html}");
     assert!(html.contains("id=\"unlock-submit\""), "{html}");
     assert!(html.contains("Pigeon Swarm is locked"), "{html}");
+    assert_eq!(html.contains("<bdi>Sam Rivera</bdi>"), named, "{html}");
+    assert_eq!(html.contains("Account that was open"), named, "{html}");
     let calls = chat.calls();
     let locks = calls.iter().filter(|call| **call == ChatCall::Lock);
     assert_eq!(locks.count(), 1);
@@ -821,7 +826,7 @@ fn lock_that_ends_later(page: &mut Page, chat: &ChatDouble, control: &str) {
 #[test]
 fn a_lock_that_ends_after_its_page_was_drawn_leads_from_the_shell_to_the_unlock() {
     let (mut page, _backend, chat) = in_the_shell();
-    lock_that_ends_later(&mut page, &chat, "shell-lock");
+    lock_that_ends_later(&mut page, &chat, "shell-lock", true);
 }
 
 #[test]
@@ -833,7 +838,7 @@ fn a_lock_that_ends_after_its_page_was_drawn_leads_from_a_removed_device_to_the_
     page.redraw();
     assert!(page.submit("removed-read", &[]));
     page.redraw();
-    lock_that_ends_later(&mut page, &chat, "removed-lock");
+    lock_that_ends_later(&mut page, &chat, "removed-lock", false);
 }
 
 #[test]
@@ -860,6 +865,9 @@ fn locking_from_the_user_menu_shows_the_unlock_screen_and_unlocking_goes_back_to
         "{html}"
     );
     assert!(!html.contains("was not kept"), "{html}");
+    // The own display name says which account it is; no username stands there.
+    assert!(html.contains("<bdi>Sam Rivera</bdi>"), "{html}");
+    assert!(!html.contains("sam"), "{html}");
 
     // The account keeps its node now: the unlock goes straight to the shell.
     backend.rewrite(|script| {

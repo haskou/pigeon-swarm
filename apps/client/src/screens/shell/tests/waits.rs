@@ -28,7 +28,7 @@ use crate::text::history::erase;
 use crate::text::notices::bar;
 use crate::text::password::end;
 use crate::text::requests::{accept, request};
-use crate::text::shell::{add, alias as alias_text, chat, locking, name as name_text};
+use crate::text::shell::{add, alias as alias_text, chat, device_name, locking, name as name_text};
 use crate::text::username::ends;
 use crate::text::{Key, Language, NoArgs, Texts};
 
@@ -181,7 +181,7 @@ fn with_a_chat(name: &str) -> Shell {
 }
 
 /// Before, during and after each of the calls that a dialog makes, and its words.
-fn dialogs() -> [(Box<[Shell; 3]>, Key<NoArgs>); 7] {
+fn dialogs() -> [(Box<[Shell; 3]>, Key<NoArgs>); 8] {
     let steps = || {
         [
             AddStep::Preview,
@@ -201,6 +201,10 @@ fn dialogs() -> [(Box<[Shell; 3]>, Key<NoArgs>); 7] {
         (
             Box::new(aliases().map(naming_over_a_chat)),
             alias_text::SAVING,
+        ),
+        (
+            Box::new(super::device_name::stages("Laptop")),
+            device_name::SAVING,
         ),
         (Box::new(requests::accept_stages("Ana")), accept::ACCEPTING),
         (
@@ -272,6 +276,7 @@ fn spoken_texts(language: Language) -> Vec<Vec<String>> {
         &[chat::SPOKEN_NEW],
         &[add::ADDING],
         &[alias_text::SAVING],
+        &[device_name::SAVING],
         &[ends::SENDING_TITLE, ends::SENDING_TEXT],
         &[request::MATCHED_TITLE],
         &[accept::ACCEPTING],
@@ -405,7 +410,8 @@ fn assert_one_region_of_the_closed_list(language: Language) {
 #[test]
 fn a_name_that_is_markup_changes_nothing_in_the_region_of_a_dialog_or_a_request() {
     // An add of `name`, a save of an alias for `name`, a request of `name` whose
-    // number matched, its accept, and the deletion of the history of `name`.
+    // number matched, its accept, the deletion of the history of `name`, and a
+    // save of the name of a device called `name`.
     let regions = |name: &str, language| {
         let phase = AddPhase::Chosen {
             typed: super::add::typed("ana"),
@@ -415,7 +421,8 @@ fn a_name_that_is_markup_changes_nothing_in_the_region_of_a_dialog_or_a_request(
         };
         let [_, accepting, _] = requests::accept_stages(name);
         let [_, deleting, _] = erase_stages(&with_a_chat(name), name);
-        [
+        let [_, naming, _] = super::device_name::stages(name);
+        vec![
             changed(with_a_chat(name), |shell| {
                 shell.add = super::add::flow(Way::Username, phase).add;
             }),
@@ -423,11 +430,14 @@ fn a_name_that_is_markup_changes_nothing_in_the_region_of_a_dialog_or_a_request(
             requests::matched(name),
             accepting,
             deleting,
+            naming,
         ]
+        .into_iter()
         .map(|shell| {
             let html = Run::speaking(shell, language).html();
             (region(&html).to_owned(), html)
         })
+        .collect::<Vec<_>>()
     };
     for language in [Language::ENGLISH, Language::SPANISH] {
         let plain = regions("Ana", language);

@@ -618,11 +618,12 @@ impl Shell {
     /// deletion of a history or of a contact, the accept or the deletion of a
     /// message request, the alias of a contact, or a dialog of the settings
     /// ([`super::KeepPage::dialog_open`]): the confirmation of the retention,
-    /// a question of the Nodes page or a dialog of the own username.
+    /// a question of the Nodes page, the name of an own device or a dialog of the
+    /// own username.
     #[must_use]
     pub fn dialog_open(&self) -> bool {
         let in_settings = match &self.settings {
-            Some(settings) => settings.dialog_open(&self.nodes, &self.username),
+            Some(settings) => settings.dialog_open(&self.nodes, self.device_naming, &self.username),
             None => false,
         };
         self.add.is_some()

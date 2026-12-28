@@ -152,9 +152,10 @@ const NAMESPACES: [Namespace; 12] = [
         ],
     },
     Namespace {
-        label: "local name of a contact",
+        label: "local name",
         reserved: &[
             "local-name.v1.0000000000000000000000000000000000000000000000000000000000000000",
+            "local-name.v1.device.050000000000000000000000000000000000000000000000000000000000000000",
             "local-name.v1.",
         ],
         neighbours: &["local-name.v1", "local-name.v10.x", "Local-name.v1.x"],

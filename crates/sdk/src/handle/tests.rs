@@ -45,6 +45,7 @@ mod net;
 mod network_use;
 mod operations;
 mod outbox_state;
+mod own_device_names;
 mod own_device_notices;
 mod own_device_scene;
 mod own_devices;

@@ -74,7 +74,7 @@ use crate::port::chat::{
     TextsFault, Told, Trust, TypedNumber,
 };
 use crate::port::deletion::{DeletionEnd, DeletionFault};
-use crate::port::devices::{DevicesFault, OwnDevices};
+use crate::port::devices::{DeviceNameFault, DevicesFault, OwnDeviceId, OwnDevices};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 use crate::port::paper::{PaperCopy, PaperFault};
 use crate::port::password::{ChangeFault, PasswordChanged};
@@ -280,6 +280,17 @@ impl SessionPort for SdkChatBackend {
 
     fn own_devices(&self) -> PortFuture<Result<OwnDevices, DevicesFault>> {
         self.ask(ChatCommand::OwnDevices, Err(DevicesFault::Closed))
+    }
+
+    fn name_own_device(
+        &self,
+        device: OwnDeviceId,
+        name: Option<LocalNameText>,
+    ) -> PortFuture<Result<(), DeviceNameFault>> {
+        self.ask(
+            |reply| ChatCommand::NameOwnDevice(device, name, reply),
+            Err(DeviceNameFault::Closed),
+        )
     }
 
     fn kept_node(&self) -> PortFuture<Result<Option<SavedNode>, NodeRefusal>> {

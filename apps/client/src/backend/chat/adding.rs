@@ -36,8 +36,7 @@ use std::rc::Rc;
 use pigeon_sdk::messenger::AddedContact;
 use pigeon_sdk::profile::username::{AccountHandle, HandleLookup, LookedUp};
 use pigeon_sdk::{
-    AccountId, ContactCard, Handle, HandleError, LocalContactName, NetworkId, NodeRoles,
-    lowercase_hex,
+    AccountId, ContactCard, Handle, HandleError, LocalName, NetworkId, NodeRoles, lowercase_hex,
 };
 
 use super::super::connector;
@@ -510,7 +509,7 @@ async fn finish(
     // A contact held already may carry a name of the user's own: the card
     // shows the name the list shows.
     let local = handle.contact_local_name(&account).await.ok().flatten();
-    let (name, chosen) = names_of(local.as_ref().map(LocalContactName::as_str), known);
+    let (name, chosen) = names_of(local.as_ref().map(LocalName::as_str), known);
     Ok(Added {
         contact: ContactLine {
             account: key,

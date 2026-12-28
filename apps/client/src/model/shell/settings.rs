@@ -7,8 +7,8 @@
 //! retention each keep their own.
 
 use super::{
-    EditState, Form, LanguageNote, NodesPage, Previews, Read, Refusal, Save, Senders, Shell,
-    ShellEffect, Step, UsernamePage, devices, keep, nodes, profile,
+    DeviceNaming, EditState, Form, LanguageNote, NodesPage, Previews, Read, Refusal, Save, Senders,
+    Shell, ShellEffect, Step, UsernamePage, devices, keep, nodes, profile,
 };
 
 /// The page of the settings that is open.
@@ -62,13 +62,19 @@ impl KeepPage {
     }
 
     /// `true` while a dialog is open over the settings: the confirmation of a
-    /// retention, a question of the Nodes page, or a dialog
-    /// of the page of the own username. The one list of the dialogs of the
+    /// retention, a question of the Nodes page, the name of an own device, or a
+    /// dialog of the page of the own username. The one list of the dialogs of the
     /// settings, for the shell and for the page.
     #[must_use]
-    pub fn dialog_open(&self, nodes: &NodesPage, username: &UsernamePage) -> bool {
+    pub fn dialog_open(
+        &self,
+        nodes: &NodesPage,
+        naming: DeviceNaming,
+        username: &UsernamePage,
+    ) -> bool {
         matches!(self.save, Save::Confirming(_))
             || (matches!(self.page, Page::Nodes) && nodes.question_open())
+            || (matches!(self.page, Page::Devices) && naming.dialog().is_some())
             || (matches!(self.page, Page::Account) && username.dialog_open())
     }
 }
@@ -98,6 +104,7 @@ pub(super) fn show(shell: &Shell, page: Page) -> Step {
     let mut next = shell.clone();
     let username_open = shell.username.open;
     next.username.leave();
+    next.device_naming = next.device_naming.left();
     next.leave_security();
     next.previews = Previews::new(next.previews.shown);
     next.senders = Senders::new(next.senders.place);
@@ -149,6 +156,7 @@ pub(super) fn close(shell: &Shell) -> Step {
         next.profile.edit = EditState::Closed;
     }
     next.username.leave();
+    next.device_naming = next.device_naming.left();
     next.leave_security();
     next.previews = Previews::new(next.previews.shown);
     next.senders = Senders::new(next.senders.place);

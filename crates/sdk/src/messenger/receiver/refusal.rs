@@ -170,6 +170,8 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         | SdkError::ProfileAccountUnknown
         | SdkError::ProfileNotAContact
         | SdkError::UnknownContact
+        // The name of an own device: a call of the user, which no blob byte reaches.
+        | SdkError::UnknownOwnDevice
         // The unsent texts: calls of the user, which no blob byte reaches.
         | SdkError::NotKept(
             NotKept::NotAccepted | NotKept::NoInbox | NotKept::IdentityChanged,

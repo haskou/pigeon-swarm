@@ -26,10 +26,10 @@ use crate::model::shell::official::is_marked;
 use crate::model::shell::strings::chat::{Loudness, short_words};
 use crate::model::shell::strings::{UNREADABLE_RESET, status, unreadable};
 use crate::model::shell::time::{RowDay, clock, day_line, day_number, row_day};
-use crate::model::shell::{Column, Link, ShortNumber};
+use crate::model::shell::{Column, ColumnRow, Link, ShortNumber};
 use crate::port::chat::{AccountKey, ContactLine, Delivery, LastMessage, LinkState, Me};
 use crate::text::shell::{chat as chat_keys, side as key, time as time_keys};
-use crate::text::{Texts, UserText};
+use crate::text::{Message, Texts, UserText};
 
 /// The tone of the status dot for `link`.
 const fn tone(link: Link) -> LinkTone {
@@ -83,65 +83,113 @@ fn time_of(time_ms: u64, words: &Texts, offsets: &dyn LocalOffset, today: Option
     }
 }
 
+/// The state `state` of an own newest message as its row draws it.
+fn state_of(state: Delivery, words: &Texts) -> RowState {
+    let (key, loudness) = short_words(state);
+    RowState {
+        icon: icon_of(state, loudness),
+        words: words.plain(key),
+        also: None,
+        tone: match loudness {
+            Loudness::Quiet if state == Delivery::Sent => RowTone::IconOnly,
+            Loudness::Quiet => RowTone::Quiet,
+            Loudness::Warn => RowTone::Warn,
+            Loudness::Danger => RowTone::Danger,
+        },
+    }
+}
+
 /// The newest message `last` of a chat as its row draws it on the local day
 /// `today`. A line break in the text is a space: the row has one line for it.
-pub(crate) fn last_of(
+fn last_of(
     last: &LastMessage,
     words: &Texts,
     offsets: &dyn LocalOffset,
     today: Option<u64>,
 ) -> RowLast {
-    let state = last.delivery.map(|state| {
-        let (key, loudness) = short_words(state);
-        RowState {
-            icon: icon_of(state, loudness),
-            words: words.plain(key),
-            tone: match loudness {
-                Loudness::Quiet if state == Delivery::Sent => RowTone::IconOnly,
-                Loudness::Quiet => RowTone::Quiet,
-                Loudness::Warn => RowTone::Warn,
-                Loudness::Danger => RowTone::Danger,
-            },
-        }
-    });
     RowLast {
-        state,
+        state: last.delivery.map(|state| state_of(state, words)),
         preview: UserText::new(last.preview.as_text().replace(['\r', '\n'], " ")),
         cut: last.cut,
         time: time_of(last.time_ms, words, offsets, today),
     }
 }
 
-/// What a row still says of its newest message `last` when the person hides the
-/// messages of the list: the state of an own one, unless it is sent.
-fn alert_of_hidden(last: &RowLast) -> Option<RowState> {
-    let state = last.state.as_ref()?;
-    matches!(state.tone, RowTone::Quiet | RowTone::Warn | RowTone::Danger).then(|| state.clone())
-}
-
-/// The newest message and the alert of a row: as they are with `previews`, and
-/// otherwise no message, with the state of an own one that is not sent.
-pub(crate) fn shown_or_hidden(
-    last: Option<RowLast>,
-    alert: Option<RowState>,
-    previews: bool,
-) -> (Option<RowLast>, Option<RowState>) {
-    if previews {
-        return (last, alert);
-    }
-    let hidden = last.as_ref().and_then(alert_of_hidden);
-    (None, alert.or(hidden))
-}
-
-/// What a row says in the place of its newest message while a received one found
-/// no room and the chat was not opened since. The icon and the colour are the
+/// An alert of the client over a chat. Its icon and its colour are the
 /// client's: no message can draw them.
-fn not_saved(words: &Texts) -> RowState {
+fn alert(words: Message, tone: RowTone) -> RowState {
     RowState {
         icon: IconName::Alert,
-        words: words.plain(chat_keys::NOT_SAVED),
-        tone: RowTone::Warn,
+        words,
+        also: None,
+        tone,
     }
+}
+
+/// What the row `row` says in the place of its newest message, and `None` when
+/// nothing is wrong with the chat. This is the one place that joins the alerts:
+///
+/// - an own message of the chat was not sent. That stands in the place of the
+///   state of the newest one;
+/// - a received one found no room, and the chat was not opened since. The alert
+///   takes the place of the newest message, so when that is an own one that is
+///   not known to be sent, its state stands first.
+fn alert_of(row: &ColumnRow, words: &Texts) -> Option<RowState> {
+    if !row.unsaved {
+        return row
+            .unsent
+            .then(|| alert(words.plain(chat_keys::UNSENT_SHORT), RowTone::Danger));
+    }
+    let own = if row.unsent {
+        Some(alert(
+            words.plain(chat_keys::UNSENT_BESIDE),
+            RowTone::Danger,
+        ))
+    } else {
+        not_sent_state(row, words)
+    };
+    let Some(own) = own else {
+        return Some(alert(words.plain(chat_keys::NOT_SAVED), RowTone::Warn));
+    };
+    let tone = match own.tone {
+        RowTone::Danger => RowTone::Danger,
+        RowTone::IconOnly | RowTone::Quiet | RowTone::Warn => RowTone::Warn,
+    };
+    Some(RowState {
+        also: Some(words.plain(chat_keys::OTHER_NOT_SAVED)),
+        ..alert(own.words, tone)
+    })
+}
+
+/// The state of the newest message of `row`, when it is an own one in any state
+/// but sent.
+fn not_sent_state(row: &ColumnRow, words: &Texts) -> Option<RowState> {
+    row.last
+        .as_ref()
+        .and_then(|last| last.delivery)
+        .filter(|state| *state != Delivery::Sent)
+        .map(|state| state_of(state, words))
+}
+
+/// The newest message and the alert of the row `row` on the local day `today`,
+/// never both. Without `previews` no text and no time of a message is read: only
+/// the state of an own one that is not sent is left.
+pub(crate) fn last_line(
+    row: &ColumnRow,
+    words: &Texts,
+    offsets: &dyn LocalOffset,
+    today: Option<u64>,
+    previews: bool,
+) -> (Option<RowLast>, Option<RowState>) {
+    if let Some(alert) = alert_of(row, words) {
+        return (None, Some(alert));
+    }
+    if !previews {
+        return (None, not_sent_state(row, words));
+    }
+    let last = row.last.as_ref();
+    let last = last.map(|last| last_of(last, words, offsets, today));
+    (last, None)
 }
 
 /// The mark `mark` as a row draws it and says it.
@@ -163,16 +211,6 @@ pub(crate) fn sign_of(contact: &ContactLine) -> Option<Element> {
             NotOfficialChip {}
         }
     })
-}
-
-/// What a row says in the place of its newest message while an own message of the
-/// chat was not sent.
-pub(crate) fn not_sent(words: &Texts) -> RowState {
-    RowState {
-        icon: IconName::Alert,
-        words: words.plain(chat_keys::UNSENT_SHORT),
-        tone: RowTone::Danger,
-    }
 }
 
 /// The local day of `now`, counted as [`day_number`] counts; `None` for a
@@ -207,13 +245,7 @@ pub fn Side(
         .rows
         .into_iter()
         .map(|row| {
-            let last = row
-                .last
-                .as_ref()
-                .map(|last| last_of(last, &words, &*offsets, today));
-            let unsent = row.unsent.then(|| not_sent(&words));
-            let alert = row.unsaved.then(|| not_saved(&words)).or(unsent);
-            let (last, alert) = shown_or_hidden(last, alert, previews);
+            let (last, alert) = last_line(&row, &words, &*offsets, today, previews);
             let mark = row.mark.map(mark_of);
             (row.contact, mark, last, row_new(row.unread, &words), alert)
         })

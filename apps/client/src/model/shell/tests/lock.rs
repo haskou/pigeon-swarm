@@ -12,10 +12,10 @@ use crate::model::shell::{
     Shell, ShellEffect, ShellEvent, TextOf, Unsaved, UserEvent, Way,
 };
 use crate::port::chat::{
-    CardText, ChatEvent, ChatPage, ContactPage, Findable, HistoryFault, LinkState, ListFault,
-    MessageText, NotSavedWhy, RowKey, SearchText, SendFault, StartFault, StoreFault,
+    CardText, ChatEvent, ChatPage, ContactName, ContactPage, Findable, HistoryFault, LinkState,
+    ListFault, Me, MessageText, NotSavedWhy, RowKey, SearchText, SendFault, StartFault, StoreFault,
 };
-use crate::port::doubles::chat::{account_number, at, contact, found, key, request, row};
+use crate::port::doubles::chat::{account_number, at, contact, found, key, me, request, row};
 use crate::port::username::TypedName;
 
 /// A shell that holds what an unlocked account shows: the person, a contact,
@@ -63,6 +63,108 @@ fn the_press_asks_the_port_to_lock_and_marks_the_shell_as_locking() {
     assert!(shell.locking);
 }
 
+/// The own display name of [`unlocked`], as it is kept for the unlock screen.
+fn sam() -> ContactName {
+    ContactName::chosen("Sam Rivera".to_owned())
+}
+
+#[test]
+fn a_press_keeps_the_own_display_name_and_nothing_else_of_the_account() {
+    let mut shell = unlocked();
+    assert_eq!(shell.own_name, None);
+    moved(&mut shell, user(UserEvent::LockPressed));
+    assert_eq!(shell.own_name, Some(sam()));
+    let kept = Shell {
+        locking: true,
+        own_name: Some(sam()),
+        ..Shell::new()
+    };
+    assert_eq!(shell, kept);
+    let told = moved(&mut shell, ShellEvent::Port(PortAnswer::Locked));
+    let ShellEffect::ReturnToUnlock { own_name, .. } = told else {
+        panic!("no way back in {told:?}");
+    };
+    assert_eq!(own_name, Some(sam()));
+    assert_eq!(shell, Shell::new());
+}
+
+#[test]
+fn a_long_name_or_one_with_direction_controls_is_kept_cut_and_plain() {
+    for (name, kept) in [
+        ("a".repeat(200), format!("{}…", "a".repeat(31))),
+        (
+            "Sam\u{202e} Ri\u{2069}vera".to_owned(),
+            "Sam Rivera".to_owned(),
+        ),
+    ] {
+        let mut shell = unlocked();
+        shell.me = Some(me(&name, "sam"));
+        moved(&mut shell, user(UserEvent::LockPressed));
+        assert_eq!(shell.own_name, Some(ContactName::chosen(kept)));
+    }
+}
+
+#[test]
+fn an_account_without_a_display_name_keeps_none_and_its_username_does_not_take_the_place() {
+    let named = |name: &str| Some(me(name, "sam"));
+    let nameless = Me {
+        name: None,
+        ..me("", "sam")
+    };
+    assert!(nameless.username.is_some());
+    for (case, person) in [
+        ("not read", None),
+        ("no name", Some(nameless)),
+        ("a blank name", named(" \u{200b}\u{2060}")),
+        ("the form of a number", named("3MY6 0AH1 K2P9 ZZ7Q")),
+    ] {
+        let mut shell = unlocked();
+        shell.me = person;
+        moved(&mut shell, user(UserEvent::LockPressed));
+        assert_eq!(shell.own_name, None, "{case}");
+    }
+}
+
+#[test]
+fn a_removal_keeps_no_name() {
+    // The removal that locks an open account.
+    let mut starts = unlocked();
+    let link = ShellEvent::Runtime(ChatEvent::Link(LinkState::DeviceRemoved));
+    assert_eq!(moved(&mut starts, link), ShellEffect::Lock);
+    let mut removed = vec![starts];
+    // Each way a removal is told while the account closes.
+    for removal in removals() {
+        let mut during = unlocked();
+        moved(&mut during, user(UserEvent::LockPressed));
+        assert_eq!(during.own_name, Some(sam()));
+        assert_eq!(moved(&mut during, removal), ShellEffect::None);
+        removed.push(during);
+    }
+    for mut shell in removed {
+        assert!(shell.removed);
+        assert_eq!(shell.own_name, None);
+        let told = moved(&mut shell, ShellEvent::Port(PortAnswer::Locked));
+        assert!(
+            matches!(told, ShellEffect::ReturnToUnlock { own_name: None, .. }),
+            "{told:?}"
+        );
+    }
+}
+
+#[test]
+fn a_kept_name_is_in_no_debug_output() {
+    let mut shell = unlocked();
+    moved(&mut shell, user(UserEvent::LockPressed));
+    let closing = format!("{shell:?}");
+    let effect = moved(&mut shell, ShellEvent::Port(PortAnswer::Locked));
+    for printed in [closing, format!("{effect:?}")] {
+        assert!(printed.contains("own_name: Some("), "{printed}");
+        for part in ["Sam", "Rivera"] {
+            assert!(!printed.contains(part), "{printed}");
+        }
+    }
+}
+
 #[test]
 fn the_press_leaves_nothing_of_the_account_in_the_shell() {
     let mut shell = unlocked().with_account_number(Some(account_number(1)));
@@ -74,6 +176,8 @@ fn the_press_leaves_nothing_of_the_account_in_the_shell() {
     assert_eq!(
         Shell {
             locking: false,
+            // The one field that a lock keeps.
+            own_name: None,
             ..shell
         },
         Shell::new()
@@ -175,6 +279,7 @@ fn the_answer_of_the_lock_leaves_the_shell_of_a_first_draw_and_goes_back_to_unlo
             send_unanswered: false,
             removed: false,
             password: PasswordDoubt::Settled,
+            own_name: Some(sam()),
         }
     );
     assert_eq!(shell, Shell::new());
@@ -254,6 +359,7 @@ fn of_a_chat_that_is_not_open_only_a_text_with_no_copy_in_the_profile_is_a_draft
                 send_unanswered: false,
                 removed: false,
                 password: PasswordDoubt::Settled,
+                own_name: Some(sam()),
             }
         );
     }
@@ -356,12 +462,13 @@ fn boxes() -> Vec<BoxRow> {
 }
 
 /// What the unlock screen is told after a lock that nothing else is said of.
-const fn told(draft_dropped: bool, send_unanswered: bool) -> ShellEffect {
+fn told(draft_dropped: bool, send_unanswered: bool) -> ShellEffect {
     ShellEffect::ReturnToUnlock {
         draft_dropped,
         send_unanswered,
         removed: false,
         password: PasswordDoubt::Settled,
+        own_name: Some(sam()),
     }
 }
 
@@ -458,6 +565,7 @@ fn a_text_that_is_being_stored_at_the_press_is_a_send_without_an_answer() {
             send_unanswered: true,
             removed: false,
             password: PasswordDoubt::Settled,
+            own_name: Some(sam()),
         }
     );
 }
@@ -471,6 +579,7 @@ fn a_text_put_back_in_a_composer_is_a_draft_that_the_lock_drops() {
             send_unanswered: false,
             removed: false,
             password: PasswordDoubt::Settled,
+            own_name: Some(sam()),
         }
     );
 }
@@ -484,6 +593,7 @@ fn a_refused_message_that_is_stored_is_no_draft() {
             send_unanswered: false,
             removed: false,
             password: PasswordDoubt::Settled,
+            own_name: Some(sam()),
         }
     );
 }
@@ -497,6 +607,7 @@ fn a_send_without_an_answer_at_the_press_is_no_draft_whatever_comes_later() {
             send_unanswered: true,
             removed: false,
             password: PasswordDoubt::Settled,
+            own_name: Some(sam()),
         }
     );
 }
@@ -511,6 +622,7 @@ fn an_answer_that_does_not_say_whether_the_message_went_out_is_no_draft() {
                 send_unanswered: true,
                 removed: false,
                 password: PasswordDoubt::Settled,
+                own_name: Some(sam()),
             },
             "{fault:?}"
         );
@@ -529,6 +641,7 @@ fn a_refused_try_again_of_a_stored_message_drops_nothing() {
             send_unanswered: false,
             removed: false,
             password: PasswordDoubt::Settled,
+            own_name: Some(sam()),
         }
     );
 }
@@ -544,6 +657,7 @@ fn a_text_that_was_not_stored_and_a_send_without_an_answer_are_both_told() {
             send_unanswered: true,
             removed: false,
             password: PasswordDoubt::Settled,
+            own_name: Some(sam()),
         }
     );
 }
@@ -602,13 +716,15 @@ fn node_away() -> Shell {
 }
 
 /// `shell` holds nothing of the account: it only closes it, and keeps what the
-/// unlock screen says.
+/// unlock screen says, with the own display name unless the device was removed.
 #[track_caller]
 fn assert_only_closing(shell: &Shell) {
+    assert!(!shell.removed || shell.own_name.is_none());
     let kept = Shell {
         locking: true,
         dropped: shell.dropped,
         removed: shell.removed,
+        own_name: shell.own_name.clone(),
         ..Shell::new()
     };
     assert_eq!(*shell, kept);
@@ -649,6 +765,7 @@ fn a_removal_while_open_locks_at_once_over_a_dialog_and_a_running_send() {
             send_unanswered: true,
             removed: true,
             password: PasswordDoubt::Settled,
+            own_name: None,
         }
     );
     assert_eq!(shell, Shell::new());
@@ -688,6 +805,7 @@ fn a_removal_locks_whatever_the_open_of_the_account_came_to() {
                 send_unanswered: false,
                 removed: true,
                 password: PasswordDoubt::Settled,
+                own_name: None,
             }
         );
     }
@@ -705,6 +823,7 @@ fn a_removal_during_a_lock_the_person_asked_for_locks_once_and_is_said() {
         assert_eq!(moved(&mut shell, removal), ShellEffect::None);
         let told = Shell {
             removed: true,
+            own_name: None,
             ..pressed
         };
         assert_eq!(shell, told);
@@ -719,6 +838,7 @@ fn a_removal_during_a_lock_the_person_asked_for_locks_once_and_is_said() {
                 send_unanswered: false,
                 removed: true,
                 password: PasswordDoubt::Settled,
+                own_name: None,
             }
         );
         assert_eq!(shell, Shell::new());

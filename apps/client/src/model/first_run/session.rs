@@ -3,6 +3,7 @@
 //! person only: no password, no seed, no typed group.
 
 use super::notices::Notices;
+use crate::port::chat::ContactName;
 use crate::port::first_run::{AccountNumber, GiveUpCause, LowerTierChoice, NodeAddress, Tier};
 use crate::port::username::TypedName;
 
@@ -50,8 +51,9 @@ pub enum PasswordDoubt {
     MayHaveChanged,
 }
 
-/// What the unlock screen says about the lock that led to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// What the unlock screen says about the lock that led to it. It is held in the
+/// memory of the app only.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LockNote {
     /// A message the person had not sent was dropped with the lock.
     pub draft_dropped: bool,
@@ -62,6 +64,9 @@ pub struct LockNote {
     pub removed: bool,
     /// Which password opens the account.
     pub password: PasswordDoubt,
+    /// The own display name of the account that was locked, cut short. `None`
+    /// for an account without one and after a removal of this device.
+    pub name: Option<ContactName>,
 }
 
 /// What a deletion that ended took from this device.
@@ -153,8 +158,18 @@ impl Session {
 
     /// What the unlock screen says about the lock that led to it.
     #[must_use]
-    pub const fn lock_note(&self) -> Option<LockNote> {
-        self.locked
+    pub const fn lock_note(&self) -> Option<&LockNote> {
+        self.locked.as_ref()
+    }
+
+    /// This session once the way leads off the unlock gate with no account
+    /// opened: the name of the account that was locked is let go of.
+    pub(super) fn without_the_name(&self) -> Self {
+        let mut session = self.clone();
+        if let Some(note) = &mut session.locked {
+            note.name = None;
+        }
+        session
     }
 
     /// This session once an unlock opened the account.
@@ -351,7 +366,7 @@ impl Session {
 
     /// This session after a lock that left the note `note`.
     #[must_use]
-    pub(crate) const fn locked_set(mut self, note: LockNote) -> Self {
+    pub(crate) fn locked_set(mut self, note: LockNote) -> Self {
         self.locked = Some(note);
         self
     }

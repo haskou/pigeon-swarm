@@ -19,7 +19,7 @@ use crate::text::first_run::{names, restore};
 use crate::text::history::erase;
 use crate::text::notices::{answer, unreadable};
 use crate::text::requests::{accept, request};
-use crate::text::shell::{add, alias, name};
+use crate::text::shell::{add, alias, device_name, name};
 use crate::text::username::ends;
 use crate::text::{Key, NoArgs};
 
@@ -31,6 +31,8 @@ pub enum Work {
     AddingContact,
     /// An alias is being saved.
     SavingAlias,
+    /// The name of an own device is being saved.
+    SavingDeviceName,
     /// A change of the own username is being sent.
     SendingUsername,
     /// The account library said that the number the person typed matches.
@@ -64,6 +66,9 @@ pub fn Doing(now: Option<Work>) -> Element {
                 },
                 Some(Work::SavingAlias) => rsx! {
                     p { "{words.plain(alias::SAVING)}" }
+                },
+                Some(Work::SavingDeviceName) => rsx! {
+                    p { "{words.plain(device_name::SAVING)}" }
                 },
                 Some(Work::SendingUsername) => rsx! {
                     Note {

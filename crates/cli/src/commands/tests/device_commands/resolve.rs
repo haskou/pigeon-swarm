@@ -41,7 +41,7 @@ fn an_absent_and_a_revoked_id_name_no_key() {
     let rows = rows_of(&held, &first);
 
     for device in [2, 9] {
-        let error = resolve(&rows, id(device)).unwrap_err();
+        let error = resolve(&rows, id(device)).err().unwrap();
         assert!(
             matches!(error, CommandError::NoActiveDevice { device: named } if named == device),
             "{error}"
@@ -88,7 +88,7 @@ fn a_standby_device_names_only_its_own_key_by_its_own_id() {
     let own_row = rows.iter().find(|row| row.is_this_device()).unwrap();
     assert_eq!(own_row.state(), OwnDeviceState::Standby, "premise");
 
-    let other = resolve(&rows, id(2)).unwrap_err();
+    let other = resolve(&rows, id(2)).err().unwrap();
     assert!(
         matches!(other, CommandError::Sdk(SdkError::OwnKeyStandby)),
         "{other}"
@@ -112,7 +112,7 @@ fn a_removed_device_names_nothing() {
     let rows = rows_of(&held, &own);
 
     for device in [1, 2] {
-        let error = resolve(&rows, id(device)).unwrap_err();
+        let error = resolve(&rows, id(device)).err().unwrap();
         assert!(
             matches!(error, CommandError::Sdk(SdkError::OwnDeviceRemoved)),
             "id {device}: {error}"

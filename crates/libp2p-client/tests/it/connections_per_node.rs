@@ -400,15 +400,15 @@ async fn a_put_a_search_and_a_recheck_each_have_a_connection_of_their_own() {
     );
 }
 
-/// The connections through `relay` go down to two within `limit`.
-async fn goes_down_to_two(relay: &Relay, limit: Duration) {
-    let quiet = timeout(&TokioTimer, limit, async {
-        while relay.open_connections() != 2 {
+/// Waits until `count` connections through `relay` are open.
+async fn has_open(relay: &Relay, count: usize) {
+    let reached = timeout(&TokioTimer, Duration::from_secs(15), async {
+        while relay.open_connections() != count {
             TokioTimer.sleep(LOOK_EVERY).await;
         }
     });
-    let left = quiet.await.map_err(|_| relay.open_connections());
-    assert_eq!(left, Ok(()), "the connections still open");
+    let open = reached.await.map_err(|_| relay.open_connections());
+    assert_eq!(open, Ok(()), "{count} connections are open in time");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -418,20 +418,34 @@ async fn a_profile_at_rest_keeps_two_connections_to_its_node() {
     let relay = Relay::in_front_of(&direct);
     type_node(relay.address());
     let alice = Person::start(relay.address()).await;
-    // The contact and its dials stay off the relay, which then counts the profile alone.
+    // The contact dials the relay only for the text after the rest, with the grant that names it:
+    // until then the relay counts the profile alone.
     let bob = Person::start(&direct).await;
     let alice_direct = ContactCard::new(&alice.id, &[direct]).unwrap();
     bob.send(&alice_direct, b"a request").await;
-    assert_requested(&alice, &bob).await;
+    // Read with `poll`, which opens no notify stream: nothing keeps a connection open before the
+    // rest.
+    let asked = alice.handle.poll(alice.receiver).await.unwrap();
+    assert!(matches!(asked, Some(InboxOutcome::MessageRequest { account }) if account == bob.id));
     assert!(accept(&alice, &bob).await, "bob got a grant");
     alice.send(&bob.card, b"an answer").await;
     assert_eq!(bob.next_message().await, b"an answer");
 
+    // The first round that hands out nothing does the prekey step of the day, which dials the
+    // directory connection again when the node closed it. So that round comes before the rest. The
+    // rest begins with no connection open: the count goes up to two, and no late dial follows.
+    while let Some(outcome) = alice.handle.poll(alice.receiver).await.unwrap() {
+        assert!(matches!(outcome, InboxOutcome::Control));
+    }
+    has_open(&relay, 0).await;
+
     let read = alice.next_message();
     let rest = async {
-        goes_down_to_two(&relay, Duration::from_secs(15)).await;
+        has_open(&relay, 2).await;
+        let taken = relay.taken_connections();
         for _ in 0..100 {
-            assert_eq!(relay.open_connections(), 2, "it stays two");
+            let now = (relay.open_connections(), relay.taken_connections());
+            assert_eq!(now, (2, taken), "it stays two, and no other one is opened");
             TokioTimer.sleep(LOOK_EVERY).await;
         }
         bob.send(&alice_direct, b"after the rest").await;

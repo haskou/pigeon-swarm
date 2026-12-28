@@ -7,12 +7,13 @@ use crate::model::shell::Link;
 use crate::model::shell::link::can_retry;
 use crate::model::shell::strings::{self, NOT_BUILT};
 use crate::port::chat::{Findable, LinkState, StartFault};
-use crate::test_probes::english;
+use crate::test_probes::{english, spanish};
 use crate::text::first_run::names;
 use crate::text::history::settings;
+use crate::text::requests::{accept, request};
 use crate::text::shell::{
-    add as add_keys, chat as chat_keys, home, not_built as not_built_keys, notice as notice_keys,
-    side, trust as trust_keys,
+    add as add_keys, chat as chat_keys, home, name, not_built as not_built_keys,
+    notice as notice_keys, previews, side, trust as trust_keys,
 };
 use crate::text::{Key, KeyInfo, Language, Named, NoArgs};
 
@@ -568,12 +569,41 @@ fn the_texts_of_the_chat_design_are_kept_word_for_word() {
     assert_eq!(say(chat_keys::SENT), "Sent");
     assert_eq!(
         say(chat_keys::NOT_DELIVERED),
-        "Not delivered. This person may not have it."
+        "This message couldn’t be sent."
     );
     assert_eq!(say(crate::text::common::words::TRY_AGAIN), "Try again");
     assert_eq!(say(chat_keys::COMPARE_NUMBER), "Compare number");
     assert_eq!(say(chat_keys::LOADING_OLDER), "Loading older messages…");
     assert_eq!(say(chat_keys::PLACEHOLDER), "Write a message");
+}
+
+#[test]
+fn the_texts_on_previews_the_accept_and_the_account_number_are_kept_word_for_word() {
+    for (key, in_english, in_spanish) in [
+        (
+            previews::STATE,
+            "Even with previews off, you’ll see a warning in the list if the last message of a chat may not have arrived.",
+            "Aunque ocultes las vistas previas, verás un aviso en la lista si hay dudas sobre la entrega del último mensaje de un chat.",
+        ),
+        (
+            request::ACCEPT_HINT,
+            "Accepting adds this person to your contacts and lets them message you. You can’t undo this decision.",
+            "Si aceptas, añadirás a esta persona a tus contactos y podrá escribirte. No podrás deshacer la aceptación.",
+        ),
+        (
+            accept::BODY,
+            "It’s not confirmed who sent this request. Accepting adds them to your contacts and lets them message you. You can’t undo this decision.",
+            "No se ha confirmado quién te envió esta solicitud. Si aceptas, añadirás a esta persona a tus contactos y podrá escribirte. No podrás deshacer la aceptación.",
+        ),
+        (
+            name::ASK,
+            "If you’re unsure, call them on a number you already know. Ask them to read out their account number from User settings → My account and compare it with the one shown here.",
+            "Si tienes dudas, llama a esa persona a un número que ya conozcas. Pídele que te lea su número de cuenta desde Ajustes de usuario → Mi cuenta y compáralo con el que aparece aquí.",
+        ),
+    ] {
+        assert_eq!(say(key), in_english);
+        assert_eq!(spanish().plain(key).to_string(), in_spanish);
+    }
 }
 
 #[test]

@@ -38,7 +38,9 @@ pub struct RowState {
     pub icon: IconName,
     /// The words.
     pub words: Message,
-    /// How loud both are.
+    /// What else is wrong with the chat, after the words.
+    pub also: Option<Message>,
+    /// How loud all of it is.
     pub tone: RowTone,
 }
 
@@ -268,7 +270,12 @@ fn State(state: RowState) -> Element {
     rsx! {
         span { class,
             Icon { name: state.icon, size: IconSize::Px13 }
-            span { class: words, "{state.words}" }
+            span { class: words,
+                "{state.words}"
+                if let Some(also) = state.also {
+                    " · {also}"
+                }
+            }
         }
     }
 }

@@ -101,6 +101,7 @@ first-run-unlock-locked-title = Pigeon Swarm está bloqueado
 first-run-unlock-locked-text = Tu cuenta está cerrada en este dispositivo hasta que la desbloquees.
 first-run-unlock-locked-draft = El texto que quedaba en el cuadro de un mensaje no se ha guardado. Un mensaje que el chat muestra como no enviado sigue ahí.
 first-run-unlock-locked-send = Puede que un mensaje que acabas de enviar no se haya enviado. Compruébalo en el chat después de desbloquear.
+first-run-unlock-locked-account = Cuenta que estaba abierta
 first-run-unlock-removed-title = Este dispositivo se quitó de tu cuenta.
 first-run-unlock-removed-text = Desbloquea para ver el aviso.
 first-run-unlock-memory-short =

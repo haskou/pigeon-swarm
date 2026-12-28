@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The command that answers a change of the own device list: one run in the owner thread with no
-//! await and no request, so it is never cut short half way.
+//! The commands on the own devices that touch the profile file only: the answer to a change of the
+//! own device list, and the set and the clear of the local name of a device. Each is one run in the
+//! owner thread with no await and no request, so it is never cut short half way.
 
 use super::Session;
 use crate::{
     AnswerError, NoticeAnswer,
-    handle::{HandleError, OwnDeviceChangeId, command::Reply, wire::Slot},
+    handle::{HandleError, LocalName, OwnDeviceChangeId, command::Reply, wire::Slot},
+    identifiers::DeviceAuthPublicKey,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
 };
 
@@ -33,5 +35,22 @@ where
                 HandleError::OwnDeviceAnswer(refused)
             }
         }));
+    }
+
+    /// Gives the own device of `key` the local name `name`, or removes its local name when `name`
+    /// is `None`.
+    pub(super) fn set_own_device_local_name(
+        &mut self,
+        key: Slot<DeviceAuthPublicKey>,
+        name: Slot<Option<LocalName>>,
+        reply: Reply<()>,
+    ) {
+        let key = key.into_inner();
+        reply.send_sdk(match name.into_inner() {
+            Some(name) => self
+                .profile
+                .set_own_device_local_name(&key, &name.into_store()),
+            None => self.profile.clear_own_device_local_name(&key),
+        });
     }
 }

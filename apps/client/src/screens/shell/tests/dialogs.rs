@@ -63,6 +63,7 @@ fn each_dialog() -> Vec<(&'static str, Shell)> {
             after(details.clone(), UserEvent::DeletePressed),
         ),
         ("alias", after(details, UserEvent::AliasPressed)),
+        ("the name of a device", super::device_name::asking()),
         ("retention", confirming()),
         ("use the new node", super::nodes::at_question()),
         ("remove a saved node", super::saved_nodes::at_question()),
@@ -106,7 +107,8 @@ fn the_control_of_a_dialog_that_asks_for_the_focus_only_closes_it_or_is_its_fiel
     for (name, shell) in each_dialog() {
         let html = Run::at(shell).html();
         let (asking, closes) = asking_in_dialog(&html);
-        let field = name == "alias" && asking.starts_with("input ");
+        let named = ["alias", "the name of a device"].contains(&name);
+        let field = named && asking.starts_with("input ");
         assert!(closes || field, "{name}: {asking}");
     }
     let answers = super::username::answers();
@@ -188,6 +190,11 @@ pub(super) fn each_step_inside() -> Vec<(&'static str, Shell, UserEvent)> {
             "save the alias",
             dialog("alias"),
             UserEvent::AliasSubmitted(LocalNameText::new("Ana".to_owned())),
+        ),
+        (
+            "save the name of a device",
+            dialog("the name of a device"),
+            UserEvent::DeviceNameSubmitted(LocalNameText::new("Desk".to_owned())),
         ),
     ]
 }

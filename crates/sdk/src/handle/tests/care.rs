@@ -452,7 +452,7 @@ fn outbox_rows(account: &AccountId, card: &ContactCard) -> Vec<Row> {
     ]
 }
 
-/// The commands that run no request: the re-check and the linking state.
+/// The commands that run no request: the re-check, the own devices and the linking state.
 fn state_rows() -> Vec<Row> {
     vec![
         (
@@ -483,6 +483,17 @@ fn state_rows() -> Vec<Row> {
             Command::AnswerOwnDeviceChange {
                 change: Slot::new(own_device_change_id()),
                 answer: Slot::new(crate::NoticeAnswer::Mine),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "SetOwnDeviceLocalName",
+            Command::SetOwnDeviceLocalName {
+                key: Slot::new(crate::DeviceAuthPublicKey::from_crypto(
+                    pigeon_crypto::mothers::device_auth_public_key(),
+                )),
+                name: Slot::new(None),
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -634,7 +645,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 53, "one row per command");
+    assert_eq!(table.len(), 54, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }

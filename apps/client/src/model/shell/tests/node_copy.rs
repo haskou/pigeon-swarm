@@ -48,10 +48,10 @@ fn line(shell: &Shell, place: NodeBox, id: &NodeId) -> CopyAnswer {
 }
 
 /// Each box with a page that shows it and the ID it shows.
-fn boxes() -> [(NodeBox, Shell, NodeId); 5] {
+fn boxes() -> Vec<(NodeBox, Shell, NodeId)> {
     let planted = || NodeId::new(PLANTED_NODE_ID.to_owned());
     let other = || another_node().answered().clone();
-    [
+    vec![
         (NodeBox::Reached, reached(), planted()),
         (NodeBox::Saved, two_ids(), planted()),
         (NodeBox::Answered, two_ids(), other()),

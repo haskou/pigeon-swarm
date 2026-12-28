@@ -21,7 +21,7 @@ use pigeon_sdk::handle::{
     ConversationListCursor, ConversationListPageSize, ConversationRow, HistoryDirection,
     PreviewLength,
 };
-use pigeon_sdk::{AccountId, Handle, LocalContactName, lowercase_hex};
+use pigeon_sdk::{AccountId, Handle, LocalName, lowercase_hex};
 
 use super::calls::{name_of, names_of, of_the_open_account, reserved};
 use super::delivery::newest_state;
@@ -195,7 +195,7 @@ async fn contact_of(
         session.accounts.hold(key, *account);
         session.trusts.insert(key, trust);
     }
-    let (name, chosen) = names_of(local.as_ref().map(LocalContactName::as_str), known);
+    let (name, chosen) = names_of(local.as_ref().map(LocalName::as_str), known);
     Ok(ContactLine {
         account: key,
         name,

@@ -360,12 +360,12 @@ fn a_second_submit_during_the_work_is_refused() {
     moved(&mut shell, answered(second, CONFIRMED));
 }
 
-#[test]
-fn a_press_that_the_page_does_not_offer_is_refused() {
+/// Each state of the page with the presses that it does not offer.
+fn not_offered() -> Vec<(Shell, Vec<UserEvent>)> {
     let toggle = UserEvent::PasswordRevealToggled(PasswordField::New);
     let mut working = typing();
     send(&mut working, PasswordVerdict::Ready);
-    for (shell, events) in [
+    vec![
         (
             overview(),
             vec![
@@ -395,7 +395,12 @@ fn a_press_that_the_page_does_not_offer_is_refused() {
         ),
         (after(CLOSED), vec![UserEvent::PasswordEndRead]),
         (Shell::new(), vec![UserEvent::PasswordOpenPressed]),
-    ] {
+    ]
+}
+
+#[test]
+fn a_press_that_the_page_does_not_offer_is_refused() {
+    for (shell, events) in not_offered() {
         for event in events {
             let mut shell = shell.clone();
             let name = format!("{event:?}");

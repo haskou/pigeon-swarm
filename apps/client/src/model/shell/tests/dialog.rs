@@ -4,16 +4,19 @@
 //! inert. Each dialog has its own opening; every one is checked.
 
 use super::conversation::{chatting, listed};
+use super::devices::op_of;
 use super::keep::{page, save};
 use super::nodes::{another_node, question_over};
 use super::requests::each_question;
 use super::saved_nodes::removal_over;
 use super::{moved, refused, user};
 use crate::model::shell::{
-    Choice, PortAnswer, Refusal, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent,
+    Choice, DeviceNamePress, Page, PortAnswer, Refusal, SendTicket, Shell, ShellEffect, ShellEvent,
+    UserEvent,
 };
 use crate::port::chat::{Direction, Findable, MessageText};
-use crate::port::doubles::chat::{key, line, own_name, row, slice};
+use crate::port::devices::DeviceState;
+use crate::port::doubles::chat::{device, key, line, own_devices, own_name, row, slice};
 use crate::port::username::TypedName;
 
 /// The chat with Ada, one received message read.
@@ -68,12 +71,23 @@ fn each_dialog() -> Vec<(&'static str, Shell)> {
             findable: Some(Findable::NotPublished),
         }),
     );
+    let mut device_name = with_ada();
+    moved(&mut device_name, user(UserEvent::SettingsPressed));
+    let devices = user(UserEvent::SettingsPagePressed(Page::Devices));
+    let op = op_of(&moved(&mut device_name, devices));
+    let row = device(1, DeviceState::Active, true);
+    let ask = DeviceNamePress::Ask(row.id);
+    let answer = Ok(own_devices(vec![row]));
+    let loaded = PortAnswer::DevicesLoaded { op, answer };
+    moved(&mut device_name, ShellEvent::Port(loaded));
+    moved(&mut device_name, user(UserEvent::DeviceName(ask)));
     let mut dialogs = vec![
         ("add", add),
         ("erase this chat", erase),
         ("erase pick", pick),
         ("delete contact", removal),
         ("alias", alias),
+        ("the name of a device", device_name),
         ("retention", keep),
         ("use the new node", node),
         ("remove a saved node", removal_over(with_ada())),

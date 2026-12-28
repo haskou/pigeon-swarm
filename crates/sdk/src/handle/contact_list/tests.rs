@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     ContactTrust,
-    handle::{ContactListPageSize, HandleError, LocalContactName},
+    handle::{ContactListPageSize, HandleError, LocalName},
     messenger::{ContactListing, ListedContact},
     profile::directory::AcceptedContact,
     text_display::lowercase_hex,
@@ -579,7 +579,7 @@ fn a_control_character_that_draws_nothing_changes_no_name_since_no_name_can_hold
         assert!(is_control_character(control), "{control:?}");
         // A name the user gives a contact.
         assert!(
-            LocalContactName::new(&format!("a{control}")).is_err(),
+            LocalName::new(&format!("a{control}")).is_err(),
             "{control:?}"
         );
         seen += 1;

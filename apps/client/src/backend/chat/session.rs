@@ -14,7 +14,9 @@ use std::time::Duration;
 use pigeon_sdk::handle::{ConversationListCursor, MessagePlace};
 use pigeon_sdk::linking_code::CheckCode;
 use pigeon_sdk::profile::username::AccountHandle;
-use pigeon_sdk::{AccountId, ContactCard, ContactListCursor, Handle, MessageRequestName};
+use pigeon_sdk::{
+    AccountId, ContactCard, ContactListCursor, DeviceAuthPublicKey, Handle, MessageRequestName,
+};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Mutex, Notify};
 use tokio::task::{AbortHandle, JoinHandle};
@@ -38,7 +40,7 @@ use crate::port::chat::{
     AccountKey, ChatEvent, ContactName, ContactsCursor, DeviceLineId, HistoryPosition, LinkState,
     RowKey, SendFault, StartFault, Trust,
 };
-use crate::port::devices::RemovalWait;
+use crate::port::devices::{OwnDeviceId, RemovalWait};
 use crate::port::first_run::AccountNumber;
 use crate::port::pasted_seed::PastedSeed;
 
@@ -76,6 +78,9 @@ pub(super) struct Shared<H: Account = Handle> {
     /// The number of the change of a contact's devices given out last. It counts
     /// for the whole run too, so a number of one account ends nothing of another.
     device_line_count: u64,
+    /// The number of the own device given out last. It counts for the whole run
+    /// too, so a number of one account names no device of another.
+    own_device_count: u64,
 }
 
 impl<H: Account> Shared<H> {
@@ -94,6 +99,7 @@ impl<H: Account> Shared<H> {
             next_read: None,
             told_count: 0,
             device_line_count: 0,
+            own_device_count: 0,
         }))
     }
 
@@ -131,6 +137,19 @@ impl<H: Account> Shared<H> {
     pub(super) const fn next_device_line(&mut self) -> DeviceLineId {
         self.device_line_count = self.device_line_count.saturating_add(1);
         DeviceLineId::new(self.device_line_count)
+    }
+
+    /// The number of the own device with the key `key`: the one it has in this
+    /// session, or one more. `None` with no session.
+    pub(super) fn own_device(&mut self, key: &DeviceAuthPublicKey) -> Option<OwnDeviceId> {
+        let session = self.session.as_mut()?;
+        if let Some((held, _)) = session.own_devices.iter().find(|(_, of)| of == key) {
+            return Some(*held);
+        }
+        self.own_device_count = self.own_device_count.saturating_add(1);
+        let next = OwnDeviceId::new(self.own_device_count);
+        session.own_devices.push((next, *key));
+        Some(next)
     }
 
     /// Keeps what the last open of the account came to: its fault, or none while
@@ -265,6 +284,9 @@ pub(super) struct ChatSession<H: Account = Handle> {
     pub(super) last_renewal: LastRenewal,
     /// Why the removal of a device is not finished, as the UI was told last.
     pub(super) removal_told: Vec<RemovalWait>,
+    /// The key of each own device the UI was shown, by its number: the UI hands
+    /// back a number, never a key. In memory only.
+    pub(super) own_devices: Vec<(OwnDeviceId, DeviceAuthPublicKey)>,
     /// The changes of a contact's devices as they were listed last. Held by each
     /// list and each ending of one.
     pub(super) device_changes: Listed,
@@ -332,6 +354,7 @@ impl<H: Account> ChatSession<H> {
             username_turns: Rc::new(Mutex::new(())),
             last_renewal: LastRenewal::KeysKept,
             removal_told: Vec::new(),
+            own_devices: Vec::new(),
             device_changes: Listed::default(),
         }
     }

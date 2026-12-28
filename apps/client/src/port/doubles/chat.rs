@@ -50,7 +50,8 @@ use crate::port::chat::{
 };
 use crate::port::deletion::DeletionFault;
 use crate::port::devices::{
-    DeviceFingerprintText, DeviceRow, DeviceState, DevicesFault, OwnDevices,
+    DeviceFingerprintText, DeviceNameFault, DeviceRow, DeviceState, DevicesFault, OwnDeviceId,
+    OwnDevices,
 };
 use crate::port::first_run::{AccountNumber, NodeRefusal, ReachedNode, SavedNode};
 use crate::port::paper::{PaperCopy, PaperFault};
@@ -350,13 +351,23 @@ pub(crate) fn fingerprint(digit: u8) -> DeviceFingerprintText {
     DeviceFingerprintText::new(format!("{group}-{group}-{group}-{group}"))
 }
 
-/// A device row with the fingerprint of `digit` in `state`, `this_device` or
-/// not.
+/// A device row with the number and the fingerprint of `digit` in `state`,
+/// `this_device` or not, with no name.
 pub(crate) fn device(digit: u8, state: DeviceState, this_device: bool) -> DeviceRow {
     DeviceRow {
+        id: OwnDeviceId::new(u64::from(digit)),
+        name: None,
         fingerprint: fingerprint(digit),
         state,
         this_device,
+    }
+}
+
+/// The row `row` with the name `name`.
+pub(crate) fn named_device(row: DeviceRow, name: &str) -> DeviceRow {
+    DeviceRow {
+        name: Some(LocalNameText::new(name.to_owned())),
+        ..row
     }
 }
 
@@ -490,6 +501,8 @@ pub(crate) struct ChatScript {
     pub(crate) keep: Result<(), KeepFault>,
     /// The answer of `own_devices`.
     pub(crate) devices: Result<OwnDevices, DevicesFault>,
+    /// The answer of `name_own_device`.
+    pub(crate) device_name: Result<(), DeviceNameFault>,
     /// The answer of `kept_node`.
     pub(crate) kept_node: Result<Option<SavedNode>, NodeRefusal>,
     /// The answer of `keep_node`.
@@ -570,6 +583,7 @@ impl ChatScript {
             }),
             keep: Ok(()),
             devices: Ok(own_devices(vec![device(1, DeviceState::Active, true)])),
+            device_name: Ok(()),
             kept_node: Ok(None),
             keep_node: Ok(()),
             account_at: AccountAt::Held,
@@ -668,6 +682,8 @@ pub(crate) enum ChatCall {
     SetKeep(Option<KeepNewest>),
     /// `own_devices`.
     OwnDevices,
+    /// `name_own_device`, with the device and the name; `None` removes it.
+    NameOwnDevice(OwnDeviceId, Option<LocalNameText>),
     /// `kept_node`.
     KeptNode,
     /// `keep_node`, with the node.

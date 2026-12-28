@@ -21,6 +21,7 @@ use dioxus::prelude::*;
 
 use super::accessibility::AccessibilityView;
 use super::account::AccountView;
+use super::device_name::DeviceNameDialog;
 use super::devices::DevicesView;
 use super::handlers::{FieldForm, KEEP_ALL, KEEP_CHOICE, KEEP_NEWEST, ShellControl};
 use super::nodes::{
@@ -47,8 +48,8 @@ use crate::model::shell::strings::SETTINGS_PAGES;
 use crate::model::shell::strings::history::keep_fault;
 use crate::model::shell::strings::language as language_strings;
 use crate::model::shell::{
-    Choice, DevicesPage, KeepPage, LanguageNote, NodesPage, Page, PasswordPage, Previews,
-    ProfilePage, Read, Save, SecurityPage, Senders, Strangers, UsernamePage,
+    Choice, DeviceNaming, DevicesPage, KeepPage, LanguageNote, NodesPage, Page, PasswordPage,
+    Previews, ProfilePage, Read, Save, SecurityPage, Senders, Strangers, UsernamePage,
 };
 use crate::port::first_run::{AccountNumber, Tier};
 use crate::port::pasted_seed::PastedCopy;
@@ -87,6 +88,8 @@ pub struct Pages {
     pub node_copy: Option<NodeCopy>,
     /// The Devices page.
     pub devices: DevicesPage,
+    /// The change of the name of an own device, for the same page.
+    pub device_naming: DeviceNaming,
     /// The Security and recovery page.
     pub security: SecurityPage,
     /// The change of the password, for the same page.
@@ -121,6 +124,7 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
         nodes,
         node_copy,
         devices,
+        device_naming,
         security,
         password,
         number,
@@ -138,7 +142,7 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
         Save::Confirming(keep) => Some(keep.rows()),
         Save::Idle | Save::Saving { .. } | Save::Saved(_) | Save::Failed(_) => None,
     };
-    let behind_dialog = settings.dialog_open(&nodes, &username_page);
+    let behind_dialog = settings.dialog_open(&nodes, device_naming, &username_page);
     let page = settings.page;
     let question = nodes.dialog.clone();
     let can_remove = nodes.can_remove();
@@ -195,7 +199,7 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
                         AccountView { number, username, profile }
                     },
                     Page::Devices => rsx! {
-                        DevicesView { devices, tier }
+                        DevicesView { devices: devices.clone(), naming: device_naming, tier }
                     },
                     Page::Security => rsx! {
                         SecurityView { page: security, password, tier, number, copy: pasted_copy }
@@ -223,6 +227,9 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
             // no press, no focus and no key.
             if page == Page::Account {
                 UsernameDialog { page: username_page }
+            }
+            if page == Page::Devices {
+                DeviceNameDialog { devices, naming: device_naming, tier }
             }
             if page == Page::Nodes {
                 if let Some((node, why)) = without {

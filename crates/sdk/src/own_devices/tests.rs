@@ -47,7 +47,7 @@ fn a_profile_with_no_own_list_has_no_rows() {
     let directory = tempfile::tempdir().unwrap();
     let profile = new_profile(&directory);
 
-    assert_eq!(profile.own_device_rows().unwrap(), []);
+    assert!(profile.own_device_rows().unwrap().is_empty());
 }
 
 /// A profile that keeps its first list has one row: its own key, active, with

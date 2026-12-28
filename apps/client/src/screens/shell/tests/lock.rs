@@ -14,13 +14,18 @@ use super::dialogs::{after, confirming, each_step_inside};
 use super::{Run, held, open_with_two, say};
 use crate::model::first_run::LockNote;
 use crate::model::shell::{Composer, Shell, ShellEvent, UserEvent};
-use crate::port::chat::{ChatBackend, ChatEvent, Direction, LinkState, MessageText};
+use crate::port::chat::{ChatBackend, ChatEvent, ContactName, Direction, LinkState, MessageText};
 use crate::port::doubles::chat::{ChatCall, ChatDouble, ChatScript, Waits, contact, line, slice};
 use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::{ShellControl, row_form};
 use crate::screens::shell::{ChatHandle, OffsetHandle, ShellScreen, ShellView};
 use crate::test_probes::{Page, key_press};
 use crate::text::shell::{locking, side};
+
+/// The own display name of the account of [`Run`], as the unlock screen gets it.
+fn sam() -> ContactName {
+    ContactName::chosen("Sam Rivera".to_owned())
+}
 
 #[test]
 fn the_menu_holds_user_settings_and_lock_in_the_user_bar() {
@@ -65,7 +70,11 @@ fn the_lock_row_asks_the_port_to_lock_and_tells_the_app_to_return_to_unlock() {
             .count(),
         1
     );
-    assert_eq!(*run.locked.borrow(), [LockNote::default()]);
+    let note = LockNote {
+        name: Some(sam()),
+        ..LockNote::default()
+    };
+    assert_eq!(*run.locked.borrow(), [note]);
     // The shell is the one of a new window: nothing of the account stays.
     assert_eq!(run.model(), Shell::new());
 }
@@ -124,6 +133,7 @@ fn the_lock_row_says_that_a_draft_was_dropped_when_the_shell_held_one() {
         *run.locked.borrow(),
         [LockNote {
             draft_dropped: true,
+            name: Some(sam()),
             ..LockNote::default()
         }]
     );
@@ -320,6 +330,7 @@ fn a_dialog_that_cannot_be_closed_has_a_way_to_lock_and_no_other_dialog_has() {
             "delete the contact",
             "erase the chat",
             "save the alias",
+            "save the name of a device",
         ]
     );
 }

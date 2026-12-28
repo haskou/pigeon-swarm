@@ -179,7 +179,7 @@ fn lock_closes_the_account_whose_state_cannot_be_read_and_asks_for_the_password(
     let lock = Event::Unlock(UnlockEvent::LockPressed);
     assert_eq!(moved(&mut flow, lock), Effect::CloseUnlocked);
     assert_eq!(state_of(&flow), UnlockState::Form { problem: None });
-    assert_eq!(flow.session().lock_note(), Some(LockNote::default()));
+    assert_eq!(flow.session().lock_note(), Some(&LockNote::default()));
 }
 
 #[test]
@@ -190,6 +190,7 @@ fn a_lock_where_the_state_cannot_be_read_keeps_the_removal_that_led_to_the_gate(
             draft_dropped: true,
             send_unanswered: true,
             removed,
+            name: None,
         });
         let start = ProfileStart::ProfileExists { tier: None };
         for event in [
@@ -206,7 +207,7 @@ fn a_lock_where_the_state_cannot_be_read_keeps_the_removal_that_led_to_the_gate(
             removed,
             ..LockNote::default()
         };
-        assert_eq!(flow.session().lock_note(), Some(note));
+        assert_eq!(flow.session().lock_note(), Some(&note));
     }
 }
 

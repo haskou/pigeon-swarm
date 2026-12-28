@@ -288485,7 +288485,7 @@
 ],
 "properties": {
 "Kind": "info",
-"Text": "If you accept, this person can write to you and is added to your contacts. You cannot undo this.",
+"Text": "Accepting adds this person to your contacts and lets them message you. You can’t undo this decision.",
 "Show title": false,
 "Glyph": {
 "$step": 1127,
@@ -291703,7 +291703,7 @@
 ],
 "properties": {
 "Kind": "info",
-"Text": "If you accept, this person can write to you and is added to your contacts. You cannot undo this.",
+"Text": "Accepting adds this person to your contacts and lets them message you. You can’t undo this decision.",
 "Show title": false,
 "Glyph": {
 "$step": 1127,
@@ -292143,8 +292143,8 @@
 "command": "node.create",
 "params": {
 "type": "text",
-"name": "The sender is not confirmed.",
-"text": "The sender is not confirmed. If you accept, this person can write to you and is added to your contacts. You cannot undo this.",
+"name": "It’s not confirmed who sent ",
+"text": "It’s not confirmed who sent this request. Accepting adds them to your contacts and lets them message you. You can’t undo this decision.",
 "props": {
 "fill": {
 "$var": "text/2"
@@ -297698,7 +297698,7 @@
 ],
 "properties": {
 "Kind": "info",
-"Text": "If you accept, this person can write to you and is added to your contacts. You cannot undo this.",
+"Text": "Accepting adds this person to your contacts and lets them message you. You can’t undo this decision.",
 "Show title": false,
 "Glyph": {
 "$step": 1127,
@@ -315895,7 +315895,7 @@
 ],
 "properties": {
 "Kind": "info",
-"Text": "If you accept, this person can write to you and is added to your contacts. You cannot undo this.",
+"Text": "Accepting adds this person to your contacts and lets them message you. You can’t undo this decision.",
 "Show title": false,
 "Glyph": {
 "$step": 1127,
@@ -316512,7 +316512,7 @@
 ],
 "properties": {
 "Kind": "info",
-"Text": "If you accept, this person can write to you and is added to your contacts. You cannot undo this.",
+"Text": "Accepting adds this person to your contacts and lets them message you. You can’t undo this decision.",
 "Show title": false,
 "Glyph": {
 "$step": 1127,
@@ -317145,7 +317145,7 @@
 ],
 "properties": {
 "Kind": "info",
-"Text": "If you accept, this person can write to you and is added to your contacts. You cannot undo this.",
+"Text": "Accepting adds this person to your contacts and lets them message you. You can’t undo this decision.",
 "Show title": false,
 "Glyph": {
 "$step": 1127,
@@ -320363,7 +320363,7 @@
 ],
 "properties": {
 "Kind": "info",
-"Text": "If you accept, this person can write to you and is added to your contacts. You cannot undo this.",
+"Text": "Accepting adds this person to your contacts and lets them message you. You can’t undo this decision.",
 "Show title": false,
 "Glyph": {
 "$step": 1127,
@@ -330997,7 +330997,7 @@
 ],
 "properties": {
 "Kind": "info",
-"Text": "If you accept, this person can write to you and is added to your contacts. You cannot undo this.",
+"Text": "Accepting adds this person to your contacts and lets them message you. You can’t undo this decision.",
 "Show title": false,
 "Glyph": {
 "$step": 1127,
@@ -416184,8 +416184,8 @@
 "command": "node.create",
 "params": {
 "type": "text",
-"name": "Not delivered. This person m",
-"text": "Not delivered. This person may not have it.",
+"name": "This message couldn’t be sen",
+"text": "This message couldn’t be sent.",
 "props": {
 "fill": {
 "$var": "danger"
@@ -507736,7 +507736,7 @@
 ],
 "properties": {
 "Kind": "info",
-"Text": "If you accept, this person can write to you and is added to your contacts. You cannot undo this.",
+"Text": "Accepting adds this person to your contacts and lets them message you. You can’t undo this decision.",
 "Show title": false,
 "Glyph": {
 "$step": 1127,

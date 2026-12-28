@@ -7,9 +7,9 @@
 use crate::model::shell::Full;
 use crate::port::chat::{
     AddFault, CardFault, Delivery, EndedWhy, FindFault, HistoryFault, LinkState, ListFault,
-    NumberFault, PasteFault, Rest, SendFault, StartFault, StoreFault, Trust,
+    NameFault, NumberFault, PasteFault, Rest, SendFault, StartFault, StoreFault, Trust,
 };
-use crate::port::devices::{DevicesFault, RemovalWait};
+use crate::port::devices::{DeviceNameFault, DevicesFault, RemovalWait};
 pub(super) use crate::port::doubles::chat::{ACCEPT_FAULTS, REQUEST_DELETE_FAULTS};
 use crate::port::doubles::every_variant;
 use crate::port::profile::ProfileFault;
@@ -188,6 +188,33 @@ every_variant!(pub(super) DEVICES_FAULTS: DevicesFault = [
     DevicesFault::Unclassified,
 ]);
 
+every_variant!(pub(super) NAME_FAULTS: NameFault = [
+    NameFault::Empty,
+    NameFault::TooLong,
+    NameFault::ControlCharacter,
+    NameFault::Unclassified,
+]);
+
+/// One of each kind of [`DeviceNameFault`]; the kinds of a refused text are
+/// [`NAME_FAULTS`].
+pub(super) const DEVICE_NAME_FAULTS: &[DeviceNameFault] = &[
+    DeviceNameFault::Text(NAME_FAULTS[0]),
+    DeviceNameFault::Text(NAME_FAULTS[1]),
+    DeviceNameFault::Text(NAME_FAULTS[2]),
+    DeviceNameFault::Text(NAME_FAULTS[3]),
+    DeviceNameFault::NotListed,
+    DeviceNameFault::Store,
+    DeviceNameFault::Closed,
+    DeviceNameFault::Unclassified,
+];
+const _: fn(DeviceNameFault) = |fault| match fault {
+    DeviceNameFault::Text(_)
+    | DeviceNameFault::NotListed
+    | DeviceNameFault::Store
+    | DeviceNameFault::Closed
+    | DeviceNameFault::Unclassified => {}
+};
+
 every_variant!(pub(super) REMOVAL_WAITS: RemovalWait = [
     RemovalWait::Refused,
     RemovalWait::LocalFailure,
@@ -262,6 +289,8 @@ fn every_list_has_each_variant_once() {
     distinct(NUMBER_FAULTS);
     distinct(CARD_FAULTS);
     distinct(DEVICES_FAULTS);
+    distinct(NAME_FAULTS);
+    distinct(DEVICE_NAME_FAULTS);
     distinct(REMOVAL_WAITS);
     distinct(PROFILE_FAULTS);
     distinct(NODE_FAULTS);

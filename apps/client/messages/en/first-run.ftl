@@ -101,6 +101,7 @@ first-run-unlock-locked-title = Pigeon Swarm is locked
 first-run-unlock-locked-text = Your account is closed on this device until you unlock it.
 first-run-unlock-locked-draft = Text that was still in a message box was not kept. A message that the chat shows as not sent is still there.
 first-run-unlock-locked-send = A message you just sent may not have been sent. Check the chat after you unlock.
+first-run-unlock-locked-account = Account that was open
 first-run-unlock-removed-title = This device was removed from your account.
 first-run-unlock-removed-text = Unlock to see the notice.
 first-run-unlock-memory-short =

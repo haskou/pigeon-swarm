@@ -65,12 +65,14 @@ pub mod conversation;
 pub mod delete_modal;
 pub mod delivery;
 pub mod details;
+pub mod device_name;
 pub mod devices;
 pub mod forms;
 mod grouping;
 pub mod handlers;
 pub mod history;
 pub mod home;
+pub mod name_dialog;
 pub mod news;
 pub mod nodes;
 pub mod notices;
@@ -253,13 +255,15 @@ fn applier(mut shell: Signal<Shell>, locks: Locks) -> impl FnMut(ShellEvent) -> 
             send_unanswered,
             removed,
             password,
-        }) = outcome
+            own_name,
+        }) = &outcome
         {
             locks.ended.call(LockNote {
-                draft_dropped,
-                send_unanswered,
-                removed,
-                password,
+                draft_dropped: *draft_dropped,
+                send_unanswered: *send_unanswered,
+                removed: *removed,
+                password: *password,
+                name: own_name.clone(),
             });
         }
         outcome
@@ -401,7 +405,7 @@ pub fn ShellView(
         let backend = Rc::clone(&backend);
         let nodes = Rc::clone(&nodes);
         move |control: ShellControl| {
-            focus.pressed(control.form());
+            focus.pressed(control.opener());
             if let Some(language) = handlers::language_of(control) {
                 let (kept, effect) =
                     handlers::choose_language(language, &*languages, &mut shell.write());
@@ -589,6 +593,7 @@ pub fn ShellView(
                         nodes: state.nodes.clone(),
                         node_copy: state.node_copy.clone(),
                         devices: state.devices.clone(),
+                        device_naming: state.device_naming,
                         security: state.security.clone(),
                         password: state.password.clone(),
                         number: state.account_number.clone(),

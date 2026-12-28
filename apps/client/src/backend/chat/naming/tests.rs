@@ -5,12 +5,12 @@
 //! beside it.
 
 use pigeon_sdk::error::SdkError;
-use pigeon_sdk::{HandleError, LocalContactNameError};
+use pigeon_sdk::{HandleError, LocalNameError};
 
 use super::{alias_fault, checked, clear_alias, name_fault, set_alias};
 use crate::backend::chat::session::Shared;
 use crate::backend::settings::LibrarySettings;
-use crate::port::chat::{AccountKey, AliasFault, LocalNameText};
+use crate::port::chat::{AccountKey, AliasFault, LocalNameText, NameFault};
 use crate::port::doubles::block_on;
 
 fn text(text: &str) -> LocalNameText {
@@ -19,27 +19,24 @@ fn text(text: &str) -> LocalNameText {
 
 #[test]
 fn a_text_the_library_refuses_is_refused_with_its_own_reason() {
-    assert_eq!(name_fault(LocalContactNameError::Empty), AliasFault::Empty);
+    assert_eq!(name_fault(LocalNameError::Empty), NameFault::Empty);
+    assert_eq!(name_fault(LocalNameError::TooLong), NameFault::TooLong);
     assert_eq!(
-        name_fault(LocalContactNameError::TooLong),
-        AliasFault::TooLong
-    );
-    assert_eq!(
-        name_fault(LocalContactNameError::ControlCharacter),
-        AliasFault::ControlCharacter
+        name_fault(LocalNameError::ControlCharacter),
+        NameFault::ControlCharacter
     );
 }
 
 #[test]
 fn the_rules_of_the_library_decide_the_text_before_any_call() {
-    assert_eq!(checked(&text("")).err(), Some(AliasFault::Empty));
+    assert_eq!(checked(&text("")).err(), Some(NameFault::Empty));
     assert_eq!(
         checked(&text(&"a".repeat(129))).err(),
-        Some(AliasFault::TooLong)
+        Some(NameFault::TooLong)
     );
     assert_eq!(
         checked(&text("Mum\u{7}")).err(),
-        Some(AliasFault::ControlCharacter)
+        Some(NameFault::ControlCharacter)
     );
     let longest = "a".repeat(128);
     assert_eq!(
@@ -52,9 +49,21 @@ fn the_rules_of_the_library_decide_the_text_before_any_call() {
 
 #[test]
 fn a_text_that_draws_nothing_is_empty() {
-    assert_eq!(checked(&text("\u{200b}")).err(), Some(AliasFault::Empty));
+    assert_eq!(checked(&text("\u{200b}")).err(), Some(NameFault::Empty));
     assert!(checked(&text("Mum")).is_ok());
     assert!(checked(&text("\u{200b}M")).is_ok());
+}
+
+#[test]
+fn a_text_that_is_no_name_is_no_alias_for_the_same_reason() {
+    for (fault, alias) in [
+        (NameFault::Empty, AliasFault::Empty),
+        (NameFault::TooLong, AliasFault::TooLong),
+        (NameFault::ControlCharacter, AliasFault::ControlCharacter),
+        (NameFault::Unclassified, AliasFault::Unclassified),
+    ] {
+        assert_eq!(AliasFault::from(fault), alias);
+    }
 }
 
 #[test]

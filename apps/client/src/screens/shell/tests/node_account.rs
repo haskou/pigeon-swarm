@@ -504,7 +504,7 @@ fn the_way_back_and_the_reason_of_a_refusal_come_into_sight() {
     let sheet = sheet();
     for (selectors, wanted) in [
         (
-            ".window:has(.node-asking),\n.settings-main:has(.node-asking),\n\
+            ".window:has(.node-asking),\n.settings-main:has(.node-asking, .asked-again),\n\
              .dialog-layer:has(.node-asking, .asked-again),\n\
              .dialog.scrolls .dialog-body:has(.node-asking, .asked-again) {",
             "scroll-snap-type: y mandatory;",

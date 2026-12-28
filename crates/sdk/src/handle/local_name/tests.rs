@@ -7,40 +7,37 @@ use super::*;
 
 #[test]
 fn a_name_gives_back_the_text_it_was_made_with() {
-    let name = LocalContactName::new("Mamá 🕊").unwrap();
+    let name = LocalName::new("Mamá 🕊").unwrap();
     assert_eq!(name.as_str(), "Mamá 🕊");
 }
 
 #[test]
 fn an_empty_text_is_the_empty_error() {
-    assert_eq!(
-        LocalContactName::new("").err(),
-        Some(LocalContactNameError::Empty)
-    );
+    assert_eq!(LocalName::new("").err(), Some(LocalNameError::Empty));
 }
 
 #[test]
 fn a_text_over_the_display_name_cap_is_the_too_long_error() {
     assert_eq!(
-        LocalContactName::new(&"n".repeat(129)).err(),
-        Some(LocalContactNameError::TooLong)
+        LocalName::new(&"n".repeat(129)).err(),
+        Some(LocalNameError::TooLong)
     );
 }
 
 #[test]
 fn a_text_with_a_control_character_is_the_control_character_error() {
     assert_eq!(
-        LocalContactName::new("a\u{1b}[31mb").err(),
-        Some(LocalContactNameError::ControlCharacter)
+        LocalName::new("a\u{1b}[31mb").err(),
+        Some(LocalNameError::ControlCharacter)
     );
 }
 
 #[test]
 fn the_errors_carry_no_text() {
     for error in [
-        LocalContactNameError::Empty,
-        LocalContactNameError::TooLong,
-        LocalContactNameError::ControlCharacter,
+        LocalNameError::Empty,
+        LocalNameError::TooLong,
+        LocalNameError::ControlCharacter,
     ] {
         assert!(error.to_string().starts_with("the local name"), "{error}");
     }

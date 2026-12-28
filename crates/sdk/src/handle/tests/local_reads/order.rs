@@ -11,10 +11,10 @@ use super::{
     },
     bob_id, card_of_four_nodes, home_with_bob, in_time, still_runs,
 };
-use crate::handle::{Handle, LocalContactName, RetentionSetting};
+use crate::handle::{Handle, LocalName, RetentionSetting};
 
-fn name(text: &str) -> LocalContactName {
-    LocalContactName::new(text).unwrap()
+fn name(text: &str) -> LocalName {
+    LocalName::new(text).unwrap()
 }
 
 /// What the three reads show: the local name of Bob, whether strangers are refused, and the

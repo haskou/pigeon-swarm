@@ -4,9 +4,11 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::SystemTime;
 
 use dioxus::prelude::*;
-use pigeon_platform::utc_offset::UtcOffset;
+use pigeon_platform::utc_offset::{LocalOffset, UtcOffset};
 
 use super::chats::{every_delivery, heard, row_at, with_chats, wrote};
 use super::history::{loaded, settings_page, space};
@@ -20,8 +22,9 @@ use crate::port::first_run::Tier;
 use crate::port::language::NotKept;
 use crate::port::previews::PreviewStore;
 use crate::screens::shell::handlers::ShellControl;
+use crate::screens::shell::side::last_line;
 use crate::screens::shell::{ChatHandle, OffsetHandle, PreviewsHandle, ShellScreen, ShellView};
-use crate::test_probes::{Page as TestPage, escaped};
+use crate::test_probes::{Page as TestPage, english, escaped};
 use crate::text::requests::setting::NOT_SAVED;
 
 /// A message that is in no text of ours.
@@ -84,6 +87,38 @@ fn a_hidden_message_still_says_when_an_own_one_may_not_have_arrived() {
         assert!(!row.contains("chat-row-time"), "{state:?}: {row}");
         let said = row.contains(&escaped(&say(words)));
         assert_eq!(said, state != Delivery::Sent, "{state:?}: {row}");
+    }
+}
+
+/// A zone that counts how often a time is asked for.
+#[derive(Default)]
+struct CountedZone(AtomicUsize);
+
+impl LocalOffset for CountedZone {
+    fn offset_at(&self, _instant: SystemTime) -> UtcOffset {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        UtcOffset::UTC
+    }
+}
+
+#[test]
+fn for_a_hidden_message_no_text_and_no_time_is_prepared() {
+    let mut rows = vec![heard(SAID)];
+    rows.extend(every_delivery().into_iter().map(|(state, ..)| wrote(state)));
+    for row in rows {
+        let state = row.last.delivery;
+        let column = with_chats(vec![row]).column();
+        let zone = CountedZone::default();
+        let line = |previews| last_line(&column.rows[0], &english(), &zone, None, previews);
+        let (last, own) = line(false);
+        assert_eq!(last, None, "{state:?}");
+        assert_eq!(zone.0.load(Ordering::Relaxed), 0, "{state:?}");
+        // The state of an own message is read all the same.
+        let in_doubt = state.is_some_and(|state| state != Delivery::Sent);
+        assert_eq!(own.is_some(), in_doubt, "{state:?}");
+        // The control: a message that shows has both.
+        assert!(line(true).0.is_some(), "{state:?}");
+        assert!(zone.0.load(Ordering::Relaxed) > 0, "{state:?}");
     }
 }
 

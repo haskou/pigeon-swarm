@@ -247,6 +247,9 @@ where
                 answer,
                 reply,
             } => self.answer_own_device_change(change, answer, reply),
+            Command::SetOwnDeviceLocalName { key, name, reply } => {
+                self.set_own_device_local_name(key, name, reply);
+            }
             Command::AcknowledgeContactDeviceChange { change, reply } => {
                 self.acknowledge_contact_device_change(change, reply);
             }

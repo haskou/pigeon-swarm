@@ -828,6 +828,7 @@ fn a_lock_calls_the_port_once_hands_the_answer_to_the_model_and_ends_with_the_re
                 send_unanswered: false,
                 removed: false,
                 password: PasswordDoubt::Settled,
+                own_name: None,
             })],
         ),
         port(&double),

@@ -15,6 +15,9 @@
 //! [`ObservedSet::revokes`], a revoked entry of the observed set or its floor over the `added_at`
 //! of the held list that names the key (ADR 0011 point 7.2): a key that a full list dropped below
 //! its floor is `Revoked` while the held list still lists it.
+//!
+//! A row also carries the name the user gave the device (`profile::own_device_local_name`), which
+//! says nothing about its state.
 
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
@@ -24,6 +27,7 @@ use pigeon_core::own_list::standing::{OwnKeyStanding, refuse_signing};
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, observation::observed_set::ObservedSet,
 };
+use pigeon_store::local_names::LocalName;
 
 use crate::{
     error::SdkError,
@@ -61,14 +65,16 @@ impl std::fmt::Display for OwnDeviceState {
     }
 }
 
-/// One device key of the account: its id, the key, its state and whether it is
-/// this device's own key. Public data.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One device key of the account: its id, the key, its state, whether it is
+/// this device's own key, and the name the user gave it. That name is private
+/// to the user, so the row has no `Debug`, `Display` or `Serialize`.
+#[derive(Clone, PartialEq, Eq)]
 pub struct OwnDeviceRow {
     device_id: DeviceId,
     key: DeviceAuthPublicKey,
     state: OwnDeviceState,
     this_device: bool,
+    local_name: Option<LocalName>,
 }
 
 impl OwnDeviceRow {
@@ -95,6 +101,24 @@ impl OwnDeviceRow {
     #[must_use]
     pub const fn is_this_device(&self) -> bool {
         self.this_device
+    }
+
+    /// The name the user gave this device, which only this profile keeps, or
+    /// `None` when he gave none
+    /// ([`Handle::set_own_device_local_name`](crate::Handle::set_own_device_local_name)).
+    /// It belongs to the key, whatever its state is, and it is no proof of
+    /// which device holds the key: a front end shows
+    /// [`OwnDeviceRow::fingerprint`] too where the user decides about one. A
+    /// name that no longer reads back gives `None` and hides no row.
+    #[must_use]
+    pub fn local_name(&self) -> Option<&str> {
+        self.local_name.as_ref().map(LocalName::as_str)
+    }
+
+    /// The row with the name `local_name`.
+    #[must_use]
+    pub(crate) fn named(self, local_name: Option<LocalName>) -> Self {
+        Self { local_name, ..self }
     }
 
     /// The one display form of the key (spec section 3.13.8).
@@ -182,6 +206,7 @@ fn row_of(
         key,
         state,
         this_device,
+        local_name: None,
     }
 }
 
@@ -223,13 +248,24 @@ pub fn refuse_signing_unless_allowed(
 
 impl Profile {
     /// The rows of the devices of the own account, from the held own list and
-    /// the observed set of this profile: nothing is read from the network.
-    /// Empty while the profile holds no own list.
+    /// the observed set of this profile, each with the name the user gave the
+    /// device: nothing is read from the network. Empty while the profile holds
+    /// no own list.
     ///
     /// # Errors
     /// [`SdkError::OwnRecordInvalid`] for a stored record that no longer
     /// verifies; [`SdkError::Store`] for a stored record the store cannot read.
+    /// A malformed name is no error: its row has none. A name row that fails its
+    /// record tag is [`SdkError::Store`] for the whole read.
     pub fn own_device_rows(&self) -> Result<Vec<OwnDeviceRow>, SdkError> {
+        self.with_local_names(self.unnamed_own_device_rows()?)
+    }
+
+    /// [`Profile::own_device_rows`] with no name read.
+    ///
+    /// # Errors
+    /// As [`Profile::own_device_rows`].
+    pub(crate) fn unnamed_own_device_rows(&self) -> Result<Vec<OwnDeviceRow>, SdkError> {
         let Some(kept) = self.published_records_crypto(self.account_id())? else {
             return Ok(Vec::new());
         };

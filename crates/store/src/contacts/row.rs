@@ -119,7 +119,8 @@ pub(crate) fn row_of_contact_named(
 /// has no `Debug`, `Clone`, `Display` or `Serialize`.
 pub struct ContactRowNames(Option<StoredNames>);
 
-/// The accounts, in hex, that have a row in each family.
+/// What follows the prefix in the name of each row of a family: an account in hex. `local_names`
+/// also holds `device.` and a device key in hex for each named device of the user: no account.
 struct StoredNames {
     tombstones: BTreeSet<String>,
     trust: BTreeSet<String>,

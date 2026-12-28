@@ -3,10 +3,12 @@
 //!
 //! The press drops the whole shell, so nothing of the account is drawn from
 //! then on: no contact, no draft, no message text, no card and no name. Only
-//! what the unlock screen has to say about it is decided there and kept
-//! ([`Dropped`]). Then the chat port stops every call in flight and closes the
-//! account. While locking, accept the lock result and record the first device
-//! removal for the unlock screen. Ignore other late replies and runtime events.
+//! what the unlock screen has to say is decided there and kept: what became of
+//! the messages ([`Dropped`]) and the own display name (`name_to_keep`), which
+//! the page of the lock does not show. Then the chat port stops every call in
+//! flight and closes the account. While locking, accept the lock result and
+//! record the first device removal for the unlock screen. Ignore other late
+//! replies and runtime events.
 //! The full rule stands at `closing`. The answer of the lock tells the window
 //! to go back to the unlock screen.
 //!
@@ -30,7 +32,8 @@
 //! unlock screen says.
 
 use super::{Composer, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, Step};
-use crate::port::chat::{ChatEvent, LinkState, StartFault};
+use crate::port::chat::{ChatEvent, ContactName, LinkState, Me, StartFault, signed_name};
+use crate::text::names::cut_name;
 
 /// The messages the press of "Lock" dropped, for the unlock screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,8 +53,17 @@ impl Dropped {
     };
 }
 
+/// The own display name as the unlock screen shows it after a lock, cut short.
+/// `None` for a person with none, or with one that is not shown as a name: the
+/// username never takes its place, because an account is found by it.
+fn name_to_keep(me: &Me) -> Option<ContactName> {
+    let signed = me.name.as_ref()?;
+    signed_name(signed.text(), |text| ContactName::chosen(cut_name(text)))
+}
+
 /// The one way a lock starts: everything of the account goes, and what the unlock
-/// screen says is kept. `removed` says that this device was removed from it.
+/// screen says is kept. `removed` says that this device was removed from it: it
+/// can be in other hands, so no name is kept.
 fn start(shell: &Shell, removed: bool) -> (Shell, ShellEffect) {
     (
         Shell {
@@ -61,6 +73,11 @@ fn start(shell: &Shell, removed: bool) -> (Shell, ShellEffect) {
                 draft: shell.holds_a_draft(),
                 unanswered: shell.waits_for_a_send(),
             },
+            own_name: shell
+                .me
+                .as_ref()
+                .filter(|_| !removed)
+                .and_then(name_to_keep),
             password: shell.password.after_lock(),
             ..Shell::new()
         },
@@ -113,9 +130,10 @@ impl Shell {
 
 /// An event while the account closes. Two are taken: the answer of the lock, which
 /// ends it, and the first word that this device was removed from the account, from
-/// the link, the opening or the start. After that word the lock goes on, and the
-/// unlock screen says the removal. A press is refused as busy, and every other
-/// late reply and event, a second removal too, as unexpected.
+/// the link, the opening or the start. After that word the lock goes on, the name
+/// is dropped, and the unlock screen says the removal. A press is refused as
+/// busy, and every other late reply and event, a second removal too, as
+/// unexpected.
 pub(super) fn closing(shell: &Shell, event: &ShellEvent) -> Step {
     match event {
         ShellEvent::Port(PortAnswer::Locked) => Ok((
@@ -125,6 +143,7 @@ pub(super) fn closing(shell: &Shell, event: &ShellEvent) -> Step {
                 send_unanswered: shell.dropped.unanswered,
                 removed: shell.removed,
                 password: shell.password.doubt,
+                own_name: shell.own_name.clone(),
             },
         )),
         ShellEvent::Runtime(
@@ -137,6 +156,7 @@ pub(super) fn closing(shell: &Shell, event: &ShellEvent) -> Step {
             Ok((
                 Shell {
                     removed: true,
+                    own_name: None,
                     ..shell.clone()
                 },
                 ShellEffect::None,

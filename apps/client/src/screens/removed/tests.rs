@@ -355,8 +355,8 @@ const DELIVERY_LINES: [(Delivery, &str, &str); 11] = [
     ),
     (
         Delivery::NotDelivered,
-        "Not delivered. This person may not have it.",
-        "No entregado. Puede que esta persona no lo tenga.",
+        "This message couldn’t be sent.",
+        "No se pudo enviar este mensaje.",
     ),
     (
         Delivery::Unconfirmed(None),

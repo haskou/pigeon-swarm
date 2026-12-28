@@ -13,7 +13,7 @@ use crate::{
     handle::{
         ContactListCursor, ContactListPage, ContactListPageSize, ContactNames, ContactRow,
         ConversationListCursor, ConversationListPageSize, ConversationPage, HandleError,
-        HistoryCursor, HistoryPage, HistoryPageSize, LocalContactName, MessageRequestCursor,
+        HistoryCursor, HistoryPage, HistoryPageSize, LocalName, MessageRequestCursor,
         MessageRequestPage, MessageRequestPageSize, OwnDeviceChange, PaperSeedCheck, PreviewLength,
         TypedSeed, UsernameStatus,
         command::Reply,
@@ -233,13 +233,10 @@ where
     }
 
     /// The local name of the contact `account`.
-    fn contact_local_name(
-        &self,
-        account: &AccountId,
-    ) -> Result<Option<LocalContactName>, HandleError> {
+    fn contact_local_name(&self, account: &AccountId) -> Result<Option<LocalName>, HandleError> {
         self.profile
             .contact_local_name(account.as_crypto())
-            .map(|name| name.map(LocalContactName::of_store))
+            .map(|name| name.map(LocalName::of_store))
             .map_err(HandleError::Sdk)
     }
 

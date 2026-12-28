@@ -764,11 +764,13 @@ fn a_lock_during_the_hand_over_drops_the_passwords() {
 #[test]
 fn a_lock_while_the_change_runs_is_told_to_the_unlock_screen() {
     use crate::model::first_run::{LockNote, PasswordDoubt};
+    use crate::port::chat::ContactName;
     let mut run = form_over(Ok(PasswordChanged::Confirmed), Waits::Change);
     send(&mut run, OLD, NEW, NEW);
     assert!(run.press(ShellControl::Lock));
     let note = LockNote {
         password: PasswordDoubt::MayHaveChanged,
+        name: Some(ContactName::chosen("Sam Rivera".to_owned())),
         ..LockNote::default()
     };
     assert_eq!(*run.locked.borrow(), [note]);

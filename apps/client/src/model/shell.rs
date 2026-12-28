@@ -33,15 +33,15 @@ use super::node_copy::{NodeBox, NodeCopy};
 use crate::port::account_at::AccountAt;
 use crate::port::chat::{
     AcceptFault, Accepted, AccountKey, AddAnswer, AddFault, AliasFault, CardFault, CardFound,
-    CardText, ChatEvent, ChatPage, ContactLine, ContactPage, ContactsCursor, DeleteFault,
-    DeleteUnsentFault, DeviceLine, DeviceLineId, DeviceLinesFault, FindFault, Findable, Found,
-    HistoryFault, HistorySlice, KnownNames, ListFault, LocalNameText, Me, MessageText, NotEnded,
-    NumberFault, PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestList, RequestSet,
-    RequestTexts, RequestsDeleted, RowKey, SafetyNumber, SearchText, SendFault, SendOutcome,
-    ShownFault, StartFault, StartReport, StoreFault, StrangersFault, TextsFault, Told, Trust,
-    TypedNumber,
+    CardText, ChatEvent, ChatPage, ContactLine, ContactName, ContactPage, ContactsCursor,
+    DeleteFault, DeleteUnsentFault, DeviceLine, DeviceLineId, DeviceLinesFault, FindFault,
+    Findable, Found, HistoryFault, HistorySlice, KnownNames, ListFault, LocalNameText, Me,
+    MessageText, NotEnded, NumberFault, PasteFault, PastedCard, RequestDeleteFault, RequestKey,
+    RequestList, RequestSet, RequestTexts, RequestsDeleted, RowKey, SafetyNumber, SearchText,
+    SendFault, SendOutcome, ShownFault, StartFault, StartReport, StoreFault, StrangersFault,
+    TextsFault, Told, Trust, TypedNumber,
 };
-use crate::port::devices::{DevicesFault, OwnDevices};
+use crate::port::devices::{DeviceNameFault, DevicesFault, OwnDeviceId, OwnDevices};
 use crate::port::first_run::{
     AccountNumber, NodeAddress, NodeEntry, NodeId, NodeRefusal, NotRemoved, ReachedNode, SavedNode,
 };
@@ -67,6 +67,7 @@ pub mod conversation;
 pub mod cut;
 pub mod delivery;
 pub mod details;
+pub mod device_name;
 pub mod devices;
 pub mod end;
 pub mod erase;
@@ -119,6 +120,7 @@ pub use conversation::{ContactRead, Conversation, Ends, Gate, LocalLine, News, O
 pub use cut::{Cuts, MessageKey, Opened};
 pub use delivery::{Beside, Drawn, Mark, PausedPlace, offers_again};
 pub use details::{ContactProfile, Details, Number};
+pub use device_name::{DeviceNamePress, DeviceNaming};
 pub use devices::{ActiveDevices, DevicesPage};
 pub use end::{End, EndPlace, Growth, Hold};
 pub use erase::Erase;
@@ -165,9 +167,10 @@ pub const UNNAMED_KEPT: usize = 20;
 pub const LOCAL_KEPT: usize = 50;
 
 /// The state of the shell. The main pane with the open chat, the number of the
-/// last opening, and the three fields of a running lock (that it runs, what it
-/// dropped, and whether this device was removed) are private: only the shell and
-/// its modules write them.
+/// last opening, the counters that give out ids (`next_local`, `next_ticket`,
+/// `next_op`), and the four fields of a running lock (that it runs, what it
+/// dropped, whether this device was removed, and the own name for the unlock
+/// screen) are private: only the shell and its modules write them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shell {
     /// The link to the node.
@@ -220,15 +223,15 @@ pub struct Shell {
     /// Which chats say that such a message found no room in the history.
     pub unsaved: Unsaved,
     /// The number the next message kept for this session only takes.
-    pub next_local: u64,
+    next_local: u64,
     /// The number of the last opening of a chat.
     openings: u64,
     /// The ticket the next send takes.
-    pub next_ticket: u64,
+    next_ticket: u64,
     /// The number the next operation takes. Every call whose answer must find
     /// the state that asked for it has one: on the contacts and the requests, on
     /// the pages of a chat, on the settings pages, on a node and on the devices.
-    pub next_op: u64,
+    next_op: u64,
     /// The deletion of the history of a chat, as a dialog over the shell.
     pub erase: Option<Erase>,
     /// The deletion of a contact, as a dialog over the shell.
@@ -260,6 +263,8 @@ pub struct Shell {
     pub node_copy: Option<NodeCopy>,
     /// The Devices page of the settings: what it shows while it is open.
     pub devices: DevicesPage,
+    /// The change of the name of an own device, on that page.
+    pub device_naming: DeviceNaming,
     /// The Security and recovery page of the settings: where the check of the
     /// paper copy is.
     pub security: SecurityPage,
@@ -282,14 +287,18 @@ pub struct Shell {
     /// The account number the first run gave this shell, for the Account page:
     /// `None` when the first run kept none.
     pub account_number: Option<AccountNumber>,
-    /// The account is being locked: the shell holds nothing of it. While locking,
-    /// accept the lock result and record the first device removal for the unlock
-    /// screen. Ignore other late replies and runtime events.
+    /// The account is being locked: the shell holds nothing of it but the own
+    /// display name for the unlock screen (`own_name`). While locking, accept the
+    /// lock result and record the first device removal for the unlock screen.
+    /// Ignore other late replies and runtime events.
     locking: bool,
     /// While the account is being locked: the messages the lock dropped.
     dropped: Dropped,
     /// While the account is being locked: this device was removed from it.
     removed: bool,
+    /// While the account is being locked: the own display name for the unlock
+    /// screen, cut short. No page of the shell shows it.
+    own_name: Option<ContactName>,
 }
 
 /// What the main pane shows.
@@ -504,6 +513,11 @@ pub enum UserEvent {
     NodeCopyPressed(NodeBox),
     /// "Try again" on the Devices page, after the devices could not be read.
     DevicesRetryPressed,
+    /// A press about the name of an own device.
+    DeviceName(DeviceNamePress),
+    /// "Save" in the dialog of the name of an own device, with the name as
+    /// typed.
+    DeviceNameSubmitted(LocalNameText),
     /// "Check my paper copy" on the Security and recovery page: the form opens.
     PaperOpenPressed,
     /// "Back" on the form of the paper copy, and "Done" after a match.
@@ -850,6 +864,15 @@ pub enum PortAnswer {
         op: Op,
         /// The node that answered, or why not.
         answer: Result<ReachedNode, NodeRefusal>,
+    },
+    /// The answer of `name_own_device` of the operation `op`.
+    OwnDeviceNamed {
+        /// The operation.
+        op: Op,
+        /// The name that was asked for; `None` removes the one it had.
+        name: Option<LocalNameText>,
+        /// Whether the name changed.
+        answer: Result<(), DeviceNameFault>,
     },
     /// The answer of `own_devices` of the operation `op`.
     DevicesLoaded {
@@ -1249,6 +1272,16 @@ pub enum ShellEffect {
         /// The operation.
         op: Op,
     },
+    /// Name an own device: the port call `name_own_device`. The answer comes back
+    /// with `op`.
+    NameOwnDevice {
+        /// The operation.
+        op: Op,
+        /// The device.
+        device: OwnDeviceId,
+        /// The name, without the spaces around it; `None` removes the one it has.
+        name: Option<LocalNameText>,
+    },
     /// Check the paper copy: the port call `check_paper_copy`, with the typed
     /// seed that travels beside this effect. The answer comes back with `op`.
     CheckPaperCopy {
@@ -1313,6 +1346,8 @@ pub enum ShellEffect {
         removed: bool,
         /// Which password opens the account now.
         password: PasswordDoubt,
+        /// The own display name, cut short, for the unlock screen.
+        own_name: Option<ContactName>,
     },
 }
 
@@ -1389,6 +1424,7 @@ impl Shell {
             node_copy: None,
             over_page: OverPage::NOTHING,
             devices: DevicesPage::Closed,
+            device_naming: DeviceNaming::Idle,
             security: SecurityPage::Overview,
             password: PasswordPage::new(),
             own_node: OwnNode::new(),
@@ -1400,6 +1436,7 @@ impl Shell {
             locking: false,
             dropped: Dropped::NOTHING,
             removed: false,
+            own_name: None,
         }
     }
 
@@ -1459,7 +1496,7 @@ impl Shell {
         &self.main
     }
 
-    /// Whether the account is being locked: the shell holds nothing of it.
+    /// Whether the account is being locked: the shell shows nothing of it.
     #[must_use]
     pub const fn is_locking(&self) -> bool {
         self.locking
@@ -1612,6 +1649,8 @@ impl Shell {
             UserEvent::NodeRemoval(press) => nodes::press_removal(self, press),
             UserEvent::NodeCopyPressed(place) => node_copy::press(self, place),
             UserEvent::DevicesRetryPressed => devices::retry(self),
+            UserEvent::DeviceName(press) => device_name::pressed(self, press),
+            UserEvent::DeviceNameSubmitted(typed) => device_name::submit(self, &typed),
             UserEvent::PaperOpenPressed => security::open(self),
             UserEvent::PaperLeft => security::leave(self),
             UserEvent::PaperRevealToggled => security::reveal(self),
@@ -1725,6 +1764,9 @@ impl Shell {
             PortAnswer::NodeProbed { op, answer } => nodes::probed(self, op, answer),
             PortAnswer::NodeReached { op, answer } => nodes::reached(self, op, answer),
             PortAnswer::DevicesLoaded { op, answer } => devices::loaded(self, op, answer),
+            PortAnswer::OwnDeviceNamed { op, name, answer } => {
+                device_name::named(self, op, name, answer)
+            }
             PortAnswer::PaperChecked { op, answer } => security::checked(self, op, answer),
             PortAnswer::PasswordAnswered { op, answer } => password::answered(self, op, answer),
             PortAnswer::ProfileLoaded { op, answer } => profile::loaded(self, op, answer),

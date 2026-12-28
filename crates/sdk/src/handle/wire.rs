@@ -5,7 +5,7 @@
 //! A payload type crosses only through a [`Slot`], and a [`Slot`] holds only a [`Wire`] type. A type
 //! becomes `Wire` through one of two macros: `wire_public!` asserts it has `Debug`, `wire_secret!`
 //! asserts it has neither `Debug` nor `Display`. The type's own derives decide, so a class can
-//! never disagree with them. Never `Wire`: key types, `Profile`, `Messenger`, `Receiver`,
+//! never disagree with them. Never `Wire`: private key types, `Profile`, `Messenger`, `Receiver`,
 //! `AcceptedReply`, every write grant, `LinkingOffer`, `ConfirmedOffer`, `UserAuthorization`,
 //! `PendingLinking`, `LinkedDevice`, `StepFour`, `DeviceAccount`,
 //! `LinkingCode`, `PermittedSigner`, `DeviceSigner`, `IntroSigner` and `SendPermit`.

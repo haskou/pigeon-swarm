@@ -2,7 +2,11 @@
 //! The chats of the side column: their order, the contacts with no message
 //! after them, and what makes the shell read them again.
 
+use std::cell::Cell;
+use std::cmp::Ordering;
+
 use super::{enter, moved, op, page_asked, page_comes, port, refused, report, user};
+use crate::model::shell::chats::left_out;
 use crate::model::shell::{
     Gate, Main, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
 };
@@ -574,4 +578,107 @@ fn says_that_it_waits_while_the_send_runs(failed: Delivery) {
         }),
     );
     assert_eq!(said(&shell), Some(failed));
+}
+
+/// A key that counts how often two of them are compared.
+#[derive(Clone, Copy)]
+struct Counted<'a> {
+    key: usize,
+    compared: &'a Cell<usize>,
+}
+
+impl Ord for Counted<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.compared.set(self.compared.get() + 1);
+        self.key.cmp(&other.key)
+    }
+}
+
+impl PartialOrd for Counted<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Counted<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Counted<'_> {}
+
+/// How many comparisons find the contacts with no chat among `chats` chats and
+/// twice as many contacts, half of them in a chat.
+fn comparisons(chats: usize) -> usize {
+    let contacts: Vec<usize> = (0..2 * chats).rev().collect();
+    let compared = Cell::new(0);
+    let counted = |key| Counted {
+        key,
+        compared: &compared,
+    };
+    let left = left_out(&[], &contacts, (0..chats).map(counted), |key| counted(*key));
+    assert!(left.eq(contacts.iter().take(chats)), "in their own order");
+    compared.get()
+}
+
+#[test]
+fn twice_the_chats_take_about_twice_the_comparisons() {
+    for chats in [50, 200, 1_000] {
+        let (once, twice) = (comparisons(chats), comparisons(2 * chats));
+        // The control: it counts. One look at every chat for each contact would
+        // take four times as many.
+        assert!(once >= chats, "{chats}: {once}");
+        assert!(twice < 3 * once, "{chats}: {once}, then {twice}");
+    }
+}
+
+#[test]
+fn a_contact_with_an_unsent_message_stands_first_and_none_stands_twice() {
+    let left: Vec<u8> = left_out(&[4, 2], &[1, 2, 3, 4, 5], [3, 4].into_iter(), |key| *key)
+        .copied()
+        .collect();
+    assert_eq!(left, [2, 1, 5]);
+}
+
+#[test]
+fn a_row_has_the_number_that_was_read_with_it_and_no_other_row_is_looked_at() {
+    // Two rows of one account, as no store gives them: a look for the number by
+    // the account would give both the first one.
+    let rows = [3, 5].map(|unread| ChatRowLine {
+        unread,
+        ..heard(1, "x")
+    });
+    let mut shell = opened(Ok(page(rows.to_vec())));
+    let numbers = |shell: &Shell| -> Vec<u64> {
+        let rows = shell.column().rows;
+        rows.iter().map(|row| row.unread).collect()
+    };
+    // Bruno and Chen have no chat, and no number.
+    assert_eq!(numbers(&shell), [3, 5, 0, 0]);
+    shell.chats.fault = Some(ListFault::Unclassified);
+    assert_eq!(numbers(&shell), [0; 4]);
+}
+
+#[test]
+fn a_mark_in_progress_takes_the_number_of_its_own_row_only() {
+    let rows = vec![
+        ChatRowLine {
+            unread: 3,
+            ..heard(1, "x")
+        },
+        ChatRowLine {
+            unread: 5,
+            ..heard(2, "y")
+        },
+    ];
+    let mut shell = opened(Ok(page(rows)));
+    shell.marks.due(key(1), row(0));
+    let numbers: Vec<_> = shell
+        .column()
+        .rows
+        .iter()
+        .map(|row| (row.contact.account, row.unread))
+        .collect();
+    assert_eq!(numbers, [(key(1), 0), (key(2), 5), (key(3), 0)]);
 }

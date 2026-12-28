@@ -272,14 +272,16 @@ impl Removed {
         }
     }
 
-    /// The side column of the stored chats. An own newest message shows what
-    /// [`Removed::drawn`] shows of it.
+    /// The side column of the stored chats, with no number of new messages: the
+    /// screen draws none. An own newest message shows what [`Removed::drawn`] shows
+    /// of it.
     #[must_use]
     pub fn column(&self) -> Column {
         let known = self.listed && !self.has_a_fault();
         let unsent = self.chats.unsent.iter().map(|row| row.account).collect();
         let mut column = Column::of(&self.chats, &self.contacts, known, &unsent, &self.names);
         for row in &mut column.rows {
+            row.unread = 0;
             if let Some(last) = &mut row.last {
                 last.delivery = last.delivery.map(never_sent);
             }

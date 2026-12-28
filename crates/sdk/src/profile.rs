@@ -335,6 +335,7 @@ mod network_use;
 mod node_address;
 mod open;
 mod open_mode;
+mod own_device_local_name;
 mod own_mailbox_reads;
 mod own_node;
 pub mod own_recheck;

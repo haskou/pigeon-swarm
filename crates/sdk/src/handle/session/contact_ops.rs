@@ -5,7 +5,7 @@
 
 use super::Session;
 use crate::{
-    handle::{LocalContactName, command::Reply, wire::Slot},
+    handle::{LocalName, command::Reply, wire::Slot},
     identifiers::AccountId,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
 };
@@ -25,7 +25,7 @@ where
     pub(super) fn set_contact_local_name(
         &mut self,
         account: Slot<AccountId>,
-        name: Slot<Option<LocalContactName>>,
+        name: Slot<Option<LocalName>>,
         reply: Reply<()>,
     ) {
         let account = account.into_inner();

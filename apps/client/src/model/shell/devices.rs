@@ -16,13 +16,15 @@
 //! has two or more active devices ([`ActiveDevices`]). It is read each time a
 //! conversation opens, and taken from the page too.
 
+use std::fmt;
+
 use super::settings::require_page;
 use super::{Op, Page, Refusal, Shell, ShellEffect, Step};
 use crate::port::devices::{DeviceRow, DeviceState, DevicesFault, OwnDevices, RemovalWait};
 use crate::port::first_run::Tier;
 
 /// What the Devices page shows.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum DevicesPage {
     /// The page was not opened since the shell started: it waits for nothing.
     Closed,
@@ -39,6 +41,22 @@ pub enum DevicesPage {
     },
     /// The devices could not be read.
     Failed(DevicesFault),
+}
+
+/// Prints how many devices there are and none of them: a row holds a name.
+impl fmt::Debug for DevicesPage {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Closed => formatter.write_str("Closed"),
+            Self::Loading(op) => formatter.debug_tuple("Loading").field(op).finish(),
+            Self::Loaded { rows, removal } => formatter
+                .debug_struct("Loaded")
+                .field("rows", &rows.len())
+                .field("removal", removal)
+                .finish(),
+            Self::Failed(fault) => formatter.debug_tuple("Failed").field(fault).finish(),
+        }
+    }
 }
 
 /// Whether the account has two or more active devices, as the last read said.

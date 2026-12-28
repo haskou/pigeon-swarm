@@ -2024,6 +2024,12 @@ Source: `pigeon-crypto` `identity_records::device_list::observation`; `pigeon-st
 
 ### 7.4 Revoking a device
 
+The user can give each device of the account a local name, such as "Laptop". Only the device where
+he gives it keeps it, in its encrypted profile: it is not synchronised and no message or record carries
+it, like the local name of a contact. The name belongs to the key of the device, so a new device under
+the same id has none, and a removed device keeps its name in the list
+([ADR 0028](../adr/0028-where-rules-and-ports-live.md) section 2.9, "Local names").
+
 `pigeon-cli devices` lists the devices of the account and `pigeon-cli revoke-device` revokes one
 by id. `pigeon-sdk` does the work: `revoke_device_in_networks` (another device's key) and
 `revoke_own_key_in_networks` (its own key) each sign a `DeviceList` that marks the key revoked,

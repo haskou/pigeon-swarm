@@ -15,6 +15,7 @@
 //! restored from its seed, removes it: the next unlock opens it for reading
 //! only, with no node, and it still reads the message. An account is restored
 //! in a new folder by the first run itself, and receives a message there. A
+//! name given to the own device outlives a restart until it is removed. A
 //! message written with no node goes out after the next start, and one that
 //! arrived long ago is not told as lost. The number of new messages of a chat
 //! outlives a restart. A message that waited in the app when it closed is in the
@@ -95,6 +96,8 @@ mod accounts;
 mod away;
 #[path = "chat_backend/contact_devices.rs"]
 mod contact_devices;
+#[path = "chat_backend/device_names.rs"]
+mod device_names;
 #[path = "support/directory.rs"]
 #[expect(dead_code, reason = "this program uses a part of the shared helpers")]
 mod directory;
@@ -293,12 +296,12 @@ fn a_first_send_lost_before_a_restart_is_sent_again_and_the_app_opens_the_accoun
     } = block_on(backends.chat.own_devices()).expect("the devices are read");
     // No device was removed, so no removal waits.
     assert_eq!(waits, []);
-    assert_eq!(devices.len(), 1, "{devices:?}");
-    assert!(devices[0].this_device, "{devices:?}");
+    assert_eq!(devices.len(), 1);
+    assert!(devices[0].this_device);
     assert_eq!(devices[0].state, DeviceState::Active);
     let groups: Vec<&str> = devices[0].fingerprint.text().split('-').collect();
-    assert_eq!(groups.len(), 4, "{devices:?}");
-    assert!(groups.iter().all(|group| group.len() == 4), "{devices:?}");
+    assert_eq!(groups.len(), 4, "{groups:?}");
+    assert!(groups.iter().all(|group| group.len() == 4), "{groups:?}");
     // A second start keeps the inbox it has.
     assert!(block_on(backends.chat.start()).is_ok());
     assert_eq!(

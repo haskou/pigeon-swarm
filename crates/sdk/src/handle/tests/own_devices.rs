@@ -80,7 +80,7 @@ async fn the_rows_are_the_rows_of_the_profile_with_every_state() {
 
         let rows = handle.own_devices().await.unwrap();
 
-        assert_eq!(rows, expected);
+        assert!(rows == expected);
     })
     .await;
 }
@@ -93,7 +93,7 @@ async fn a_profile_with_no_own_list_reads_no_rows() {
         let scene = Scene::new();
         let handle = handle_over(scene).await;
 
-        assert_eq!(handle.own_devices().await.unwrap(), []);
+        assert!(handle.own_devices().await.unwrap().is_empty());
     })
     .await;
 }

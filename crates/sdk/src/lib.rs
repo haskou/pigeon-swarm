@@ -132,7 +132,7 @@ pub use handle::{
     ContactListCursor, ContactListPage, ContactListPageSize, ContactNameChange, ContactNameChanges,
     ContactNames, ContactRow, ContactTrustState, DeletedMessageRequests, GatePassword,
     GatePasswordError, Handle, HandleError, HandleLimits, LinkConfirmation, LinkedView,
-    LinkingCodeText, LinkingCodeTextError, LinkingStatus, LocalContactName, LocalContactNameError,
+    LinkingCodeText, LinkingCodeTextError, LinkingStatus, LocalName, LocalNameError,
     MessageRequestCursor, MessageRequestName, MessageRequestPage, MessageRequestPageSize,
     MessageRequestPageSizeError, MessageRequestRow, NewPassword, OfferId, OfferStarted,
     OutgoingText, OutgoingTextError, ReceiverId, StoredUnsentText, TypedSafetyNumber, UnsentText,

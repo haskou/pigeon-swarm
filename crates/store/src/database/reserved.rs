@@ -62,7 +62,7 @@ struct Namespace {
 /// that a contact wrote only by `heard_from` (ADR 0011 section 2.6.7). A trust record, which
 /// decides whether a text may be sent to a contact, is written and removed only by
 /// `correspondents::trust`, the notices about the devices of a contact only by
-/// `contact_device_notices` and the local name of a contact only by `local_names` (ADR 0011
+/// `contact_device_notices` and the local names only by `local_names` (ADR 0011
 /// section 2.6.7). A received grant is written and removed only by `received_grants`: the seal of
 /// its key does not cover the node a text goes to, nor the version, and a version set too high
 /// would block every later grant (ADR 0021 section 2.5.3).

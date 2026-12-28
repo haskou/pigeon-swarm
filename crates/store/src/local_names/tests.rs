@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The local name of a contact: the name rule at its bounds, the record layout, the held-contact
-//! rule of a set and a clear, the repair of a damaged row, and its removal with the contact.
+//! The local names: the name rule at its bounds, the record layout, the held-contact rule of a set
+//! and a clear, the repair of a damaged row, and its removal with the contact; and for the name of
+//! an own device, that it stands under the whole key and goes with the key.
 
 use std::fmt::Write;
 
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_crypto::account::AccountId;
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::mothers;
@@ -13,12 +15,13 @@ use pigeon_crypto::seed::Seed;
 use pigeon_proto::identity_records::MAX_DISPLAY_NAME_BYTES;
 
 use super::{
-    LocalName, LocalNameError, clear_in, delete_in, load, load_in, plant_row_for_a_test,
-    record_name, set_in,
+    LocalName, LocalNameError, clear_device_in, clear_in, delete_in, device_record_name,
+    drop_unlisted_devices_in, load, load_device, load_in, plant_row_for_a_test, record_name,
+    set_device_in, set_in, shown,
 };
 use crate::contact_removal::delete_contact_in;
 use crate::contacts::{self, ContactRecord, SignedRecord};
-use crate::database::Database;
+use crate::database::{Database, RawRecords};
 use crate::error::{ContactError, StoreError};
 use crate::test_fixture::Profile;
 
@@ -402,4 +405,153 @@ fn delete_in_removes_the_row_of_an_account_with_no_contact() {
         .transaction(|transaction| delete_in(transaction, &unknown))
         .unwrap();
     assert_eq!(raw(&profile.database, &unknown), None);
+}
+
+fn set_device(database: &Database, key: &DeviceAuthPublicKey, text: &str) {
+    let name = name(text);
+    database
+        .transaction::<_, StoreError>(|transaction| set_device_in(transaction, key, &name))
+        .unwrap();
+}
+
+fn clear_device(database: &Database, key: &DeviceAuthPublicKey) {
+    database
+        .transaction::<_, StoreError>(|transaction| clear_device_in(transaction, key))
+        .unwrap();
+}
+
+fn device_name(database: &Database, key: &DeviceAuthPublicKey) -> Option<String> {
+    load_device(database, key)
+        .unwrap()
+        .map(LocalName::into_string)
+}
+
+fn device_keys<const N: usize>() -> [DeviceAuthPublicKey; N] {
+    std::array::from_fn(|_| mothers::device_auth_public_key())
+}
+
+#[test]
+fn the_record_name_of_a_device_is_its_own_prefix_and_the_whole_key_in_lower_case_hex() {
+    let [key] = device_keys();
+    let digits = key
+        .serialize()
+        .iter()
+        .fold(String::new(), |mut digits, byte| {
+            write!(digits, "{byte:02x}").unwrap();
+            digits
+        });
+    assert_eq!(digits.len(), 66);
+    assert_eq!(
+        device_record_name(&key),
+        format!("local-name.v1.device.{digits}")
+    );
+}
+
+#[test]
+fn the_name_of_a_device_is_set_replaced_and_cleared_under_its_key_alone() {
+    let mut profile = Profile::new();
+    let [named, other] = device_keys();
+    let account = hold(&profile.database, 1);
+    set(&profile.database, &account, "Mum").unwrap();
+    set_device(&profile.database, &named, "Laptop");
+    set_device(&profile.database, &named, "Phone");
+    set_device(&profile.database, &other, "Desk");
+    profile.restart();
+
+    assert_eq!(
+        device_name(&profile.database, &named).as_deref(),
+        Some("Phone")
+    );
+    assert_eq!(
+        profile
+            .database
+            .get(&device_record_name(&named))
+            .unwrap()
+            .as_deref()
+            .map(Vec::as_slice),
+        Some(&b"\x01\x05Phone"[..]),
+        "the one layout of a local name"
+    );
+
+    clear_device(&profile.database, &named);
+    clear_device(&profile.database, &named);
+
+    assert_eq!(device_name(&profile.database, &named), None);
+    assert_eq!(
+        device_name(&profile.database, &other).as_deref(),
+        Some("Desk")
+    );
+    assert_eq!(
+        held_name(&profile.database, &account).as_deref(),
+        Some("Mum")
+    );
+}
+
+#[test]
+fn a_damaged_name_of_a_device_is_malformed_until_a_set_or_a_clear() {
+    let profile = Profile::new();
+    let [key] = device_keys();
+    let damage = || {
+        RawRecords::put(&profile.database, &device_record_name(&key), &[9, 9, 9]).unwrap();
+        assert_eq!(
+            load_device(&profile.database, &key).err(),
+            Some(StoreError::Contact(ContactError::LocalNameMalformed))
+        );
+    };
+    damage();
+    set_device(&profile.database, &key, "Laptop");
+    assert_eq!(
+        device_name(&profile.database, &key).as_deref(),
+        Some("Laptop")
+    );
+    damage();
+    clear_device(&profile.database, &key);
+    assert_eq!(device_name(&profile.database, &key), None);
+}
+
+#[test]
+fn the_names_of_unlisted_devices_go_and_every_other_local_name_stays() {
+    let profile = Profile::new();
+    let [listed, unlisted, unnamed] = device_keys();
+    let account = hold(&profile.database, 1);
+    set(&profile.database, &account, "Mum").unwrap();
+    set_device(&profile.database, &listed, "Laptop");
+    set_device(&profile.database, &unlisted, "Old phone");
+
+    profile
+        .database
+        .transaction::<_, StoreError>(|transaction| {
+            drop_unlisted_devices_in(transaction, &[unnamed, listed])
+        })
+        .unwrap();
+
+    assert_eq!(
+        device_name(&profile.database, &listed).as_deref(),
+        Some("Laptop")
+    );
+    assert_eq!(device_name(&profile.database, &unlisted), None);
+    assert_eq!(
+        held_name(&profile.database, &account).as_deref(),
+        Some("Mum")
+    );
+}
+
+#[test]
+fn a_row_shows_no_name_for_a_malformed_one_and_passes_every_other_answer_on() {
+    let text = |read| shown(read).map(|name| name.map(LocalName::into_string));
+    assert_eq!(
+        text(Err(StoreError::Contact(ContactError::LocalNameMalformed))),
+        Ok(None)
+    );
+    assert_eq!(
+        text(Ok(Some(name("Laptop")))),
+        Ok(Some("Laptop".to_owned()))
+    );
+    assert_eq!(text(Ok(None)), Ok(None));
+    for other in [
+        StoreError::RecordAuthentication,
+        StoreError::Contact(ContactError::ContactMalformed),
+    ] {
+        assert_eq!(text(Err(other)), Err(other));
+    }
 }

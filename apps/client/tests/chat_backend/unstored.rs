@@ -33,6 +33,9 @@ const STORED: Duration = Duration::from_secs(1);
 /// The longest the quit takes while a node is silent.
 const QUIT: Duration = Duration::from_secs(20);
 
+/// The display name of the account whose profile the tests look at.
+const OWN_NAME: &str = "Ada Lovelace";
+
 /// The value of `answer`; a refusal ends the test, with `what` that was asked.
 #[track_caller]
 fn done<T, E: Debug>(what: &str, answer: Result<T, E>) -> T {
@@ -178,7 +181,7 @@ fn a_pair() -> Pair {
 /// As [`a_pair`], on the node `server` at `address`, which Ada reaches at `way`: the
 /// one of `switch` or one before it.
 fn a_pair_on(server: NodeProcess, address: String, switch: Switch, way: &str) -> Pair {
-    let (dir, ada, _) = opened(way, "Ada Lovelace");
+    let (dir, ada, _) = opened(way, OWN_NAME);
     let (dir_b, bruno, _) = opened(&address, "Bruno Diaz");
     let (ada_key, bruno_key) = acquainted(&ada, &bruno);
     Pair {
@@ -465,14 +468,20 @@ fn an_unsent_text_leaves_no_trace_outside_the_profile() {
         hex.to_uppercase().into_bytes(),
         hex.into_bytes(),
         b"Bruno Diaz".to_vec(),
+        OWN_NAME.as_bytes().to_vec(),
     ];
     let dir = pair.dir.path();
     // The search finds what is there.
     let control = dir.join("control");
-    files::write(&control, text).expect("the control is written");
-    assert_eq!(files_with(dir, &planted).1.len(), 1);
-    files::remove_file(&control).expect("the control is removed");
-    // While the app runs, and after its quit.
+    for there in [text, OWN_NAME] {
+        files::write(&control, there).expect("the control is written");
+        assert_eq!(files_with(dir, &planted).1.len(), 1, "{there}");
+        files::remove_file(&control).expect("the control is removed");
+    }
+    // While the app runs, after a lock, and after its quit.
+    let (_, found) = files_with(dir, &planted);
+    assert_eq!(found, Vec::<String>::new());
+    block_on(pair.ada.chat.lock());
     let (_, found) = files_with(dir, &planted);
     assert_eq!(found, Vec::<String>::new());
     quits(pair.ada);

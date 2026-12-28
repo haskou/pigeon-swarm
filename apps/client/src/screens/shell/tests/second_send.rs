@@ -75,7 +75,7 @@ fn a_message_that_may_be_lost_says_that_nobody_confirmed_it_and_never_not_delive
                 "If you send it again, it may arrive twice.",
             ],
             "It waited too long.",
-            "Not delivered. This person may not have it.",
+            "This message couldn’t be sent.",
         ),
         (
             Language::SPANISH,
@@ -84,7 +84,7 @@ fn a_message_that_may_be_lost_says_that_nobody_confirmed_it_and_never_not_delive
                 "Si lo envías otra vez, puede que llegue dos veces.",
             ],
             "Esperó demasiado.",
-            "No entregado. Puede que esta persona no lo tenga.",
+            "No se pudo enviar este mensaje.",
         ),
     ];
     for (language, unconfirmed, expired, not_delivered) in said {

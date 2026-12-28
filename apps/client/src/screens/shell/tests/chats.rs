@@ -261,6 +261,53 @@ fn an_own_message_shows_where_it_is_before_its_text_and_after_the_name() {
 }
 
 #[test]
+fn a_message_that_was_not_sent_and_one_in_doubt_stand_apart_in_the_list() {
+    let in_doubt = ChatRowLine {
+        contact: contact(3, "Carla"),
+        ..wrote(Delivery::Unconfirmed(None))
+    };
+    let rows = vec![wrote(Delivery::NotDelivered), in_doubt];
+    for (language, not_sent, doubt) in [
+        (Language::ENGLISH, "Couldn’t send", "No confirmation so far"),
+        (
+            Language::SPANISH,
+            "No se pudo enviar",
+            "Sin confirmación por ahora",
+        ),
+    ] {
+        for previews in [true, false] {
+            let shell = with_chats(rows.clone()).with_previews(previews);
+            let html = Run::speaking(shell, language).html();
+            let [first, second] = [0, 1].map(|place| row_at(&html, place));
+            assert!(
+                first.contains(not_sent) && !first.contains(doubt),
+                "{first}"
+            );
+            assert!(
+                second.contains(doubt) && !second.contains(not_sent),
+                "{second}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_message_that_was_not_sent_stands_in_the_place_of_the_state_of_the_newest_one() {
+    for previews in [true, false] {
+        let mut shell = with_chats(vec![wrote(Delivery::Unconfirmed(None))]);
+        let doubt = say(chat::NO_ANSWER_SHORT);
+        // The control: alone the state shows.
+        let alone = Run::at(shell.clone().with_previews(previews)).html();
+        assert!(row_at(&alone, 0).contains(&doubt), "{alone}");
+        shell.chats.unsent = vec![contact(2, "Bruno")];
+        let html = Run::at(shell.with_previews(previews)).html();
+        let row = row_at(&html, 0);
+        assert!(row.contains(&say(chat::UNSENT_SHORT)), "{row}");
+        assert!(!row.contains(&doubt), "{row}");
+    }
+}
+
+#[test]
 fn a_row_says_that_its_message_waits_while_a_send_of_unknown_place_runs() {
     let failed = Delivery::NotDelivered;
     let row_of = |known| {

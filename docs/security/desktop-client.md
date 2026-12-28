@@ -530,7 +530,8 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     message sent while the end is out of view, draw the list anew, which starts at its end; no script moves the
     view. A message that waits is in the history like any other. One that this device could not store waits in
     memory only: the newest 50 of a contact are kept, and they go with the lock. When the account library names a full
-    history as the cause, a notice in the chat of the sender says so, and so does the row of a chat that is not open.
+    history as the cause, a notice in the chat of the sender says so, and so does the row of a chat that is not open,
+    beside the state of an own last message that is not known to be sent.
     Both hold no part of the message, are never stored and go with the lock. A press on "Show more of it" at the
     end, and the drawing of messages that waited, count as leaving the end until the mark drawn with them answers.
     While no event came for a mark, no new message starts to wait because of it. A missing or damaged event counts
@@ -892,36 +893,39 @@ folder without one.
     (`apps/client/src/backend/settings/tests.rs`, `apps/client/src/backend/worker/tests.rs`,
     `apps/client/src/backend/chat/account/tests.rs`, `apps/client/src/backend/chat/talk/tests.rs`).
 
-21. **What the settings file never holds.** No secret. No key-derivation parameter and no `pinned` flag: those
-    are read only from the authenticated wrap
-    ([ADR 0002 section 2.5.1](../adr/0002-password-kdf.md#251-raising-m-on-unlock-the-floor-re-wrap)). Nothing that
-    rule 36 forbids. No environment variable sets or overrides a setting. The one environment read besides the
-    refusal of the webview switches (rule 36) is the locale: `LC_ALL`, `LC_MESSAGES` and `LANG`, in that order, read
-    in `startup.rs` only when the file names no language. On macOS the list of preferred languages of the system comes
-    before them: `startup.rs` asks `pigeon-platform` for it (`ui_language`), also only when the file names no
-    language, and reads the variables only when the list has no usable name. At most the first eight entries of the
-    list are read. In the list and in the variables alike the first name that is not empty decides, only its language
-    part counts, and only `"en"` or `"es"` is accepted; a value that is not text or is longer than 64 bytes counts as
-    empty and the next one decides; any other language falls to English. Neither source overrides a saved language,
-    and no name of either is shown, kept or sent; the file is written only by the language page, by the privacy page,
-    by the accessibility page and by the node pages of rule 19. The language is no protection switch: it changes words only. `chat_previews` is
-    none either: it decides what the chat list of the unlocked app shows of a message that this device already holds,
-    so that nobody beside the person reads it there. Nothing is encrypted, deleted or sent because of it, and whoever
-    changes it in the file learns nothing without the password. The list shows the start of the last message on one
-    line (at most 256 bytes, cut by the account library, each line break drawn as a space), in its own isolate without
-    direction controls (rule 10), and its time. A message request is not in this list; the page of the message
-    requests shows the start of its first message either way. The unlock screen, the title of the window and the logs
-    show no message either way, and a lock drops the list. With the switch off a row keeps the name, the number of new
-    messages, the state of an own last message unless it is sent, that an own message was not sent, and that a
-    received one was not saved. `sender_place` is no protection switch either: it decides at which messages of a chat
-    the sender is drawn. In each choice every message names its sender to a screen reader, and own and other messages
-    are never of one group.
+21. **What the settings file never holds.** No secret. No key-derivation parameter and no `pinned` flag: those are read
+    only from the authenticated wrap ([ADR 0002 section
+    2.5.1](../adr/0002-password-kdf.md#251-raising-m-on-unlock-the-floor-re-wrap)). Nothing that rule 36 forbids. No
+    environment variable sets or overrides a setting. The one environment read besides the refusal of the webview
+    switches (rule 36) is the locale: `LC_ALL`, `LC_MESSAGES` and `LANG`, in that order, read in `startup.rs` only when
+    the file names no language. On macOS the list of preferred languages of the system comes before them: `startup.rs`
+    asks `pigeon-platform` for it (`ui_language`), also only when the file names no language, and reads the variables
+    only when the list has no usable name. At most the first eight entries of the list are read. In the list and in the
+    variables alike the first name that is not empty decides, only its language part counts, and only `"en"` or `"es"`
+    is accepted; a value that is not text or is longer than 64 bytes counts as empty and the next one decides; any other
+    language falls to English. Neither source overrides a saved language, and no name of either is shown, kept or sent;
+    the file is written only by the language page, by the privacy page, by the accessibility page and by the node pages
+    of rule 19. The language is no protection switch: it changes words only. `chat_previews` is none either: it decides
+    what the chat list of the unlocked app shows of a message that this device already holds, so that nobody beside the
+    person reads it there. Nothing is encrypted, deleted or sent because of it, and whoever changes it in the file
+    learns nothing without the password. The list shows the start of the last message on one line (at most 256 bytes,
+    cut by the account library, each line break drawn as a space), in its own isolate without direction controls (rule
+    10), and its time. A message request is not in this list; the page of the message requests shows the start of its
+    first message either way. The unlock screen, the title of the window and the logs show no message either way, and a
+    lock drops the list. With the switch off a row keeps the name, the number of new messages, the state of an own last
+    message unless it is sent, that an own message was not sent (which then stands in the place of that state), and that
+    a received one was not saved, which none of the others hides. `sender_place` is no protection switch either: it
+    decides at which messages of a chat the sender is drawn. In each choice every message names its sender to a screen
+    reader, and own and other messages are never of one group.
 
     **Why:** the file is not authenticated; anything it could weaken would be weakened by whoever can write it.
 
     **Held by:** a test over the closed list of keys (`the_keys_are_the_closed_list_of_the_decision`); for
     `chat_previews`, the tests of `apps/client/src/screens/shell/tests/previews.rs` and
-    `a_removed_device_hides_the_last_messages_as_the_open_app_does`; for `sender_place`, the tests of
+    `a_removed_device_hides_the_last_messages_as_the_open_app_does`,
+    `a_chat_with_a_message_not_sent_and_one_not_saved_says_both`,
+    `a_message_that_was_not_sent_stands_in_the_place_of_the_state_of_the_newest_one` and
+    `a_message_not_saved_does_not_hide_where_the_newest_own_message_is`; for `sender_place`, the tests of
     `apps/client/src/screens/shell/tests/grouping.rs` and `a_removed_device_names_the_sender_where_the_open_app_does`; the source rule
     that the client reads the environment in two places only, both in `startup.rs`: the refusal of the webview
     switches and the locale (`the_client_reads_the_environment_only_in_its_start_up_guard`); the tests that a saved
@@ -1113,11 +1117,11 @@ can leave no notice. The saved node (rule 19) is read only when the list says th
 No text says who removed the device, whether messages were read, or that the account was deleted: the device does not
 know. When message requests are stored, or cannot be counted, a line says that they may be on this device and are not
 shown. An own message shows where it is, as the profile has it. One that a node took shows as sent. One that was still
-not sealed when the device was removed shows as not delivered, and one that the app had given up before shows that
-nobody confirmed it. One that was queued shows that it is not known whether it arrived, because a node may have taken
-it, and so does one that the profile still has as waiting or paused. One that was kept for some places only shows that
-it may not have arrived in every place, with no word about sending it again. No message offers a second send. An app
-that is open when the removal arrives locks once it has read it; rule 34b says which calls that read waits for.
+not sealed when the device was removed shows that it could not be sent, and one that the app had given up before shows
+that nobody confirmed it. One that was queued shows that it is not known whether it arrived, because a node may have
+taken it, and so does one that the profile still has as waiting or paused. One that was kept for some places only shows
+that it may not have arrived in every place, with no word about sending it again. No message offers a second send. An
+app that is open when the removal arrives locks once it has read it; rule 34b says which calls that read waits for.
 
 **Why:** a removed device that starts tells its node when it is used, and a state that opens as normal when it cannot
 be read hides a removal.
@@ -1564,18 +1568,28 @@ and in `apps/client/tests/sdk_backend.rs`
     the loop ends and not after `launch` returns, which it never does.
 
     A lock closes the profile in the same way, and the account leaves the screen first. At the press the window drops
-    every contact, message, draft, card and name, and shows only that the app is locking (and the notice of a
-    development build), with nothing to press; an answer or a message that comes later is not shown and not kept by
-    the window. Until the account is closed this page never says that the app is locked. The unlock screen then says
-    when a text that was still in a message box was not kept, and when it is not known whether a message was sent. For
-    the open chat the page has told the window whether its box is empty, and nothing else of it: no letter and no
-    length. So the line comes also for a text that was only typed, and for one that had gone back into the box, which
-    can have been changed since; the line says that a message shown as not sent is still in its chat. It cannot know
-    what was typed in the last moment before the press, when the page had not said it yet. A text typed in a chat that
-    the person left before is gone from that moment, and no line speaks of it. Of a chat that is not open the line
-    speaks when the app could not store its text, or when the text had gone back into the box and its chat history was
-    deleted since. The gate of a device whose state cannot be read (rule 23b) asks for the password
-    again at the press: no request to a node runs there.
+    every contact, message, draft, card and name, except the own display name, which it keeps for the unlock screen and
+    does not show yet, and shows only that the app is locking (and the notice of a development build), with nothing to
+    press; an answer or a message that comes later is not shown and not kept by the window. Until the account is closed
+    this page never says that the app is locked. The unlock screen then says when a text that was still in a message box
+    was not kept, and when it is not known whether a message was sent. For the open chat the page has told the window
+    whether its box is empty, and nothing else of it: no letter and no length. So the line comes also for a text that
+    was only typed, and for one that had gone back into the box, which can have been changed since; the line says that a
+    message shown as not sent is still in its chat. It cannot know what was typed in the last moment before the press,
+    when the page had not said it yet. A text typed in a chat that the person left before is gone from that moment, and
+    no line speaks of it. Of a chat that is not open the line speaks when the app could not store its text, or when the
+    text had gone back into the box and its chat history was deleted since. The gate of a device whose state cannot be
+    read (rule 23b) asks for the password again at the press: no request to a node runs there.
+
+    **The name on the unlock screen.** After a lock the unlock screen shows the own display name, at most 32 characters
+    of it, wherever it asks for the password, so that a person with more than one account knows which one the password
+    is for. Whoever is at the locked computer can read it. The screen never shows the username, the account number or
+    the colour of the account, and an account with no display name has no such line. The name is held in the memory of
+    the app only. It goes when the account opens, when the folder no longer leads to the unlock screen, and when the app
+    ends. After a removal of this device, and after a lock on the screens of a removed device, no name is kept, because
+    the device may be in other hands. At the start of the app the unlock screen names no account: the name is in the
+    encrypted profile, and the app keeps no copy of it outside. Swap and a hibernation image can hold it, as they can
+    hold what the window showed. Who does not want the name on a locked screen closes the app instead.
 
     **A message that is not stored in the history yet.** At the press of Send the account library writes the text to
     the encrypted profile, before the app waits for anything, and only then does the field empty and the chat say that
@@ -1743,6 +1757,20 @@ and in `apps/client/tests/sdk_backend.rs`
     `a_way_back_from_an_unlocked_account_ends_the_node_checks_before_it_and_no_later_one`,
     `the_password_form_after_a_lock_does_not_wait_for_a_node_check`,
     `a_new_start_and_a_way_back_do_not_cut_a_publication` and `a_command_that_still_waits_at_a_quit_does_not_run`.
+
+    For the name on the unlock screen: `a_press_keeps_the_own_display_name_and_nothing_else_of_the_account`,
+    `a_long_name_or_one_with_direction_controls_is_kept_cut_and_plain`,
+    `an_account_without_a_display_name_keeps_none_and_its_username_does_not_take_the_place`, `a_removal_keeps_no_name`
+    and `a_kept_name_is_in_no_debug_output` of the shell model;
+    `the_name_goes_when_the_account_opens_or_the_folder_leads_elsewhere`,
+    `a_look_at_the_restore_and_back_keeps_the_name` and `the_name_of_a_locked_account_is_in_no_debug_output_of_the_flow`
+    of the first run; `the_name_stands_wherever_the_password_is_asked_after_a_lock_and_nowhere_else`,
+    `the_name_stands_once_in_an_element_of_its_own_under_the_title` and
+    `a_name_with_markup_or_direction_controls_is_drawn_as_text_and_cut` of the screen;
+    `locking_from_the_user_menu_shows_the_unlock_screen_and_unlocking_goes_back_to_the_shell`,
+    `a_lock_that_ends_after_its_page_was_drawn_leads_from_the_shell_to_the_unlock` and
+    `a_lock_that_ends_after_its_page_was_drawn_leads_from_a_removed_device_to_the_unlock` of the window; and, on a real
+    node, `an_unsent_text_leaves_no_trace_outside_the_profile`, which also looks for the name.
 
     For a message that is not stored in the history yet: `a_text_is_stored_before_its_send_waits_for_anything`,
     `a_send_a_second_before_a_quit_reached_the_library` and
@@ -1957,6 +1985,35 @@ and in `apps/client/tests/sdk_backend.rs`
     learned the removal. The old write keys end at the first attempt after it that the node accepts, so no text of the
     client promises 48 hours: a closed app, a sleeping device or a node that cannot be reached has no bound in hours.
 
+    **The name of an own device.** On the devices page the person can give each device of the account a name, change it
+    and remove it: this device, another one, and one that is out of the account. The name tells the person which device
+    is which, and it proves nothing.
+    - **It stays on this device.** The account library keeps it in the profile file, which is encrypted, and never
+      publishes or sends it. So the other devices of the account, the contacts and the node do not learn it, and a name
+      given on another device does not show here. The page and the dialog say this.
+    - **It never stands without the fingerprint.** Two devices can have the same name. The row and the dialog draw one
+      box (`DeviceWho` in `src/screens/shell/device_name.rs`): the name, the fingerprint of the key, whether it is this
+      device, and its state. Beside a name the fingerprint has a visible label, because a name can be typed that looks
+      like the fingerprint of another device. The buttons of a row are described by the fingerprint. The app has no
+      removal of a device yet, and so no question before one.
+    - **One rule for typed names.** The name goes through the check of an alias (`checked` in
+      `src/backend/chat/naming.rs`): the account library refuses an empty text, one over 128 bytes and one with a
+      control character, and the client refuses one that draws nothing. A refusal says why in the dialog, and the text
+      stays in its field. A name is drawn isolated, with no direction control and in two lines at most.
+    - **It is in no log and in no words of the app.** The types that hold a row have no `Debug`, or one that prints how
+      many rows there are. No title, button, label or status region holds a name. The key of the device does not reach
+      the page: a number that only this run knows stands for it. The page is drawn from memory: the names stay there
+      until the devices are read again or the app locks.
+
+    Held by `a_type_that_holds_a_device_name_prints_no_name`,
+    `the_page_and_the_dialog_say_that_nobody_else_sees_the_name`,
+    `two_devices_with_the_same_name_are_told_apart_in_the_list_and_in_the_dialog`,
+    `a_name_that_looks_like_a_fingerprint_stands_over_the_labelled_fingerprint_of_its_device`,
+    `the_row_and_the_dialog_draw_a_name_isolated_with_no_direction_control`,
+    `a_name_stands_only_in_its_own_element_and_in_the_field`,
+    `a_text_that_is_no_name_is_refused_before_the_account_is_asked` and, on a real node,
+    `a_name_of_this_device_is_set_read_after_a_restart_changed_and_removed`.
+
     **Where a wait is shown.** While `Handle::rotation_status` holds an entry, one text stands above the list of the
     devices page and says why the removal of a device is not finished. No other page, no notice, no mark and no
     notification says it, and the text gives no time, no count and no network. The page gets the causes with the
@@ -2132,10 +2189,11 @@ and in `apps/client/tests/sdk_backend.rs`
     person may have it.", with the reason below it when it is known (for example "It waited too long."), and then that
     it may arrive twice. The line is quiet only when the wait for an answer to a message request is over
     (`Failed(Unanswered)`). It is a warning in every other case, also when a message to a contact who never accepted
-    this account waited too long, because the message may be lost. "Not delivered" stands only under a message that no
-    node can have had, which is one that was never sealed when this device was removed from its account. No other state
-    has the button: not one that waits, is paused, was sent, went out in part or is not known. A device that was removed
-    from its account offers none (rule 23b).
+    this account waited too long, because the message may be lost. "This message couldn’t be sent." stands only under a
+    message that no node can have had, which is one that was never sealed when this device was removed from its account
+    or when the use of its network ended on this device. The list of chats then says "Couldn’t send", and for a message
+    that a node can have had "No confirmation so far". No other state has the button: not one that waits, is paused, was
+    sent, went out in part or is not known. A device that was removed from its account offers none (rule 23b).
 
     A second send is a new message for the library, so both stand in the chat. When a later own message of the chat, or
     one below it that was not sent, has the same text, the older one says that the same text is in a message below, and
@@ -2162,7 +2220,10 @@ and in `apps/client/tests/sdk_backend.rs`
     `only_a_message_no_device_is_known_to_have_is_sent_again` (`apps/client/src/model/shell/tests/delivery.rs`),
     `a_message_sent_again_offers_no_button_after_a_restart_either` (`apps/client/src/model/shell/tests/unsent.rs`),
     `a_removed_device_says_that_a_text_is_below_and_offers_no_second_send` (`apps/client/src/model/removed/tests.rs`),
-    `only_a_message_no_node_can_have_had_is_called_not_delivered` (`apps/client/src/backend/chat/delivery/tests.rs`),
+    `only_a_message_no_node_can_have_had_is_called_not_delivered` and
+    `every_way_to_not_delivered_is_one_where_no_copy_left` (`apps/client/src/backend/chat/delivery/tests.rs`),
+    `a_message_that_was_not_sent_and_one_in_doubt_stand_apart_in_the_list`,
+    `a_message_that_was_not_sent_and_one_in_doubt_stand_apart_in_the_chat`,
     `the_line_of_an_answer_that_did_not_come_blames_nobody` and
     `a_message_nobody_confirmed_may_arrive_twice_only_where_it_can_be_sent_again`
     (`apps/client/src/text/tests/delivery.rs`), the tests of `apps/client/src/screens/shell/tests/second_send.rs`, and on a
@@ -2347,23 +2408,24 @@ Every screen of the client meets all of these:
     announces nothing while a dialog is open, and a wait ends with the chat, the lock and the quit
     (`a_hundred_messages_in_thirty_seconds_are_announced_twice_at_most`, `a_wait_ends_with_the_chat`).
 
-    The add dialog, the dialog of an alias, the questions about the accept and the deletion of a message request, the
-    questions about the deletion of a contact and of a history, and the page of the own username have the region in place of the conversation or of the panel
-    of a request (`apps/client/src/components/doing.rs`), because a dialog makes the page behind it inert and nothing
-    there is heard. The shell never has more than one region in the page, except for the boxes of a whole node ID
-    below. The region of the window, also below, lies outside the shell. The region of these dialogs and of that page
-    holds nothing, or, while the call that the person started there runs, the words for it: that the contact is being
-    added, that the alias is being saved, that the request is being accepted, that the history is being deleted, or
-    that the change of the username is being sent. Two cards of the first run have the region too. The card of a
-    restore, from the seed field on, says that the node is asked, and never the account number or the answer. The card
-    of the names says that the names are being saved, and never a name. These are constant messages of the client. They
-    take no value, so the region reads no name, alias or username aloud, and they never say that the call worked.
-    Nothing that a contact, a stranger or a node sends starts them. They are written once for each press and go with
-    the answer; a page that is opened again while its call still runs may say them again. A question about one account
-    says one more constant message there, after a press that was held (rule 13): that another account with a name like
-    this one just appeared. The press writes it, at most once for each opening of the question, and not the contact
-    whose name came. The deletion of a contact and of a request say nothing else in their region. That a history was deleted
-    is a line on the page, outside the region.
+    The add dialog, the dialog of an alias, the dialog of the name of an own device, the questions about the accept and
+    the deletion of a message request, the questions about the deletion of a contact and of a history, and the page of
+    the own username have the region in place of the conversation or of the panel of a request
+    (`apps/client/src/components/doing.rs`), because a dialog makes the page behind it inert and nothing there is heard.
+    The shell never has more than one region in the page, except for the boxes of a whole node ID below. The region of
+    the window, also below, lies outside the shell. The region of these dialogs and of that page holds nothing, or,
+    while the call that the person started there runs, the words for it: that the contact is being added, that the alias
+    is being saved, that the name of the device is being saved, that the request is being accepted, that the history is
+    being deleted, or that the change of the username is being sent. Two cards of the first run have the region too. The
+    card of a restore, from the seed field on, says that the node is asked, and never the account number or the answer.
+    The card of the names says that the names are being saved, and never a name. These are constant messages of the
+    client. They take no value, so the region reads no name, alias, device name or username aloud, and they never say
+    that the call worked. Nothing that a contact, a stranger or a node sends starts them. They are written once for each
+    press and go with the answer; a page that is opened again while its call still runs may say them again. A question
+    about one account says one more constant message there, after a press that was held (rule 13): that another account
+    with a name like this one just appeared. The press writes it, at most once for each opening of the question, and not
+    the contact whose name came. The deletion of a contact and of a request say nothing else in their region. That a
+    history was deleted is a line on the page, outside the region.
 
     The panel of a message request has the region in the same way, unless the add dialog or the question about its
     accept lies over it. It holds nothing, or, after the account library answered that the number the person just typed
@@ -2454,13 +2516,14 @@ Every screen of the client meets all of these:
 
     The unlock screen has one region, for the words of its state (`apps/client/src/screens/first_run/unlock.rs`), and
     after a lock for the note of rule 30 and the line about the password. They are constant messages of the client; the
-    one value among them is the memory that the unlock needs and that this device has. A reason why the account did
-    not open is told only where the account library or the client itself knows it, and any other cause is said to be
-    not known. No reason speaks of the typed password. A missing record, a node address that cannot be read and a
-    session that did not start can come only after the right password, as the screen of a damaged record does; no
-    reason tells how near a wrong password was. The page of the lock has no region: its title takes the focus and is
-    read with its sentence. No region speaks another text. What a screen reader reads where the focus lands is in rule
-    10.
+    one value among them is the memory that the unlock needs and that this device has. A reason why the account did not
+    open is told only where the account library or the client itself knows it, and any other cause is said to be not
+    known. No reason speaks of the typed password. A missing record, a node address that cannot be read and a session
+    that did not start can come only after the right password, as the screen of a damaged record does; no reason tells
+    how near a wrong password was. The page of the lock has no region: its title takes the focus and is read with its
+    sentence. No region speaks another text. What a screen reader reads where the focus lands is in rule 10. The own
+    display name after a lock (rule 30) stands outside the region, in an element of its own, and is not read aloud by
+    it.
 
     **Held by:** `every_state_has_at_most_one_region_and_it_speaks_only_the_closed_list` (every page of the shell, in
     the window where a change just came),
@@ -2759,7 +2822,7 @@ input. An app that is left alone stays unlocked, and whoever uses the computer t
 Before leaving the computer, a person can:
 
 - **lock by hand**, with "Lock Pigeon Swarm" in the user menu, in the menu of the settings and in a dialog that cannot
-  be closed: the client closes the account and shows the unlock screen
+  be closed: the client closes the account and shows the unlock screen, with the own display name (rule 30)
   (`locking_from_the_user_menu_shows_the_unlock_screen_and_unlocking_goes_back_to_the_shell`);
 - **quit**, by closing the window (rule 31).
 
@@ -2849,7 +2912,7 @@ What these rules do not protect against:
 - **Screenshots where capture protection is not available.** Built and measured on macOS (rule 36). On Linux no
   mechanism exists (SEC-35). What the release package still has to show on macOS is in
   [ADR 0020 section 4.1](../adr/0020-distribution.md#41-macos) (proposed). A camera pointed at the screen is never
-  stopped.
+  stopped. On Linux a capture of the unlock screen after a lock holds the own display name (rule 30).
 - **Programs that read the screen for assistive technology.** A screen reader has to say the seed, so the 16 groups
   and their check letters are in the accessibility labels while the seed is shown (rule 17), and text on screen is
   readable the same way. Capture protection does not cover that. On macOS a program needs the Accessibility

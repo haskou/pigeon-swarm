@@ -16,7 +16,7 @@ use super::{
     interrupts::Care,
     limits::ContactListPageSize,
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
-    local_contact_name::LocalContactName,
+    local_name::LocalName,
     message_requests::{DeletedMessageRequests, MessageRequestName},
     new_password::NewPassword,
     outbox::{ToSendCursor, ToSendPage},
@@ -32,7 +32,7 @@ use crate::{
     ContactCard, ContactDeviceChange, InboxReads, MessagingTarget, NetworkAtNode, NetworkId,
     NodeRoles, NoticeAnswer, PendingRotation, RecheckSettings,
     error::{SdkError, TrustError},
-    identifiers::AccountId,
+    identifiers::{AccountId, DeviceAuthPublicKey},
     linking::{ProvisioningReceipt, ReplyEvent},
     messenger::{
         AcceptReport, AddedContact, HistoryRowId, KeptText, ResendReport, RotationRunReport,
@@ -131,7 +131,8 @@ commands! {
         AnswerOwnDeviceChange { change: OwnDeviceChangeId, answer: NoticeAnswer } -> (),
         AcknowledgeContactDeviceChange { change: ContactDeviceChange } -> (),
         DeleteContact { account: AccountId } -> (),
-        SetContactLocalName { account: AccountId, name: Option<LocalContactName> } -> (),
+        SetContactLocalName { account: AccountId, name: Option<LocalName> } -> (),
+        SetOwnDeviceLocalName { key: DeviceAuthPublicKey, name: Option<LocalName> } -> (),
         DeleteMessageRequest { account: AccountId } -> (),
         DeleteMessageRequests { requests: Vec<MessageRequestName> } -> DeletedMessageRequests,
         SetRefuseStrangers { refuse: bool } -> (),
@@ -209,6 +210,7 @@ impl Command {
             | Self::AcknowledgeContactDeviceChange { .. }
             | Self::DeleteContact { .. }
             | Self::SetContactLocalName { .. }
+            | Self::SetOwnDeviceLocalName { .. }
             | Self::DeleteMessageRequest { .. }
             | Self::DeleteMessageRequests { .. }
             | Self::SetRefuseStrangers { .. }

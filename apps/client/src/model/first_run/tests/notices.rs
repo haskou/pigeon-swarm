@@ -493,9 +493,9 @@ fn a_lock_leaves_no_notice_in_memory() {
         removed: true,
         ..LockNote::default()
     };
-    let mut locked = FirstRun::after_lock(note);
+    let mut locked = FirstRun::after_lock(note.clone());
     assert_eq!(notices(&locked), &Notices::none());
-    assert_eq!(locked.session().lock_note(), Some(note));
+    assert_eq!(locked.session().lock_note(), Some(&note));
     // What was read or answered before the lock comes too late.
     for late in [
         NoticesEvent::Listed(in_account(vec![added(1)])),

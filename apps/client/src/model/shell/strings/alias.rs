@@ -10,11 +10,11 @@ use crate::text::{Key, NoArgs};
 
 /// Where the words of a refused save go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AliasPlaced {
+pub enum NamePlaced {
     /// Under the field, as its help in the error state: the text itself is
     /// what is wrong.
     Help(Key<NoArgs>),
-    /// In a note under the field: the alias is fine and could not be saved.
+    /// In a note under the field: the name is fine and could not be saved.
     Note(Notice),
 }
 
@@ -40,18 +40,18 @@ pub const fn remove_fault(fault: AliasFault) -> Notice {
 
 /// The words of a refused save: the alias is as it was.
 #[must_use]
-pub const fn alias_fault(fault: AliasFault) -> AliasPlaced {
+pub const fn alias_fault(fault: AliasFault) -> NamePlaced {
     match fault {
-        AliasFault::Empty => AliasPlaced::Help(alias::EMPTY_HELP),
-        AliasFault::TooLong => AliasPlaced::Help(alias::TOO_LONG_HELP),
-        AliasFault::ControlCharacter => AliasPlaced::Help(alias::CONTROL_HELP),
-        AliasFault::NotAContact => AliasPlaced::Note(Notice::danger(
+        AliasFault::Empty => NamePlaced::Help(alias::EMPTY_HELP),
+        AliasFault::TooLong => NamePlaced::Help(alias::TOO_LONG_HELP),
+        AliasFault::ControlCharacter => NamePlaced::Help(alias::CONTROL_HELP),
+        AliasFault::NotAContact => NamePlaced::Note(Notice::danger(
             alias::FAILED_TITLE,
             alias::NOT_A_CONTACT_TEXT,
         )),
         AliasFault::Store | AliasFault::Unclassified => {
-            AliasPlaced::Note(Notice::danger(alias::FAILED_TITLE, alias::FAILED_TEXT))
+            NamePlaced::Note(Notice::danger(alias::FAILED_TITLE, alias::FAILED_TEXT))
         }
-        AliasFault::Closed => AliasPlaced::Note(CLOSED),
+        AliasFault::Closed => NamePlaced::Note(CLOSED),
     }
 }

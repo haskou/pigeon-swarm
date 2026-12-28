@@ -2,17 +2,20 @@
 //! A received message that found no room in the history: the notice over the
 //! composer with the ways to free space, and the row of a chat that is not open.
 
+use super::chats::{every_delivery, wrote};
 use super::conversation::{ada, chatting, read, talking};
 use super::{NOW_MS, Run, open_with_two, say};
 use crate::components::icon::IconName;
 use crate::model::shell::{Erase, Shell, ShellEvent};
-use crate::port::chat::{ChatEvent, Direction, MessageText, NotSavedWhy, Trust};
+use crate::port::chat::{
+    ChatEvent, ChatRowLine, Delivery, Direction, MessageText, NotSavedWhy, Trust,
+};
 use crate::port::doubles::chat::{ChatCall, chat_row, contact, key};
 use crate::screens::shell::handlers::{ShellControl, row_form};
 use crate::test_probes::escaped;
-use crate::text::Language;
 use crate::text::history::{full, keep};
 use crate::text::shell::chat;
+use crate::text::{Key, Language, NoArgs};
 
 /// The text of the message that was not stored.
 const HEARD: &str = "Ring twice";
@@ -268,4 +271,66 @@ fn the_row_of_a_chat_that_is_not_open_says_it_in_the_place_of_the_message_until_
     );
     assert!(row_of(&html, "Bruno").contains(&said), "{html}");
     notice_of(&html);
+}
+
+/// The shell where Bruno's chat has the newest message `row`, and where a
+/// received message of the chat found no room.
+fn unsaved_after(row: ChatRowLine) -> Shell {
+    let mut shell = open_with_two();
+    shell.chats.rows = vec![row];
+    after(shell, heard(2, NotSavedWhy::HistoryFull))
+}
+
+#[test]
+fn a_chat_with_a_message_not_sent_and_one_not_saved_says_both() {
+    for (language, both) in [
+        (Language::ENGLISH, "Unsent · Another message wasn’t saved"),
+        (Language::SPANISH, "Sin enviar · Otro mensaje no se guardó"),
+    ] {
+        for previews in [true, false] {
+            let mut shell = unsaved_after(wrote(Delivery::Unconfirmed(None)));
+            shell.chats.unsent = vec![contact(2, "Bruno")];
+            let html = Run::speaking(shell.with_previews(previews), language).html();
+            let row = row_of(&html, "Bruno");
+            // The words are read as the name of the button.
+            assert!(
+                row.contains(&format!(
+                    "<span class=\"chat-row-state-words\">{both}</span></span></span></span></button>"
+                )),
+                "{row}"
+            );
+            assert!(row.contains("class=\"chat-row-state failed\""), "{row}");
+            for absent in ["See you", HEARD, "chat-row-time", "chat-row-preview"] {
+                assert!(!row.contains(absent), "{absent}: {row}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_message_not_saved_does_not_hide_where_the_newest_own_message_is() {
+    for (state, words, _, class) in every_delivery() {
+        for previews in [true, false] {
+            let shell = unsaved_after(wrote(state)).with_previews(previews);
+            let html = Run::at(shell).html();
+            let row = row_of(&html, "Bruno");
+            let (said, class) = if state == Delivery::Sent {
+                (say(chat::NOT_SAVED), "chat-row-state warn")
+            } else if class.ends_with("failed") {
+                (joined(words), "chat-row-state failed")
+            } else {
+                (joined(words), "chat-row-state warn")
+            };
+            assert!(row.contains(&format!(">{said}</span>")), "{state:?}: {row}");
+            assert!(row.contains(&format!("\"{class}\"")), "{state:?}: {row}");
+            for absent in ["See you", HEARD, "chat-row-time"] {
+                assert!(!row.contains(absent), "{state:?} {absent}: {row}");
+            }
+        }
+    }
+}
+
+/// The words `words` of an own message beside a received one that was not saved.
+fn joined(words: Key<NoArgs>) -> String {
+    format!("{} · {}", say(words), say(chat::OTHER_NOT_SAVED))
 }

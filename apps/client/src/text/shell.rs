@@ -253,6 +253,8 @@ pub mod chat {
         NOT_KNOWN_SHORT = "shell-chats-not-known";
         NOT_DELIVERED_SHORT = "shell-chats-not-delivered";
         UNSENT_SHORT = "shell-chats-unsent";
+        UNSENT_BESIDE = "shell-chats-unsent-beside";
+        OTHER_NOT_SAVED = "shell-chats-other-not-saved";
         PARTLY_WAITING = "shell-chat-partly-waiting";
         PARTLY_NO_ANSWER = "shell-chat-partly-no-answer";
         PARTLY_LOST = "shell-chat-partly-lost";
@@ -605,6 +607,29 @@ pub mod devices {
     }
 }
 
+/// The name of an own device: the row, the dialog, and why a name was not saved
+/// or not removed.
+pub mod device_name {
+    use crate::text::key::group;
+
+    group! {
+        STAYS = "shell-device-name-stays";
+        GIVE = "shell-device-name-give";
+        CHANGE = "shell-device-name-change";
+        REMOVE = "shell-device-name-remove";
+        TITLE = "shell-device-name-title";
+        FIELD = "shell-device-name-field";
+        SAVING = "shell-device-name-saving";
+        EMPTY_HELP = "shell-device-name-empty-help";
+        TOO_LONG_HELP = "shell-device-name-too-long-help";
+        CONTROL_HELP = "shell-device-name-control-help";
+        FAILED_TITLE = "shell-device-name-failed-title";
+        FAILED_TEXT = "shell-device-name-failed-text";
+        REMOVE_FAILED_TITLE = "shell-device-name-remove-failed-title";
+        NOT_LISTED_TEXT = "shell-device-name-not-listed-text";
+    }
+}
+
 /// The keys of every group of this file.
 pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     bar::ALL,
@@ -628,4 +653,5 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     previews::ALL,
     accessibility::ALL,
     devices::ALL,
+    device_name::ALL,
 ];

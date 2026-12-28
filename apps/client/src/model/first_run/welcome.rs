@@ -153,7 +153,9 @@ fn looking(waiting: Welcome, session: &Session) -> Next {
 pub(super) fn interrupted(session: &Session) -> Next {
     Next::to(
         Stage::Welcome(Welcome::Interrupted),
-        &session.with_seed_history(SeedHistory::LeftAtUnlock),
+        &session
+            .without_the_name()
+            .with_seed_history(SeedHistory::LeftAtUnlock),
     )
 }
 
@@ -176,12 +178,14 @@ fn after_start(start: ProfileStart, session: &Session) -> Next {
 /// The step after the backend looked at the profile folder at the launch: a
 /// folder that takes a new account stays on the welcome, one that holds an
 /// account opens on its unlock gate, any other on the page that says what it
-/// holds.
+/// holds. Only the gate keeps the name of an account that was locked.
 fn after_launch(start: ProfileStart, session: &Session) -> Next {
     let folder = |page| Stage::Welcome(Welcome::Folder(page));
     let stage = match start {
+        ProfileStart::ProfileExists { tier } => {
+            return Next::to(Stage::Unlock(Unlock::fresh(tier)), session);
+        }
         ProfileStart::Fresh => Stage::Welcome(Welcome::Idle),
-        ProfileStart::ProfileExists { tier } => Stage::Unlock(Unlock::fresh(tier)),
         ProfileStart::KeyFileAlone => folder(FolderPage::KeyFileAlone { waiting: true }),
         ProfileStart::UnusableKeyFile => folder(FolderPage::UnusableKeyFile),
         ProfileStart::DatabaseAlone => folder(FolderPage::DatabaseAlone),
@@ -189,7 +193,7 @@ fn after_launch(start: ProfileStart, session: &Session) -> Next {
         ProfileStart::FolderMissing => folder(FolderPage::Missing),
         ProfileStart::TargetRefused => Stage::Welcome(Welcome::TargetRefused),
     };
-    Next::to(stage, session)
+    Next::to(stage, &session.without_the_name())
 }
 
 /// The events of "I already have an account", on the stage the flow is at.

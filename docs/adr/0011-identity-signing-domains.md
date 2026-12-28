@@ -1443,6 +1443,10 @@ that decides whether a text may be sent to the contact.
 
 **Module notes: `crates/store/src/local_names.rs`.**
 
+This note is about the local name of a contact. The module also holds the local name of
+an own device, in a record of its own under the same prefix: ADR 0028 section 2.9,
+"Local names".
+
 The local name of a contact: a label the user gives a held contact, which only this
 profile keeps. Record `local-name.v1.<account id in lower-case hex>`: the format byte
 `1`, then the name behind a one-byte length, and nothing after it. A name is 1 to 128

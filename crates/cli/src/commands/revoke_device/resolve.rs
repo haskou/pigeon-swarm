@@ -12,7 +12,6 @@ use pigeon_sdk::{DeviceId, OwnDeviceRow, OwnDeviceState, refuse_signing_unless_a
 use crate::commands::CommandError;
 
 /// The key a revocation names, and what the question shows around it.
-#[derive(Debug)]
 pub(in crate::commands) struct Target<'rows> {
     /// The row of the key to revoke. The key of this row, never the id, goes
     /// to the SDK.

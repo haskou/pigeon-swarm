@@ -125,6 +125,7 @@ pub mod unlock {
         LOCKED_TEXT = "first-run-unlock-locked-text";
         LOCKED_DRAFT = "first-run-unlock-locked-draft";
         LOCKED_SEND = "first-run-unlock-locked-send";
+        LOCKED_ACCOUNT = "first-run-unlock-locked-account";
         REMOVED_TITLE = "first-run-unlock-removed-title";
         REMOVED_TEXT = "first-run-unlock-removed-text";
         CONFIRMED_TITLE = "first-run-unlock-confirmed-title";

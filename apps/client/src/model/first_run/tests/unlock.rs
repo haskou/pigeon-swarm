@@ -9,11 +9,13 @@ use crate::model::first_run::{
     Restore, RestoreEvent, SeedHistory, Session, Stage, Unlock, UnlockEvent, UnlockState, Welcome,
     WelcomeEvent, strings,
 };
+use crate::port::chat::ContactName;
 use crate::port::doubles::{account_number, node_address, saved_node};
 use crate::port::first_run::{
-    AccountNode, MemorySize, OpenAppFault, OpenStop, ProfileStart, Tier, UnlockFault, UnlockPolicy,
-    Unlocked,
+    AccountNode, HeldAccount, MemorySize, OpenAppFault, OpenStop, ProfileStart, Tier, Unfinished,
+    UnlockFault, UnlockPolicy, Unlocked,
 };
+use crate::port::notices::Unread;
 
 /// The gate in `state`, for a key file that names no level.
 pub(super) fn gate(state: UnlockState) -> Stage {
@@ -168,11 +170,17 @@ fn a_good_password_on_an_account_with_no_node_anywhere_asks_for_one_in_an_empty_
     }
 }
 
+/// The name of the account that was locked.
+pub(super) fn locked_name() -> ContactName {
+    ContactName::chosen("Sam Rivera".to_owned())
+}
+
 /// The flow after a lock, at the unlock gate the launch check leads to.
 pub(super) fn after_a_lock(draft_dropped: bool) -> FirstRun {
     let mut flow = FirstRun::after_lock(LockNote {
         draft_dropped,
         password: PasswordDoubt::MayHaveChanged,
+        name: Some(locked_name()),
         ..LockNote::default()
     });
     assert_eq!(
@@ -192,9 +200,10 @@ fn the_gate_after_a_lock_keeps_the_note_until_the_account_opens() {
         let note = Some(LockNote {
             draft_dropped,
             password: PasswordDoubt::MayHaveChanged,
+            name: Some(locked_name()),
             ..LockNote::default()
         });
-        assert_eq!(flow.session().lock_note(), note);
+        assert_eq!(flow.session().lock_note(), note.as_ref());
         moved(&mut flow, Event::Unlock(UnlockEvent::Submitted));
         moved(
             &mut flow,
@@ -202,13 +211,113 @@ fn the_gate_after_a_lock_keeps_the_note_until_the_account_opens() {
                 UnlockFault::WrongPasswordOrFactor,
             ))),
         );
-        assert_eq!(flow.session().lock_note(), note);
+        assert_eq!(flow.session().lock_note(), note.as_ref());
         moved(&mut flow, Event::Unlock(UnlockEvent::Submitted));
         moved(
             &mut flow,
             Event::Unlock(UnlockEvent::Answered(Ok(unlocked(Tier::SystemLogin)))),
         );
         assert_eq!(flow.session().lock_note(), None);
+    }
+}
+
+/// The name that `flow` holds of the account that was locked.
+fn name_in(flow: &FirstRun) -> Option<&ContactName> {
+    flow.session().lock_note()?.name.as_ref()
+}
+
+#[test]
+fn the_name_goes_when_the_account_opens_or_the_folder_leads_elsewhere() {
+    // Each way an unlock opens or finds an account.
+    let kept = Unlocked {
+        node: AccountNode::Kept(saved_node(NODE)),
+        ..unlocked(Tier::PasswordOnly)
+    };
+    let removed = HeldAccount {
+        account_number: account_number(NUMBER),
+        tier: Tier::PasswordOnly,
+    };
+    for (case, event) in [
+        (
+            "no node",
+            UnlockEvent::Answered(Ok(unlocked(Tier::PasswordOnly))),
+        ),
+        ("a node", UnlockEvent::Answered(Ok(kept))),
+        (
+            "unfinished",
+            UnlockEvent::FoundUnfinished(Unfinished::NeverSigned, Tier::PasswordOnly),
+        ),
+        ("a stopped restore", UnlockEvent::FoundStoppedRestore(None)),
+        (
+            "removed",
+            UnlockEvent::FoundRemoved(removed.clone(), Ok(Vec::new())),
+        ),
+        (
+            "no account",
+            UnlockEvent::Answered(Err(UnlockFault::IncompleteCreation)),
+        ),
+    ] {
+        let mut flow = after_a_lock(false);
+        moved(&mut flow, Event::Unlock(UnlockEvent::Submitted));
+        assert_eq!(name_in(&flow), Some(&locked_name()), "{case}");
+        moved(&mut flow, Event::Unlock(event));
+        assert_eq!(name_in(&flow), None, "{case}");
+    }
+    // Each folder the look after the lock can find but one with an account.
+    for start in [
+        ProfileStart::Fresh,
+        ProfileStart::KeyFileAlone,
+        ProfileStart::UnusableKeyFile,
+        ProfileStart::DatabaseAlone,
+        ProfileStart::TargetRefused,
+        ProfileStart::FolderMissing,
+        ProfileStart::Unclassified,
+    ] {
+        let mut flow = FirstRun::after_lock(LockNote {
+            name: Some(locked_name()),
+            ..LockNote::default()
+        });
+        moved(&mut flow, Event::Welcome(WelcomeEvent::Launched));
+        assert_eq!(name_in(&flow), Some(&locked_name()), "{start:?}");
+        moved(&mut flow, Event::Welcome(WelcomeEvent::StartChecked(start)));
+        assert_eq!(name_in(&flow), None, "{start:?}");
+    }
+    assert_eq!(name_in(&FirstRun::after_deletion()), None);
+    // A lock where the state of the device cannot be read.
+    let mut flow = after_a_lock(false);
+    for event in [
+        UnlockEvent::Submitted,
+        UnlockEvent::NotRead(removed, Unread::State),
+        UnlockEvent::LockPressed,
+    ] {
+        moved(&mut flow, Event::Unlock(event));
+    }
+    assert_eq!(state_of(&flow), UnlockState::Form { problem: None });
+    assert_eq!(name_in(&flow), None);
+}
+
+#[test]
+fn a_look_at_the_restore_and_back_keeps_the_name() {
+    let mut flow = after_a_lock(false);
+    moved(&mut flow, Event::Unlock(UnlockEvent::RestorePressed));
+    moved(&mut flow, Event::Restore(RestoreEvent::BackPressed));
+    assert_eq!(state_of(&flow), UnlockState::Form { problem: None });
+    assert_eq!(name_in(&flow), Some(&locked_name()));
+}
+
+#[test]
+fn the_name_of_a_locked_account_is_in_no_debug_output_of_the_flow() {
+    let flow = after_a_lock(false);
+    for printed in [
+        format!("{flow:?}"),
+        format!("{:?}", flow.session()),
+        format!("{:?}", flow.session().lock_note()),
+    ] {
+        assert!(printed.contains("name: Some("), "{printed}");
+        assert!(
+            !printed.contains("Sam") && !printed.contains("Rivera"),
+            "{printed}"
+        );
     }
 }
 

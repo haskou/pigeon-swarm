@@ -10,6 +10,10 @@
 //! replaces the form, the region takes the focus (`tabindex="-1"`, not in the
 //! tab order).
 //!
+//! After a lock the own display name of the account that was open stands under
+//! the title in every state that keeps the password form, outside the region:
+//! a name can read like a sentence of the app.
+//!
 //! The password field is a secret field in a form of its own whose one
 //! button is "Unlock". Every other control sits in an empty form of its own,
 //! so pressing it sends no field. Nothing is heard while the person types:
@@ -35,14 +39,16 @@ use crate::components::marker::{MarkerKind, Unbuilt};
 use crate::components::note::{Note, NoteKind, NoticeBox};
 use crate::components::secret_field::{SecretField, SecretShape};
 use crate::components::texts::texts;
+use crate::components::untrusted::Untrusted;
 use crate::model::first_run::strings::{self, ready, unlock as notices};
 use crate::model::first_run::unlock::offers_restore;
 use crate::model::first_run::{LockNote, PasswordDoubt, Problem, Unlock, UnlockState};
 use crate::model::shell::strings::password::UNSURE;
+use crate::port::chat::ContactName;
 use crate::port::first_run::Tier;
 use crate::text::common::words as common;
 use crate::text::first_run::{finishing as finishing_key, protect as protect_key, unlock as key};
-use crate::text::{Message, Texts};
+use crate::text::{Message, Texts, UserText};
 
 /// The id of the sentence that says why "Unlock" is off while it runs.
 pub const UNLOCKING_BODY_ID: &str = "unlocking-body";
@@ -73,14 +79,14 @@ pub fn UnlockView(
         && !matches!(state, UnlockState::Unlocking | UnlockState::UnlockingAnyway);
     rsx! {
         GateCard { width: GateWidth::Narrow, inert: unlock.asks_about_the_old_store(),
-            {head(unlock)}
+            {head(unlock, locked.as_ref().and_then(|note| note.name.as_ref()).filter(|_| !replaced))}
             div {
                 id: STATUS_ID,
                 class: "unlock-status",
                 role: "status",
                 tabindex: "-1",
                 autofocus: replaced,
-                {status(state, locked)}
+                {status(state, locked.as_ref())}
             }
             {rest(unlock, generation)}
         }
@@ -99,8 +105,9 @@ pub fn UnlockView(
 
 /// The top of the card: the screen of a lost device key has a title of its
 /// own; every other state has the logo, the title of the gate and, when the
-/// key file or the opened account named it, the level of protection.
-fn head(unlock: Unlock) -> Element {
+/// key file or the opened account named it, the level of protection. `name` is
+/// the one of the account that was locked, where the password is asked again.
+fn head(unlock: Unlock, name: Option<&ContactName>) -> Element {
     let words = texts();
     if unlock.state == UnlockState::KeyLost {
         return rsx! {
@@ -114,6 +121,14 @@ fn head(unlock: Unlock) -> Element {
     rsx! {
         div { class: "hero", Logo {} }
         GateTitle { text: words.plain(key::TITLE), align: Align::Centre }
+        if let Some(name) = name {
+            div { class: "unlock-account",
+                p { class: "unlock-account-words", "{words.plain(key::LOCKED_ACCOUNT)}" }
+                p { class: "unlock-account-name",
+                    Untrusted { text: UserText::new(name.text().to_owned()) }
+                }
+            }
+        }
         if let Some((kind, label, icon)) = level {
             div { class: "level",
                 Chip { kind, label, icon }
@@ -150,12 +165,10 @@ pub(super) fn level(words: &Texts, tier: Tier) -> (ChipKind, Message, Option<Ico
 /// or that this device was removed from it; then that a message that was being
 /// typed was not kept, and that a message without an answer may not have been
 /// sent. In doubt about the password the note of a plain lock gives its place to
-/// the one that says which password to try.
-fn locked_note(note: LockNote) -> Element {
-    let plain = LockNote {
-        password: PasswordDoubt::Settled,
-        ..note
-    } == LockNote::default();
+/// the one that says which password to try. The name of the account says nothing
+/// about the lock, so a lock with one is as plain as a lock without.
+fn locked_note(note: &LockNote) -> Element {
+    let plain = !note.removed && !note.draft_dropped && !note.send_unanswered;
     rsx! {
         if !plain || note.password == PasswordDoubt::Settled {
             {lock_words(note)}
@@ -166,7 +179,7 @@ fn locked_note(note: LockNote) -> Element {
 
 /// Which password to try first, over every form that takes one, until an unlock
 /// opened the account.
-fn doubt_note(locked: Option<LockNote>) -> Element {
+fn doubt_note(locked: Option<&LockNote>) -> Element {
     match locked.map(|note| note.password) {
         Some(PasswordDoubt::MayHaveChanged) => rsx! {
             NoticeBox { notice: UNSURE }
@@ -176,7 +189,7 @@ fn doubt_note(locked: Option<LockNote>) -> Element {
 }
 
 /// The words about the lock itself.
-fn lock_words(note: LockNote) -> Element {
+fn lock_words(note: &LockNote) -> Element {
     let words = texts();
     let (kind, icon, title, text) = if note.removed {
         (
@@ -213,7 +226,7 @@ fn lock_words(note: LockNote) -> Element {
 /// notice is about the attempt just made and says what to do now; the note is
 /// kept, and "Retry" shows it again with the form. Which password to try first
 /// stands over every form.
-fn status(state: UnlockState, locked: Option<LockNote>) -> Element {
+fn status(state: UnlockState, locked: Option<&LockNote>) -> Element {
     let words = texts();
     match state {
         UnlockState::Form { problem } => rsx! {

@@ -13,7 +13,7 @@ use crate::port::chat::ChatEvent;
 use crate::port::devices::{DeviceRow, DeviceState, DevicesFault, OwnDevices, RemovalWait};
 use crate::port::doubles::chat::{ChatCall, ChatScript, device, own_devices};
 use crate::port::first_run::Tier;
-use crate::screens::shell::handlers::ShellControl;
+use crate::screens::shell::handlers::{DevicesPress, ShellControl};
 use crate::text::Language;
 
 /// Every protection level of this device, with the words the first run gives
@@ -26,7 +26,7 @@ const TIERS: [(Tier, &str); 4] = [
 ];
 
 /// The rows of a list that shows every state: this device first.
-fn every_state_of_a_device() -> Vec<DeviceRow> {
+pub(super) fn every_state_of_a_device() -> Vec<DeviceRow> {
     vec![
         device(1, DeviceState::Active, true),
         device(2, DeviceState::Active, false),
@@ -37,7 +37,7 @@ fn every_state_of_a_device() -> Vec<DeviceRow> {
 }
 
 /// The shell on the Devices page showing `devices`.
-fn at(devices: DevicesPage) -> Shell {
+pub(super) fn at(devices: DevicesPage) -> Shell {
     let settings = KeepPage {
         page: Page::Devices,
         ..loaded(space(40, None))
@@ -46,7 +46,7 @@ fn at(devices: DevicesPage) -> Shell {
 }
 
 /// The page that shows `rows` while no removal waits.
-const fn shown(rows: Vec<DeviceRow>) -> DevicesPage {
+pub(super) const fn shown(rows: Vec<DeviceRow>) -> DevicesPage {
     DevicesPage::Loaded {
         rows,
         removal: None,
@@ -91,11 +91,12 @@ pub(super) fn states() -> Vec<(String, Shell)> {
     for &wait in REMOVAL_WAITS {
         states.push((format!("devices removal {wait:?}"), at(waiting(wait))));
     }
+    states.extend(super::device_name::states());
     states
 }
 
 /// The rows of `html` as the page draws them, one string each.
-fn rows_of(html: &str) -> Vec<&str> {
+pub(super) fn rows_of(html: &str) -> Vec<&str> {
     html.split("<li class=\"device-row\">")
         .skip(1)
         .map(|rest| rest.split("</li>").next().unwrap_or_default())
@@ -117,7 +118,7 @@ fn the_page_has_its_intro_and_the_link_marker() {
 }
 
 #[test]
-fn each_device_is_a_row_with_its_fingerprint_and_no_invented_name_or_date() {
+fn each_device_is_a_row_with_its_fingerprint_and_no_invented_date() {
     let html = html_of(every_state_of_a_device(), Some(Tier::SystemLogin));
     let rows = rows_of(&html);
     assert_eq!(rows.len(), 5, "{html}");
@@ -321,7 +322,7 @@ fn try_again_reads_the_devices_once_more_and_the_list_replaces_the_notice() {
     run.chat.rewrite(|script| {
         script.devices = Ok(own_devices(vec![device(1, DeviceState::Active, true)]));
     });
-    assert!(run.press(ShellControl::DevicesRetry));
+    assert!(run.press(ShellControl::Devices(DevicesPress::Retry)));
     assert_eq!(
         run.chat.calls(),
         [ChatCall::NextEvent, ChatCall::OwnDevices]
@@ -337,7 +338,7 @@ fn a_read_that_fails_again_shows_the_new_fault() {
     run.chat.rewrite(|script| {
         script.devices = Err(DevicesFault::Store);
     });
-    assert!(run.press(ShellControl::DevicesRetry));
+    assert!(run.press(ShellControl::Devices(DevicesPress::Retry)));
     assert_eq!(
         run.model().devices,
         DevicesPage::Failed(DevicesFault::Store)
@@ -347,8 +348,8 @@ fn a_read_that_fails_again_shows_the_new_fault() {
 #[test]
 fn the_markers_of_the_page_do_nothing() {
     let mut run = Run::at(at(shown(every_state_of_a_device())));
-    assert_does_nothing(&mut run, ShellControl::LinkDevice);
-    assert_does_nothing(&mut run, ShellControl::RemoveDevice);
+    assert_does_nothing(&mut run, ShellControl::Devices(DevicesPress::Link));
+    assert_does_nothing(&mut run, ShellControl::Devices(DevicesPress::Remove));
 }
 
 #[test]

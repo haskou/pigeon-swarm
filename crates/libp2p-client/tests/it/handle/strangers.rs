@@ -13,6 +13,7 @@ use pigeon_sdk::{
     DeliveryState, FailedReason, MessageRequestPageSize, error::TransportError,
     port::LinkingConnector,
 };
+use tokio::sync::Semaphore;
 
 use super::*;
 use crate::support::recording_connector::Recording;
@@ -128,26 +129,67 @@ const ROOMY_NODE: &[&str] = &[
     "20",
 ];
 
-/// So many strangers write to `device` that its oldest message request is evicted. One source
-/// prefix gets 20 intro tickets for a device at once, and a restart of the node, which keeps the
-/// count in memory, gives them back.
+/// How many strangers one start of the node serves: one source prefix gets 20 intro tickets for a
+/// device at once, and a restart, which forgets the count in memory, gives them back.
+const STRANGERS_PER_START: usize = 16;
+/// How many strangers work beside each other: the node takes 8 unfinished handshakes of one
+/// source prefix (`--max-pending-per-prefix`), a stranger makes one at a time, and those of the
+/// device that reads beside them have to fit too.
+const STRANGERS_AT_ONCE: usize = 4;
+/// How many of them publish at once: the node drops a publish over 2 in flight of one source
+/// prefix (`--max-concurrent-publishes-per-prefix`). The device that reads beside them leaves both
+/// places to them: it refilled its one-time prekeys before they start.
+const PUBLISHES_AT_ONCE: usize = 2;
+
+/// A new stranger publishes its account and then its inbox, each in one of the places of
+/// `publishes`, and writes its first message to `card`.
+async fn stranger_writes(
+    card: &ContactCard,
+    address: &str,
+    roles: &NodeRoles,
+    publishes: &Semaphore,
+) {
+    let place = publishes.acquire().await.unwrap();
+    let account = Account::published_at(address).await;
+    drop(place);
+    let handle = account.handle().await;
+    let place = publishes.acquire().await.unwrap();
+    let stranger = Device::over(account, handle, roles).await;
+    drop(place);
+    let report = stranger.send(card, b"newer").await;
+    assert_eq!(report.devices()[0].1, Delivery::Intro);
+}
+
+/// So many strangers write to `device` that its oldest message request is evicted. The clock of
+/// `device` moved on since it read that one, so the order of the strangers does not matter. Each
+/// stranger at work has a thread of its own, because its profile is opened and published on the
+/// thread that asks for it.
 async fn oldest_request_is_evicted(
     device: &Device,
     node: &mut NodeProcess,
     address: &str,
     roles: &NodeRoles,
 ) {
-    for number in 0..REQUEST_CAP {
-        if number % 16 == 0 {
-            node.stop();
-            node.restart();
-            assert_eq!(node.address(), address);
+    let runtime = tokio::runtime::Handle::current();
+    let publishes = Semaphore::new(PUBLISHES_AT_ONCE);
+    let writes = || {
+        for _ in 0..STRANGERS_PER_START / STRANGERS_AT_ONCE {
+            runtime.block_on(stranger_writes(&device.card, address, roles, &publishes));
         }
-        let stranger = Device::start(address, roles).await;
-        let report = stranger.send(&device.card, b"newer").await;
-        assert_eq!(report.devices()[0].1, Delivery::Intro);
+    };
+    for _ in 0..REQUEST_CAP / STRANGERS_PER_START {
+        node.stop();
+        node.restart();
+        assert_eq!(node.address(), address);
+        tokio::task::block_in_place(|| {
+            std::thread::scope(|scope| {
+                for _ in 0..STRANGERS_AT_ONCE {
+                    scope.spawn(writes);
+                }
+                runtime.block_on(reads_after_a_restart(device, STRANGERS_PER_START));
+            });
+        });
     }
-    reads_after_a_restart(device, REQUEST_CAP).await;
     assert_eq!(requests(device).await, REQUEST_CAP);
 }
 
@@ -162,7 +204,8 @@ async fn the_sender_sees_the_same_state_for_a_refused_a_deleted_and_an_unread_me
     let alice = recorded(&address, &roles, &clock, recording.clone()).await;
     let refusing = Device::start(&address, &roles).await;
     let deleting = Device::start(&address, &roles).await;
-    let evicting = Device::start(&address, &roles).await;
+    let evicting_clock = ManualClock::at_unix_secs(now.as_secs());
+    let evicting = recorded(&address, &roles, &evicting_clock, Recording::new()).await;
     let unread = Device::start(&address, &roles).await;
     let receivers = [&refusing, &deleting, &evicting, &unread];
     refusing.handle.set_refuse_strangers(true).await.unwrap();
@@ -186,7 +229,17 @@ async fn the_sender_sees_the_same_state_for_a_refused_a_deleted_and_an_unread_me
         .delete_message_request(&alice.account.identity)
         .await
         .unwrap();
+    // The first read that finds nothing refills the prekeys: a publish that would take a place of
+    // the strangers.
+    reads_nothing(&evicting).await;
+    // Requests of one second have no order of arrival: that of alice is the oldest from here on.
+    evicting_clock.advance(Duration::from_secs(1));
     oldest_request_is_evicted(&evicting, &mut node, &address, &roles).await;
+    let of_alice = evicting
+        .handle
+        .message_request_texts(&alice.account.identity)
+        .await;
+    assert!(matches!(of_alice, Err(HandleError::NoMessageRequest)));
     for device in [&alice, &refusing, &deleting] {
         reads_after_a_restart(device, 0).await;
     }

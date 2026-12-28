@@ -15,6 +15,7 @@ mod contact_devices;
 mod conversation;
 mod delete;
 mod details;
+mod device_name;
 mod devices;
 mod dialogs;
 mod drafts;

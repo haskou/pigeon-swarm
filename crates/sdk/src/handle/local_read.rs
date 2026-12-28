@@ -25,7 +25,7 @@ use super::{
         ContactListPageSize, ConversationListPageSize, HandleLimits, HistoryPageSize,
         MessageRequestPageSize, PreviewLength,
     },
-    local_contact_name::LocalContactName,
+    local_name::LocalName,
     message_requests::{MessageRequestCursor, MessageRequestPage},
     own_device_notices::OwnDeviceChange,
     paper_check_calls::PaperSeedCheck,
@@ -54,7 +54,7 @@ commands! {
         OwnDeviceNotices {} -> Vec<OwnDeviceChange>,
         ContactDeviceChanges { account: AccountId } -> Vec<ContactDeviceChange>,
         ContactProfile { account: AccountId } -> Option<PublicProfile>,
-        ContactLocalName { account: AccountId } -> Option<LocalContactName>,
+        ContactLocalName { account: AccountId } -> Option<LocalName>,
         ContactRow { account: AccountId } -> Option<ContactRow>,
         ContactList {
             cursor: Option<ContactListCursor>,

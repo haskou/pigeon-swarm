@@ -20,7 +20,7 @@ use super::{
         PreviewLength,
     },
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
-    local_contact_name::LocalContactName,
+    local_name::LocalName,
     message_requests::{
         DeletedMessageRequests, MessageRequestCursor, MessageRequestName, MessageRequestPage,
     },
@@ -42,7 +42,7 @@ use crate::{
     MessagingTarget, NetworkAtNode, NetworkId, NodeRoles, NoticeAnswer, OwnDeviceRow, OwnProfile,
     PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber, StoredNode,
     error::TransportError,
-    identifiers::{AccountId, DeviceId},
+    identifiers::{AccountId, DeviceAuthPublicKey, DeviceId},
     linking::{ProvisioningReceipt, ReplyEvent},
     messenger::{
         AcceptReport, AddedContact, DeliveryState, HistoryRowId, KeptText, MessageId,
@@ -62,6 +62,7 @@ wire_public!(AccountHandle);
 wire_public!(AccountId);
 wire_public!(AddedContact);
 wire_public!(DeliveryState);
+wire_public!(DeviceAuthPublicKey);
 wire_public!(DeviceId);
 wire_public!(LinkConfirmation);
 wire_public!(ContactCard);
@@ -104,7 +105,6 @@ wire_public!(OfferId);
 wire_public!(OfferStarted);
 wire_public!(OwnDeviceChange);
 wire_public!(OwnDeviceChangeId);
-wire_public!(OwnDeviceRow);
 wire_public!(OwnProfile);
 wire_public!(PaperSeedCheck);
 wire_public!(PasswordChanged);
@@ -134,10 +134,10 @@ wire_public!(bool);
 // message, the account a card or an entry claims, the password of the gate, the code of a linking
 // offer, the new password of a password change, the number a user typed, the seed a user typed, the
 // contacts of the user (a page of the contact list, the row of one, or all of them), the names the
-// user gave them, the contacts that have something to send, the contacts with a part of their newest
-// message (a page of the conversation list), the strangers that wrote to the user (a page of the
-// message requests, or the name of one), the texts that no send took yet and the contacts that have
-// one.
+// user gave them and his own devices (the row of a device with its name), the contacts that have
+// something to send, the contacts with a part of their newest message (a page of the conversation
+// list), the strangers that wrote to the user (a page of the message requests, or the name of one),
+// the texts that no send took yet and the contacts that have one.
 // None has `Debug` or `Display`, which `wire_secret!` asserts.
 wire_secret!(AccountsWithUnsent);
 wire_secret!(ClaimedAccount);
@@ -150,12 +150,13 @@ wire_secret!(Handed);
 wire_secret!(HistoryPage);
 wire_secret!(InboxOutcome);
 wire_secret!(LinkingCodeText);
-wire_secret!(LocalContactName);
+wire_secret!(LocalName);
 wire_secret!(MessageRequestName);
 wire_secret!(MessageRequestPage);
 wire_secret!(MessageRequestTexts);
 wire_secret!(NewPassword);
 wire_secret!(OutgoingText);
+wire_secret!(OwnDeviceRow);
 wire_secret!(Ticket);
 wire_secret!(ToSendPage);
 wire_secret!(TypedSafetyNumber);

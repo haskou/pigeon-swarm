@@ -446,6 +446,10 @@ pub enum SdkError {
     /// added, or it was deleted already and only its tombstone is left. Nothing was changed.
     #[error("the profile holds no contact for this account")]
     UnknownContact,
+    /// An own device was named by a key that the own device list of this profile does not show.
+    /// Nothing was changed.
+    #[error("the own device list shows no device with this key")]
+    UnknownOwnDevice,
     /// A text was not kept in the profile: nothing was stored.
     #[error(transparent)]
     NotKept(#[from] NotKept),

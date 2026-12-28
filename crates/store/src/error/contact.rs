@@ -87,9 +87,9 @@ pub enum ContactError {
     #[error("the fan-out record changed since it was read")]
     FanoutChanged,
     /// A stored local name is not exactly what the store writes (format, length, UTF-8, the name
-    /// rule, trailing bytes): never read as "no name"; a set or a clear of the contact replaces
-    /// it.
-    #[error("the stored local name of a contact is malformed")]
+    /// rule, trailing bytes): never read as "no name"; a set or a clear of the contact or the
+    /// device replaces it.
+    #[error("the stored local name is malformed")]
     LocalNameMalformed,
     /// The nodes kept with a contact are not what the store writes (format, count, lengths,
     /// trailing bytes), or an address is not a canonical node address or names a node twice.

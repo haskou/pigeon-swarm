@@ -32,9 +32,7 @@ use crate::screens::notices::NoticeControl;
 use crate::screens::shell::OffsetHandle;
 use crate::screens::shell::conversation::{ChatHead, Messages, Shown, UnreadableUnsent, shown_of};
 use crate::screens::shell::handlers::row_form;
-use crate::screens::shell::side::{
-    day_of, last_of, mark_of, name_or_you, not_sent, own_name, shown_or_hidden, sign_of,
-};
+use crate::screens::shell::side::{day_of, last_line, mark_of, name_or_you, own_name, sign_of};
 use crate::screens::shell::stream::ChatStream;
 use crate::text::UserText;
 use crate::text::common::words as common;
@@ -147,12 +145,7 @@ fn ReadSide(
     let colour = me.as_ref().map(|me| UserColour::of(me.account.bytes()));
     let offsets = use_context::<OffsetHandle>().0;
     let rows = column.rows.into_iter().map(|row| {
-        let last = row
-            .last
-            .as_ref()
-            .map(|last| last_of(last, &words, &*offsets, today));
-        let alert = row.unsent.then(|| not_sent(&words));
-        let (last, alert) = shown_or_hidden(last, alert, previews);
+        let (last, alert) = last_line(&row, &words, &*offsets, today, previews);
         (row.contact, row.mark.map(mark_of), last, alert)
     });
     rsx! {

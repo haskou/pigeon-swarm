@@ -301,7 +301,9 @@ fn every_control_that_names_what_takes_the_focus_names_one_element_of_its_chat()
                 others += 1;
             }
         }
-        assert_eq!(others, got_it, "{name}");
+        // The other controls that do so: "Remove name" on the row of a device.
+        let removes = html.matches(" id=\"shell-device-name-clear-").count();
+        assert_eq!(others, got_it + removes, "{name}");
         named += got_it;
     }
     assert!(named > 0, "no state has a line");

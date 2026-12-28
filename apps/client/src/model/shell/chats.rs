@@ -176,11 +176,12 @@ pub struct Column {
 }
 
 impl Column {
-    /// The column of `chats` and `contacts`, with no mark of new or
-    /// unsaved messages: the lists do not say whether a row has one. `known`
-    /// says whether both lists were read, `names` which names look equal, and
-    /// `unsent` which contacts have a message that was not sent. One of them with
-    /// no chat on the pages read is over the chats, until its page is read.
+    /// The column of `chats` and `contacts`, each chat with the number of new
+    /// messages that was read with it, and with no mark of unsaved messages:
+    /// the lists do not say whether a row has one. `known` says whether both
+    /// lists were read, `names` which names look equal, and `unsent` which
+    /// contacts have a message that was not sent. One of them with no chat on
+    /// the pages read is over the chats, until its page is read.
     pub(in crate::model) fn of(
         chats: &Chats,
         contacts: &Contacts,
@@ -188,31 +189,29 @@ impl Column {
         unsent: &BTreeSet<AccountKey>,
         names: &Names,
     ) -> Self {
-        let row_of = |contact: &ContactLine, last: Option<&LastMessage>| ColumnRow {
+        let row_of = |contact: &ContactLine, last: Option<&LastMessage>, unread| ColumnRow {
             contact: contact.clone(),
             mark: names.mark(contact),
             last: last.cloned(),
-            unread: 0,
+            unread,
             unsaved: false,
             unsent: unsent.contains(&contact.account),
         };
-        let mut rows: Vec<ColumnRow> = with_no_chat(chats, contacts)
-            .filter(|contact| unsent.contains(&contact.account))
-            .map(|contact| row_of(contact, None))
+        let (not_sent, others): (Vec<_>, Vec<_>) =
+            with_no_chat(chats, contacts).partition(|contact| unsent.contains(&contact.account));
+        let mut rows: Vec<ColumnRow> = not_sent
+            .into_iter()
+            .map(|contact| row_of(contact, None, 0))
             .collect();
         rows.extend(
             chats
                 .rows
                 .iter()
-                .map(|row| row_of(&row.contact, Some(&row.last))),
+                .map(|row| row_of(&row.contact, Some(&row.last), row.unread)),
         );
         let whole = chats.more.is_none();
         if whole {
-            rows.extend(
-                with_no_chat(chats, contacts)
-                    .filter(|contact| !unsent.contains(&contact.account))
-                    .map(|contact| row_of(contact, None)),
-            );
+            rows.extend(others.into_iter().map(|contact| row_of(contact, None, 0)));
         }
         Self {
             rows,
@@ -244,12 +243,25 @@ fn with_no_chat<'a>(
     chats: &'a Chats,
     contacts: &'a Contacts,
 ) -> impl Iterator<Item = &'a ContactLine> {
-    let named = |account| chats.unsent.iter().any(|row| row.account == account);
-    chats
-        .unsent
+    let in_chats = chats.rows.iter().map(|row| row.contact.account);
+    left_out(&chats.unsent, &contacts.rows, in_chats, |row| row.account)
+}
+
+/// The items of `first`, then those of `then` that are not in `first`, without
+/// the ones in `listed`. Two items are the same one when `key` says so. The keys
+/// are gathered once, so a list twice as long takes about twice the work.
+pub(super) fn left_out<'a, T, K: Ord>(
+    first: &'a [T],
+    then: &'a [T],
+    listed: impl Iterator<Item = K>,
+    key: impl Fn(&T) -> K + Copy,
+) -> impl Iterator<Item = &'a T> {
+    let named: BTreeSet<K> = first.iter().map(key).collect();
+    let listed: BTreeSet<K> = listed.collect();
+    first
         .iter()
-        .chain(contacts.rows.iter().filter(move |row| !named(row.account)))
-        .filter(|row| chats.last(row.account).is_none())
+        .chain(then.iter().filter(move |item| !named.contains(&key(item))))
+        .filter(move |item| !listed.contains(&key(item)))
 }
 
 impl Shell {
@@ -265,7 +277,7 @@ impl Shell {
             &self.names,
         );
         for row in &mut column.rows {
-            row.unread = self.unread(row.contact.account);
+            row.unread = self.unread_of(row.contact.account, row.unread);
             row.unsaved = self.unsaved.on_row(row.contact.account);
             if let Some(last) = &mut row.last
                 && matches!(

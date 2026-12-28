@@ -11,7 +11,7 @@
 //!   of the states reads the trust in the contact too.
 //! - A copy whose finished record is gone proves nothing: beside a taken one it
 //!   makes the state not known, never "sent".
-//! - A message is "not delivered" only when no node can have had a copy
+//! - A message is [`Delivery::NotDelivered`] only when no node can have had a copy
 //!   ([`never_left`]). A copy that ended in another way may have arrived (ADR 0021
 //!   section 2.6.2), so the message is unconfirmed.
 //! - A message is followed while a copy of it can still change. The runtime

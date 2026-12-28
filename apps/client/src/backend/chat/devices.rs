@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The call of the chat port that lists the devices of the own account.
+//! The calls of the chat port that list the devices of the own account and
+//! name one.
 //!
-//! One call of the account library: the library decides the state of each
-//! row and whether it is this device, and the client keeps none of it. A row
-//! leaves here as the text of its fingerprint and its state; the key of the
-//! device is dropped on the way and never shown.
+//! The library decides the state of each row and whether it is this device, and
+//! the client keeps none of it. A row leaves here as the text of its
+//! fingerprint, its state, its name and a number; the session keeps the key
+//! behind the number, and the library names a device by that key.
+//!
+//! A typed name goes through the check of every local name
+//! ([`naming::checked`]). No name is written to a log.
 //!
 //! With the rows goes why the removal of a device is not finished, and the tick
 //! of the rotations tells the UI when that changes ([`tell_waits`]).
@@ -13,11 +17,14 @@ use pigeon_sdk::error::SdkError;
 use pigeon_sdk::{HandleError, OwnDeviceRow, OwnDeviceState};
 
 use super::account::Account;
+use super::naming;
 use super::session::SharedState;
-use crate::port::chat::ChatEvent;
+use crate::port::chat::{ChatEvent, LocalNameText};
 use crate::port::devices::{
-    DeviceFingerprintText, DeviceRow, DeviceState, DevicesFault, OwnDevices,
+    DeviceFingerprintText, DeviceNameFault, DeviceRow, DeviceState, DevicesFault, OwnDeviceId,
+    OwnDevices,
 };
+use crate::text::names::first_visible;
 
 /// Why the devices were not read.
 pub(super) const fn devices_fault(error: &HandleError) -> DevicesFault {
@@ -25,6 +32,16 @@ pub(super) const fn devices_fault(error: &HandleError) -> DevicesFault {
         HandleError::Closed | HandleError::ActorPanicked => DevicesFault::Closed,
         HandleError::Sdk(SdkError::Store(_)) => DevicesFault::Store,
         _ => DevicesFault::Unclassified,
+    }
+}
+
+/// Why the library did not change the name of a device.
+pub(super) const fn device_name_fault(error: &HandleError) -> DeviceNameFault {
+    match error {
+        HandleError::Closed | HandleError::ActorPanicked => DeviceNameFault::Closed,
+        HandleError::Sdk(SdkError::UnknownOwnDevice) => DeviceNameFault::NotListed,
+        HandleError::Sdk(SdkError::Store(_)) => DeviceNameFault::Store,
+        _ => DeviceNameFault::Unclassified,
     }
 }
 
@@ -38,17 +55,25 @@ pub(super) const fn state_of(state: OwnDeviceState) -> DeviceState {
     }
 }
 
-/// The row of the port for `row`: the fingerprint text, the state and whether
-/// the key is the key of this device.
-fn row_of(row: &OwnDeviceRow) -> DeviceRow {
+/// The name of a device as the row carries it. One that draws nothing is no
+/// name.
+fn shown_name(name: &str) -> Option<LocalNameText> {
+    first_visible(name).map(|_| LocalNameText::new(name.to_owned()))
+}
+
+/// The row of the port for `row`, numbered `id`.
+fn row_of(id: OwnDeviceId, row: &OwnDeviceRow) -> DeviceRow {
     DeviceRow {
+        id,
+        name: row.local_name().and_then(shown_name),
         fingerprint: DeviceFingerprintText::new(row.fingerprint().to_string()),
         state: state_of(row.state()),
         this_device: row.is_this_device(),
     }
 }
 
-/// The port call `own_devices`.
+/// The port call `own_devices`. A session that ended while the library was read
+/// has no list.
 pub(super) async fn own_devices(shared: &SharedState) -> Result<OwnDevices, DevicesFault> {
     let handle = {
         let state = shared.borrow();
@@ -63,13 +88,41 @@ pub(super) async fn own_devices(shared: &SharedState) -> Result<OwnDevices, Devi
         .removal_waits()
         .await
         .map_err(|error| devices_fault(&error))?;
-    if let Some(session) = shared.borrow_mut().session.as_mut() {
-        session.removal_told.clone_from(&waits);
+    let mut state = shared.borrow_mut();
+    let session = state.session.as_mut().ok_or(DevicesFault::Closed)?;
+    session.removal_told.clone_from(&waits);
+    let numbered = rows
+        .iter()
+        .map(|row| Some(row_of(state.own_device(row.key())?, row)));
+    let rows = numbered
+        .collect::<Option<_>>()
+        .ok_or(DevicesFault::Closed)?;
+    Ok(OwnDevices { rows, waits })
+}
+
+/// The port call `name_own_device`. A text that is no name, and a number that no
+/// list gave, ask the library nothing.
+pub(super) async fn name_own_device(
+    shared: &SharedState,
+    device: OwnDeviceId,
+    text: Option<&LocalNameText>,
+) -> Result<(), DeviceNameFault> {
+    let name = text
+        .map(naming::checked)
+        .transpose()
+        .map_err(DeviceNameFault::Text)?;
+    let (handle, key) = {
+        let state = shared.borrow();
+        let session = state.session.as_ref().ok_or(DeviceNameFault::Closed)?;
+        let held = session.own_devices.iter().find(|(id, _)| *id == device);
+        let (_, key) = held.ok_or(DeviceNameFault::NotListed)?;
+        (session.handle.clone(), *key)
+    };
+    match name {
+        Some(name) => handle.set_own_device_local_name(&key, name).await,
+        None => handle.clear_own_device_local_name(&key).await,
     }
-    Ok(OwnDevices {
-        rows: rows.iter().map(row_of).collect(),
-        waits,
-    })
+    .map_err(|error| device_name_fault(&error))
 }
 
 /// Tells the UI why the removal of a device is not finished, after a round of

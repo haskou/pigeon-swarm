@@ -18,8 +18,8 @@ use crate::components::checkbox::TICKED;
 use crate::model::account_at::WithoutPress;
 use crate::model::node_copy::NodeBox;
 use crate::model::shell::{
-    Choice, EndPlace, MessageKey, NodePlace, Outcome, Page, PasswordField, RemovalPress,
-    SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way, WayOn,
+    Choice, DeviceNamePress, EndPlace, MessageKey, NodePlace, Outcome, Page, PasswordField,
+    RemovalPress, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way, WayOn,
 };
 use crate::port::chat::{
     AccountKey, DeviceLineId, DeviceLineKind, HistoryPosition, LocalNameText, MessageText,
@@ -237,12 +237,8 @@ pub enum ShellControl {
     /// "Copy" beside the whole node ID in this box of the Nodes page or of its
     /// question.
     NodeIdCopy(NodeBox),
-    /// "Try again" on the Devices page, after the devices could not be read.
-    DevicesRetry,
-    /// "Link a device" on the Devices page.
-    LinkDevice,
-    /// "Remove" on the row of a device that is not this one.
-    RemoveDevice,
+    /// A control of the Devices page.
+    Devices(DevicesPress),
     /// "Manage devices" on the Security and recovery page.
     SecurityDevices,
     /// "Check my paper copy" on the Security and recovery page.
@@ -300,9 +296,22 @@ pub enum ShellControl {
     Senders(SenderPlace),
 }
 
+/// A control of the Devices page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DevicesPress {
+    /// "Try again", after the devices could not be read.
+    Retry,
+    /// "Link a device".
+    Link,
+    /// "Remove" on the row of a device that is not this one.
+    Remove,
+    /// One about the name of a device.
+    Name(DeviceNamePress),
+}
+
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 108] = [
+    pub const FIXED: [Self; 109] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -380,9 +389,10 @@ impl ShellControl {
         Self::NodeIdCopy(NodeBox::Answered),
         Self::NodeIdCopy(NodeBox::QuestionSaved),
         Self::NodeIdCopy(NodeBox::QuestionNew),
-        Self::DevicesRetry,
-        Self::LinkDevice,
-        Self::RemoveDevice,
+        Self::Devices(DevicesPress::Retry),
+        Self::Devices(DevicesPress::Link),
+        Self::Devices(DevicesPress::Remove),
+        Self::Devices(DevicesPress::Name(DeviceNamePress::Cancel)),
         Self::SecurityDevices,
         Self::PaperOpen,
         Self::PaperBack,
@@ -480,9 +490,7 @@ impl ShellControl {
             Self::NodeUse => Some("shell-node-use"),
             Self::NodeQuestion(press) => Some(node_question_form(press)),
             Self::NodeIdCopy(node_box) => Some(node_copy_form(node_box)),
-            Self::DevicesRetry => Some("shell-devices-retry"),
-            Self::LinkDevice => Some("shell-devices-link"),
-            Self::RemoveDevice => Some("shell-devices-remove"),
+            Self::Devices(press) => devices_form(press),
             Self::SecurityDevices => Some("shell-security-devices"),
             Self::PaperOpen => Some("shell-paper-open"),
             Self::PaperBack => Some("shell-paper-back"),
@@ -518,6 +526,31 @@ impl ShellControl {
             | Self::Unsent(_)
             | Self::EraseChat(_) => None,
         }
+    }
+
+    /// What the focus memory of the dialogs knows the control by when it opens
+    /// one: its form. The rows of the own devices share one word, and the page
+    /// remembers which row it was.
+    #[must_use]
+    pub const fn opener(self) -> Option<&'static str> {
+        match self {
+            Self::Devices(DevicesPress::Name(DeviceNamePress::Ask(_))) => {
+                Some("shell-device-name-ask")
+            }
+            other => other.form(),
+        }
+    }
+}
+
+/// The id of the form of `press`. The buttons of a row have forms of their own,
+/// numbered by the place of the row.
+const fn devices_form(press: DevicesPress) -> Option<&'static str> {
+    match press {
+        DevicesPress::Retry => Some("shell-devices-retry"),
+        DevicesPress::Link => Some("shell-devices-link"),
+        DevicesPress::Remove => Some("shell-devices-remove"),
+        DevicesPress::Name(DeviceNamePress::Cancel) => Some("shell-device-name-cancel"),
+        DevicesPress::Name(DeviceNamePress::Ask(_) | DeviceNamePress::Clear(_)) => None,
     }
 }
 
@@ -588,6 +621,8 @@ pub enum FieldForm {
     Number,
     /// The alias the user gives a contact.
     Alias,
+    /// The name the person gives an own device.
+    DeviceName,
     /// The composer of the conversation with this contact. The form is drawn
     /// for one contact, and a submit says which: never the page.
     Message(AccountKey),
@@ -629,6 +664,7 @@ impl FieldForm {
             Self::Paste => "shell-paste",
             Self::Number => "shell-number",
             Self::Alias => "shell-alias-form",
+            Self::DeviceName => "shell-device-name-form",
             Self::Message(_) => "shell-message",
             Self::Keep => "shell-keep",
             Self::Node => "shell-node",
@@ -648,7 +684,7 @@ impl FieldForm {
             Self::Search => "search",
             Self::Paste => "card",
             Self::Number => "number",
-            Self::Alias => "name",
+            Self::Alias | Self::DeviceName => "name",
             Self::Message(_) => "text",
             Self::Keep => "count",
             Self::Node => "node",
@@ -709,6 +745,19 @@ pub const fn device_line_form(kind: DeviceLineKind) -> &'static str {
     }
 }
 
+/// The id of the form of "Give a name" and "Change name" on the row `place` of
+/// the own devices.
+#[must_use]
+pub fn device_name_form(place: usize) -> String {
+    format!("shell-device-name-{place}")
+}
+
+/// The id of the form of "Remove name" on the row `place` of the own devices.
+#[must_use]
+pub fn clear_device_name_form(place: usize) -> String {
+    format!("shell-device-name-clear-{place}")
+}
+
 /// The id of the form of "Try again" under the own message at `at`.
 #[must_use]
 pub fn retry_form(at: HistoryPosition) -> String {
@@ -749,6 +798,16 @@ const fn unsent_event(press: UnsentPress) -> UserEvent {
         UnsentPress::RetryPending(ticket) => UserEvent::RetryPendingPressed(ticket),
         UnsentPress::Retry(row) => UserEvent::RetryUnsentPressed(row),
         UnsentPress::Delete(row) => UserEvent::DeleteUnsentPressed(row),
+    }
+}
+
+/// The event of the model for `press`, or `None` for a part that is not built.
+const fn devices_event(press: DevicesPress) -> Option<UserEvent> {
+    match press {
+        DevicesPress::Retry => Some(UserEvent::DevicesRetryPressed),
+        DevicesPress::Name(press) => Some(UserEvent::DeviceName(press)),
+        // Not built yet: link a device, and remove one.
+        DevicesPress::Link | DevicesPress::Remove => None,
     }
 }
 
@@ -856,7 +915,7 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::NodeUse => UserEvent::NodeUsePressed,
         ShellControl::NodeQuestion(press) => node_question_event(press),
         ShellControl::NodeIdCopy(place) => UserEvent::NodeCopyPressed(place),
-        ShellControl::DevicesRetry => UserEvent::DevicesRetryPressed,
+        ShellControl::Devices(press) => return devices_event(press),
         ShellControl::PaperOpen => UserEvent::PaperOpenPressed,
         ShellControl::PaperBack => UserEvent::PaperLeft,
         ShellControl::PaperReveal => UserEvent::PaperRevealToggled,
@@ -890,10 +949,7 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         // Not built yet: choose, change and remove a picture.
         | ShellControl::ChangeBanner
         | ShellControl::ChangePicture
-        | ShellControl::RemovePicture
-        // Not built yet: link a device, and remove one.
-        | ShellControl::LinkDevice
-        | ShellControl::RemoveDevice => return None,
+        | ShellControl::RemovePicture => return None,
     };
     Some(event)
 }
@@ -975,6 +1031,7 @@ pub fn submit(
         FieldForm::Paste => UserEvent::CardSubmitted(PastedCard::new(text())),
         FieldForm::Number => UserEvent::NumberSubmitted(TypedNumber::new(text())),
         FieldForm::Alias => UserEvent::AliasSubmitted(LocalNameText::new(text())),
+        FieldForm::DeviceName => UserEvent::DeviceNameSubmitted(LocalNameText::new(text())),
         FieldForm::Message(to) => UserEvent::SendSubmitted {
             to,
             text: MessageText::new(text()),

@@ -32,7 +32,7 @@ mod interrupts;
 mod lifecycle;
 mod limits;
 mod linking;
-mod local_contact_name;
+mod local_name;
 mod local_name_calls;
 mod local_read;
 mod message_requests;
@@ -93,7 +93,7 @@ pub use self::linking::{
     CheckCodeText, CheckCodeTextError, GatePassword, GatePasswordError, LinkConfirmation,
     LinkedView, LinkingCodeText, LinkingCodeTextError, OfferId, OfferStarted,
 };
-pub use self::local_contact_name::{LocalContactName, LocalContactNameError};
+pub use self::local_name::{LocalName, LocalNameError};
 pub use self::message_requests::{
     DeletedMessageRequests, MessageRequestCursor, MessageRequestName, MessageRequestPage,
     MessageRequestRow,

@@ -423,7 +423,7 @@ pub fn FirstRunFlow(model: Signal<FirstRun>, #[props(default)] on_close: Callbac
                         Stage::Ready(state) => rsx! { ready::ReadyView { state } },
                         Stage::Unlock(unlock) => rsx! {
                             div { class: "unlock-column",
-                                unlock::UnlockView { unlock, generation, locked: session.lock_note() }
+                                unlock::UnlockView { unlock, generation, locked: session.lock_note().cloned() }
                                 if node_list::shown_beside(unlock.state) {
                                     node_list::NodeListPanel {}
                                 }

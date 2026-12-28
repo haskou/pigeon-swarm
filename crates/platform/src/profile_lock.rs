@@ -11,7 +11,7 @@
 //! sidecar is never deleted and holds no data (ADR 0008 section 2.10).
 //!
 //! Platforms without file locks (the browser) report [`LockError::Io`]. A native target the
-//! rule of [`crate::target_gate`] does not admit (every one but Linux) gets
+//! rule of [`crate::target_gate`] does not admit (every one but Linux and macOS) gets
 //! [`LockError::TargetRefused`] before the path is looked at, before the sidecar is created and
 //! before any lock is tried: no profile is opened or created there.
 
@@ -178,7 +178,9 @@ impl ProfileLock {
     /// [`LockError::AlreadyHeld`] when another handle holds the lock;
     /// [`LockError::Io`] when the path of the database cannot be canonicalized
     /// or has no file name, when the sidecar cannot be created or restricted to
-    /// its owner, or when the system has no file locks.
+    /// its owner, when the system has no file locks, or on macOS when the folder
+    /// has an extended ACL that grants access or cannot be read (the sidecar
+    /// would inherit it).
     pub fn acquire(database_path: &Path) -> Result<Self, LockError> {
         Self::acquire_after(target_gate::clear_this_build(), database_path)
     }
@@ -191,6 +193,8 @@ impl ProfileLock {
     ) -> Result<Self, LockError> {
         let _cleared = clearance.map_err(LockError::TargetRefused)?;
         let canonical = canonical_database_path(database_path).map_err(LockError::Io)?;
+        #[cfg(target_os = "macos")]
+        crate::owner_only::require_no_grant_on_folder_of(&canonical).map_err(LockError::Io)?;
         let sidecar = open_lock_sidecar(&canonical).map_err(LockError::Io)?;
         match sidecar.try_lock() {
             Ok(held) => Ok(Self {

@@ -295,29 +295,7 @@ pub(super) fn open_recovered(directory: &tempfile::TempDir, seed: &str) -> Profi
 /// Publishes to `to` the records of the account of `seed` that `from` serves.
 pub(super) async fn relay_account(from: &str, to: &str, seed: &str) {
     let account_id = *account_of(seed).account_id().unwrap().as_bytes();
-    let mut source = directory_of(from).await;
-    let mut target = directory_of(to).await;
-    let identity_doc = source
-        .fetch_record(FetchKind::IdentityDoc, account_id)
-        .await
-        .unwrap();
-    // The relay is no device of the account: it reads the list as a contact.
-    let device_list = source
-        .fetch_device_list(account_id)
-        .await
-        .unwrap()
-        .of_contact(crate::support::another_account())
-        .unwrap();
-    let sender = crate::support::TestSender::new();
-    for (kind, record) in [
-        (RecordKind::IdentityDoc, identity_doc),
-        (RecordKind::DeviceList, device_list),
-    ] {
-        target
-            .publish_record(kind, record, sender.permit())
-            .await
-            .unwrap();
-    }
+    crate::support::relay_records(from, to, account_id).await;
 }
 
 #[tokio::test]
@@ -456,7 +434,7 @@ async fn a_list_that_revokes_the_key_during_the_stop_resends_nothing_and_keeps_t
     )
     .await;
 
-    assert!(matches!(outcome, Err(RecoveryError::ListingNotConfirmed)));
+    assert!(matches!(outcome, Err(RecoveryError::DeviceRemoved)));
     assert_eq!(connector.requests_sent(), 0);
     assert!(recovered_path(&scene.directory).exists());
 }

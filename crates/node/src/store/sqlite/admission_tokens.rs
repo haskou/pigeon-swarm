@@ -66,6 +66,26 @@ pub(super) fn spend(
     Ok(removed == 1)
 }
 
+/// The tokens still good at `now_ms`, soonest to expire first, each with the time it
+/// expires at.
+pub(super) fn live_after(
+    conn: &Connection,
+    now_ms: u64,
+) -> Result<Vec<(AdmissionTokenHash, u64)>, StoreError> {
+    let mut statement = conn.prepare(
+        "SELECT hash, expires_at_ms FROM admission_tokens
+         WHERE expires_at_ms > ?1 ORDER BY expires_at_ms, hash",
+    )?;
+    let rows = statement.query_map([sql_ms(now_ms)], |row| {
+        Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?))
+    })?;
+    rows.map(|row| {
+        let (stored, expires) = row?;
+        Ok((hash_of(&stored)?, expiry_of(expires)?))
+    })
+    .collect()
+}
+
 fn hash_of(stored: &[u8]) -> Result<AdmissionTokenHash, StoreError> {
     AdmissionTokenHash::from_stored(stored).map_err(|_| Corruption::TokenHashLength.into())
 }
@@ -154,22 +174,14 @@ impl AdmissionTokenFile {
     /// # Errors
     /// [`StoreError`] when the file fails or holds a row that is not a token.
     pub fn list(&self, now_ms: u64) -> Result<Vec<TokenEntry>, StoreError> {
-        let mut statement = self.conn.prepare(
-            "SELECT hash, expires_at_ms FROM admission_tokens
-             WHERE expires_at_ms > ?1 ORDER BY expires_at_ms, hash",
-        )?;
-        let rows = statement.query_map([sql_ms(now_ms)], |row| {
-            Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?))
-        })?;
-        let mut entries = Vec::new();
-        for row in rows {
-            let (stored, expires) = row?;
-            entries.push(TokenEntry {
-                id: TokenId::of(&hash_of(&stored)?),
-                expires_at_ms: expiry_of(expires)?,
-            });
-        }
-        Ok(entries)
+        let live = live_after(&self.conn, now_ms)?;
+        Ok(live
+            .into_iter()
+            .map(|(hash, expires_at_ms)| TokenEntry {
+                id: TokenId::of(&hash),
+                expires_at_ms,
+            })
+            .collect())
     }
 
     /// Removes the one token still good at `now_ms` whose id is `id`. An id that

@@ -32,7 +32,7 @@ use crate::{
     },
     profile::own_observation::tests::key_larger_than,
     recovery::TypedSeedProof,
-    test_signing::live,
+    test_support::signing::live,
 };
 
 /// The seed of account B of the shared mothers: not the account of the bench.
@@ -44,7 +44,7 @@ fn signed_by_another_account(version: u64, devices: &DeviceSet) -> Vec<u8> {
     let identity = stranger.identity().unwrap();
     let identity_pq = stranger.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    crate::test_signing::device_list(&signer, version, devices).unwrap()
+    crate::test_support::signing::device_list(&signer, version, devices).unwrap()
 }
 
 impl Bench {
@@ -69,7 +69,11 @@ impl Bench {
         &mut self,
         key: DeviceAuthPublicKey,
     ) -> Result<OwnListOutcome, PublishFailure> {
-        let operation = OwnListOperation::DeviceRevocation(self.spent(), key);
+        let operation = OwnListOperation::DeviceRevocation {
+            spent: self.spent(),
+            key,
+            served: &[],
+        };
         let subject = self.fixture.subject();
         publish_noting_the_keep(
             &mut self.directory,

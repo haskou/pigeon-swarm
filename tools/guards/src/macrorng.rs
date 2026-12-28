@@ -88,16 +88,31 @@ pub struct ApprovedMacroPackage {
 /// Every procedural-macro package of the real workspace that has `rand_core`
 /// in its closure. Starts with what the lock holds today; an addition is
 /// a security review point.
-pub const APPROVED_MACRO_PACKAGES: &[ApprovedMacroPackage] = &[ApprovedMacroPackage {
-    package: "hax-lib-macros",
-    version: "0.3.7",
-    reason: "attaches hax verification annotations to items and writes no generator impl; \
-             rand_core is reachable only through its `cfg(hax)` target dependencies \
-             (hax-lib-macros-types -> uuid -> getrandom), and no build of this workspace sets `--cfg hax`",
-    source: "Cargo.lock; registry source hax-lib-macros-0.3.7/Cargo.toml, \
-             [target.\"cfg(hax)\".dependencies.hax-lib-macros-types], and src/ (no rand_core name); \
-             used through hax-lib by the libcrux crates of libsignal",
-}];
+pub const APPROVED_MACRO_PACKAGES: &[ApprovedMacroPackage] = &[
+    ApprovedMacroPackage {
+        package: "hax-lib-macros",
+        version: "0.3.7",
+        reason: "attaches hax verification annotations to items and writes no generator impl; \
+                 rand_core is reachable only through its `cfg(hax)` target dependencies \
+                 (hax-lib-macros-types -> uuid -> getrandom), and no build of this workspace sets `--cfg hax`",
+        source: "Cargo.lock; registry source hax-lib-macros-0.3.7/Cargo.toml, \
+                 [target.\"cfg(hax)\".dependencies.hax-lib-macros-types], and src/ (no rand_core name); \
+                 used through hax-lib by the libcrux crates of libsignal",
+    },
+    ApprovedMacroPackage {
+        package: "phf_macros",
+        version: "0.10.0",
+        reason: "phf_map!, phf_set!, phf_ordered_map! and phf_ordered_set! write a static phf::Map, Set, \
+                 OrderedMap or OrderedSet literal (key, value and displacement tuples) and no impl; \
+                 rand_core is reachable only through phf_generator -> rand 0.8.8, which computes the \
+                 displacements at expansion time from SmallRng::seed_from_u64(FIXED_SEED); reached only \
+                 through cssparser below kuchikiki, a dependency of the crates.io wry 0.53.5 for \
+                 target_os = \"android\" (ADR 0004 section 6 item 6)",
+        source: "Cargo.lock; registry source phf_macros-0.10.0/src/lib.rs (the quote! blocks of the four \
+                 macros; no rand or Rng name), phf_generator-0.10.0/src/lib.rs (FIXED_SEED) and \
+                 wry-0.53.5/Cargo.toml [target.'cfg(target_os = \"android\")'.dependencies.kuchiki]",
+    },
+];
 
 /// The approved entry for `package` `version`, if any.
 fn approved(package: &str, version: &str) -> Option<&'static ApprovedMacroPackage> {

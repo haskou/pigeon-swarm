@@ -1,40 +1,19 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of tools/dev/mutants-scope.sh and of its wiring in the justfile: the generated mutant scope is computed from the
-# diff (every changed `.rs` file of a workspace crate, grouped by package), the exclusions are read from tools/dev/mutants.toml under a
-# closed grammar, and a missed or timed-out row is red with no way to mark it as killed by inspection (docs/dev.md, "Group-run mutants"). Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
+# Docker-free self-test of tools/dev/mutants-scope.sh and of its wiring in the justfile (docs/dev.md, "Group-run mutants"). Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 # Run: bash tools/dev/mutants-scope-selftest.sh   (needs bash, git, python3 and grep)
 #
-# Part 1, the classes (one case each; fixtures are built here, the real files only where named):
-#   ms1  the card base: absent, not hex, detached HEAD and not an ancestor are refused (status 2, the cause on stderr)
-#   ms2  the changed `.rs` files: tracked changes, deletions, untracked files, a file named only in .git/info/exclude; never an ignored, non-`.rs` or unchanged file
-#   ms3  the members and the packages of a diff: a `tests/` file counts, a sibling folder with the same prefix does not, a path outside every crate or under apps/client is no scope
-#   ms4  the config grammar of tools/dev/mutants.toml: the real file passes; every other key, an entry with no reason comment or card id, a reused comment, a tab or
-#        carriage return, a blank line, an unclosed or empty array and a repeated key are refused
-#   ms5  the join of the passes of a package: a mutant is red only when no pass killed it by the kill rule (a FAIL line and no TIMEOUT line in a caught row); an unviable
-#        mutant is no row; no outcome, unreadable folders and passes of different mutants are status 2, never "clean"
-#   ms6  the daemon filter is the one of the Secret Service stage, with no command substitution left; a second live SS_FILTER is refused
-#   ms7  the count of `mutants::skip` lines that a package diff adds (`mutants :: skip` too): context and removed lines do not count; a missing file is status 2
-#   ms8  the filterset of the node-driving tests (tools/dev/mutants-node-tests.txt): comments and blank lines dropped, lines joined; no expression, a command
-#        substitution, a backtick or a missing file are refused; the real file passes
-#   ms9  the overrides that order a mutant pass: the ms8 set last (-100); the ms10 modules first; at the repository root the heavy tests of .config/nextest.toml at -50; the ms14 tests last in the file;
-#        nothing else; a quote, a refused set, a bad package or bad modules print nothing. A real nextest run (`case_node_priority_order`, part 1) shows the order
-#   ms10 the test modules of the changed files of a diff: `test(/^a::b::/)` for `src/a/b.rs` and `src/a/b/mod.rs`, sorted and unique, none for a crate root, a file
-#        outside `src/` or a deleted file; a name that is not a plain module path, an unsafe directory or a missing diff are refused
-#   ms11 the mutants whose build a signal ended (`ms_signal_deaths`): an Unviable row whose build log (the layout of cargo-mutants 27.1.0) holds cargo's named or unnamed
-#        signal text, the linker's, the C driver's two forms, nextest's `command ... exited` with no code or a compiler crash (its four texts) is listed (status 1); a plain compile
-#        error, a caught row with that text in its test output and that text in the mutation diff or the scenario line are not; an unreadable folder is status 2
-#   ms12 the test mount used as TMPDIR (`ms_tmp_mount_check`): only a tmpfs mount point owned by root with mode exactly 1777 passes; anything else is refused (status 1)
-#   ms13 the OOM-kill counter of a cgroup (`ms_oom_kills`): the value of the line `oom_kill` only; a file with no counter or that is not there is refused (status 1)
-#   ms14 the changed integration tests of a diff: a whole binary for `tests/x.rs`, a module of a binary with a `main.rs`; no helper folder, `main.rs`, fixture or other package
-# Every failure message of a case starts with its class (`ms1` to `ms14`).
+# Part 1, the classes (one case each; fixtures are built here, the real files only where named; every failure message starts with its class):
+#   ms1 the card base; ms2 the changed `.rs` files (a file named only in .git/info/exclude counts, an ignored or non-`.rs` one does not); ms3 the members and the packages of a diff (a sibling folder with the same prefix and the desktop client are no scope);
+#   ms4 the config grammar of tools/dev/mutants.toml (the real file passes, every other shape is refused); ms5 the join of the passes (a mutant is red only when no pass killed it by the kill rule, an unviable one is no row,
+#   no outcome, unreadable folders, passes of other mutants and a first pass, or all its parts together, with other names than the list are status 2; a later pass holds the survivors of the first, `MS_SURVIVORS=1`); ms6 the daemon filter; ms7 the count of `mutants::skip` lines of a diff;
+#   ms8 the filterset of the node-driving tests; ms9 the overrides that order a pass (a real nextest run shows the order, `case_node_priority_order`); ms10 the test modules and ms14 the changed integration tests of a diff;
+#   ms11 the mutants whose build a signal ended (`ms_signal_deaths`); ms12 the test mount (`ms_tmp_mount_check`); ms13 the OOM-kill counter (`ms_oom_kills`); ms15 the parts of a long scope (`ms_parts`).
 # Part 2, the negative controls: each rule is broken in a copy of the library (a planted bug) and the cases must turn red with the failure text that the plant names.
-# Part 3, the wiring: the live text of the justfile (never a comment line) computes the scopes, passes the config and the mutated package as the only test package,
-# runs no filter of a card, has no flag or word that would mark a row killed by inspection or set a timeout, runs the passes of a daemon card on one diff, turns a
-# mutant that no pass killed red, drops no package quietly, passes the node-test priority override to every pass, never names `iterate` outside
-# the recipe `mutants`, runs the scopes beside each other only in their own build directory with the test mount shared, and stops the later scopes after a stage that ends red with no verdict; each needle is dropped in turn and the check must name it.
-# Part 4, the recipe `mutants` run with stubbed tools: what the pass hands to cargo-mutants, what the status, the test mount, the OOM-kill counter and the options
-# (`iterate`, the shared test mount) decide and that every pass builds with `CARGO_INCREMENTAL=1`; each rule of the recipe is broken in turn.
+# Part 3, the wiring: the live text of the justfile (never a comment line) computes the scopes, passes the config and the mutated package as the only test package, runs no filter of a card, has no flag or word that would
+# mark a row killed by inspection or set a timeout, runs the passes of a daemon card on one diff, drops no package quietly, passes the node-test priority override to every pass, never names `iterate` outside the recipe
+# `mutants`, runs the scopes beside each other only in their own build directory and stops the later scopes after a stage that ends red with no verdict; each needle is dropped in turn.
+# Part 4, the names of the compile-fail tests (`compile_fail_problems`), and the recipe `mutants` run with stubbed tools: what the pass hands to cargo-mutants and what the status, the test mount, the OOM-kill counter and the options (`iterate`, `survivors`) decide; each rule is broken in turn.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -164,10 +143,11 @@ EOF
     chmod +x "$1/findmnt" "$1/stat"
 }
 
-# cases <lib>: every case of part 1; prints one line per red case and returns their number.
+# cases <lib>: every case of part 1; prints one line per red case and returns their number. The two slow cases run for the real library and for the plants of their own rules only.
 cases() {
     local lib=$1 red=0 got
     run() { local out; if ! out=$("$@"); then echo "$out"; red=$((red + 1)); fi; }
+    ours() { [[ $lib != "$work"/plant-* || $lib == "$work"/plant-$1-* ]]; } # <pattern of plant names>
 
     # ms1: the base.
     run case_base_ok "$lib"
@@ -217,8 +197,9 @@ cases() {
     status_is 1 || { echo "ms4 a missing config file is not refused"; red=$((red + 1)); }
 
     # ms5: the join of the passes; ms7: the skip count of a package diff.
-    run case_join "$lib"
-    run case_signal_deaths "$lib"
+    ! ours '@(join|survivors)' || run case_join "$lib"
+    run case_parts "$lib"
+    ! ours signal || run case_signal_deaths "$lib"
     run case_tmp_mount_check "$lib"
     run case_oom_kills "$lib"
     run case_diff_skips "$lib"
@@ -277,8 +258,7 @@ case_scope() {
     expect "$(scope_of "$lib" 'docs/x.rs\0tools/guards/src/x.rs\0crates/unlisted/src/x.rs\0')" "" "ms3 paths outside every member" || return 1
     expect "$(scope_of "$lib" 'crates/store/src/b.rs\0crates/core/src/a.rs\0crates/store/src/a.rs\0')" "pigeon-core pigeon-store " "ms3 sorted and unique" || return 1
     expect "$(scope_of "$lib" '')" "" "ms3 an empty diff" || return 1
-    expect "$(scope_of "$lib" 'apps/client/src/a.rs\0crates/core/src/a.rs\0')" "pigeon-core " "ms3 a changed apps/client file is no scope" || return 1
-    expect "$(scope_of "$lib" 'crates/core/src/a b.rs\0')" "pigeon-core " "ms3 a path with a space" || return 1
+    expect "$(scope_of "$lib" 'apps/client/src/x.rs\0crates/core/src/a b.rs\0')" "pigeon-core " "ms3 the desktop client is out of scope, a crate beside it is not (a path with a space)" || return 1
     local got; got=$(cd "$work" && bash -c 'source "$1"; ms_package_dir "$2" pigeon-store' _ "$lib" "$members")
     expect "$got" "crates/store" "ms3 the directory of a member" || return 1
     (cd "$work" && bash -c 'source "$1"; ms_package_dir "$2" pigeon-none' _ "$lib" "$members") >/dev/null 2>&1 \
@@ -303,7 +283,7 @@ def build_log(body, scenario="a.rs:1:1: replace f with ()", context=" fn f() {}"
 
 
 compile_error = "error[E0277]: the trait bound `X: Default` is not satisfied\nerror: could not compile `x` (lib) due to 1 previous error\nerror: command `cargo test --no-run` exited with code 101"
-logs = {"fail": " FAIL [   0.1s] t::a\n", "none": "all fine\n", "timeout": " TIMEOUT [   9.0s] t::a\n", "failtimeout": " TIMEOUT [   9.0s] t::a\n FAIL [   0.1s] t::a\n",
+logs = {"built": "   Compiling x v0.1.0\n FAIL [   0.1s] t::a\n", "fail": " FAIL [   0.1s] t::a\n", "none": "all fine\n", "timeout": " TIMEOUT [   9.0s] t::a\n", "failtimeout": " TIMEOUT [   9.0s] t::a\n FAIL [   0.1s] t::a\n",
         "sigkill": build_log("error: could not compile `x` (lib)\n\nCaused by:\n  process did not exit successfully: `rustc` (signal: 9, SIGKILL: kill)"),
         "signum": build_log("error: could not compile `x` (lib)\n\nCaused by:\n  process did not exit successfully: `rustc` (signal: 25)"),
         "linkkill": build_log("error: linking with `cc` failed: signal: 9 (SIGKILL)"),
@@ -325,8 +305,8 @@ for n, spec in enumerate(sys.argv[2:]):
     open(os.path.join(out, path), "w").write(logs[log])
     outcomes.append({"scenario": {"Mutant": {"name": name}}, "summary": summary, "log_path": path})
 json.dump({"outcomes": outcomes}, open(os.path.join(out, "outcomes.json"), "w"))
-# the list file of the package: one line per mutant, as `/target/mut/<package>.list`
-open(os.path.join(sys.argv[1], "list.txt"), "w").write("".join("m%d\n" % n for n in range(len(sys.argv) - 2)))
+# the list file of the package: the name of each mutant, as `/target/mut/<package>.list`
+open(os.path.join(sys.argv[1], "list.txt"), "w").write("".join(spec.split("=")[0] + "\n" for spec in sys.argv[2:]))
 PY
 }
 # joined <lib> <folder>...: the output of ms_join over `<folder>/mutants.out` with the list file of the first folder, status in $work/status
@@ -339,45 +319,34 @@ joined() {
 case_join() {
     local lib=$1 got j=$work/join; rm -rf "$j" "$(dirname "$lib")/__pycache__"
     local killed='a.rs:1:1: replace f with 0=CaughtMutant=fail' missed='b.rs:2:2: replace g with 1=MissedMutant=none'
-    # One pass: a kill is a caught row with a FAIL line and no TIMEOUT line; everything else is red.
+    # One pass: a kill is a caught row that the shared kill rule accepts; everything else is red.
     mk_pass "$j/a/default" "$killed" 'u.rs:3:3: replace h with 2=Unviable=none'
     got=$(joined "$lib" "$j/a/default"); expect_status 0 "$got" "" "ms5 join: a pass of kills and an unviable mutant" || return 1
     # Importing the kill rule must leave no bytecode in the tree (a gate run checks the hash of the tree at its end).
     [[ ! -e $(dirname "$lib")/__pycache__ ]] || { echo "ms5 join: the join leaves a __pycache__ beside the library"; return 1; }
-    mk_pass "$j/b/default" "$killed" "$missed"
-    got=$(joined "$lib" "$j/b/default"); expect_status 1 "$got" "b.rs:2:2: replace g with 1: default=MissedMutant" "ms5 join: a missed mutant is red" || return 1
-    mk_pass "$j/c/default" 'c.rs:1:1: x=CaughtMutant=none'
-    got=$(joined "$lib" "$j/c/default"); expect_status 1 "$got" "c.rs:1:1: x: default=caught with no FAIL line" "ms5 join: a caught row with no FAIL line is red" || return 1
-    mk_pass "$j/d/default" 'd.rs:1:1: x=CaughtMutant=failtimeout'
-    got=$(joined "$lib" "$j/d/default"); expect_status 1 "$got" "d.rs:1:1: x: default=caught with a TIMEOUT line" "ms5 join: a caught row with a TIMEOUT line is red" || return 1
-    mk_pass "$j/e/default" 'e.rs:1:1: x=Timeout=timeout'
-    got=$(joined "$lib" "$j/e/default"); expect_status 1 "$got" "e.rs:1:1: x: default=Timeout" "ms5 join: a timed-out mutant is red" || return 1
-    # Two passes of one package: red only when neither killed it.
-    mk_pass "$j/f/default" "$missed"; mk_pass "$j/f/daemon" 'b.rs:2:2: replace g with 1=CaughtMutant=fail'
-    got=$(joined "$lib" "$j/f/default" "$j/f/daemon"); expect_status 0 "$got" "" "ms5 join: a mutant killed by the daemon pass only is red" || return 1
-    mk_pass "$j/g/default" 'b.rs:2:2: replace g with 1=CaughtMutant=fail'; mk_pass "$j/g/daemon" "$missed"
-    got=$(joined "$lib" "$j/g/default" "$j/g/daemon"); expect_status 0 "$got" "" "ms5 join: a mutant killed by the default pass only is red" || return 1
-    mk_pass "$j/h/default" "$missed"; mk_pass "$j/h/daemon" "$missed"
-    got=$(joined "$lib" "$j/h/default" "$j/h/daemon")
-    expect_status 1 "$got" "b.rs:2:2: replace g with 1: default=MissedMutant; daemon=MissedMutant" "ms5 join: a mutant missed by both passes" || return 1
-    mk_pass "$j/i/default" "$missed"; mk_pass "$j/i/daemon" 'b.rs:2:2: replace g with 1=CaughtMutant=none'
-    got=$(joined "$lib" "$j/i/default" "$j/i/daemon")
-    expect_status 1 "$got" "b.rs:2:2: replace g with 1: default=MissedMutant; daemon=caught with no FAIL line" "ms5 join: a no-FAIL row beside a missed row" || return 1
-    mk_pass "$j/k/default" 'b.rs:2:2: replace g with 1=Timeout=timeout'; mk_pass "$j/k/daemon" 'b.rs:2:2: replace g with 1=CaughtMutant=failtimeout'
-    got=$(joined "$lib" "$j/k/default" "$j/k/daemon")
-    expect_status 1 "$got" "b.rs:2:2: replace g with 1: default=Timeout; daemon=caught with a TIMEOUT line" "ms5 join: two rows that hung" || return 1
-    # Unviable: no row when every pass says so; a pass that could not build is no kill, and the other pass decides.
-    mk_pass "$j/l/default" 'u.rs:3:3: replace h with 2=Unviable=none'; mk_pass "$j/l/daemon" 'u.rs:3:3: replace h with 2=Unviable=none'
-    got=$(joined "$lib" "$j/l/default" "$j/l/daemon"); expect_status 0 "$got" "" "ms5 join: a mutant unviable in every pass is a row" || return 1
-    mk_pass "$j/m/default" 'u.rs:3:3: replace h with 2=Unviable=none'; mk_pass "$j/m/daemon" 'u.rs:3:3: replace h with 2=MissedMutant=none'
-    got=$(joined "$lib" "$j/m/default" "$j/m/daemon")
-    expect_status 1 "$got" "u.rs:3:3: replace h with 2: default=Unviable; daemon=MissedMutant" "ms5 join: a missed mutant is hidden by an unviable one" || return 1
-    # The summary of cargo-mutants counts: a missed row whose log holds a FAIL line is no kill.
-    mk_pass "$j/q/default" 'q.rs:1:1: x=MissedMutant=fail'
-    got=$(joined "$lib" "$j/q/default"); expect_status 1 "$got" "q.rs:1:1: x: default=MissedMutant" "ms5 join: a missed row whose log holds a FAIL line is red" || return 1
-    # The same name twice in a pass is two rows, in order.
-    mk_pass "$j/n/default" "$missed" 'b.rs:2:2: replace g with 1=CaughtMutant=fail'
-    got=$(joined "$lib" "$j/n/default"); expect_status 1 "$got" "b.rs:2:2: replace g with 1: default=MissedMutant" "ms5 join: a repeated name is one row" || return 1
+    # What each row must give for a default pass and, where there is one, a daemon pass: a mutant is red only when neither killed it. <status>|<output>|<case>|<default>|<daemon>.
+    # The summary of cargo-mutants counts beside the log; an unviable mutant is no row only when every pass says so; a repeated name is two rows, in order. A daemon pass holds only the survivors, and one that lost a row kills less.
+    local want text list row rows folders title first second
+    while IFS='|' read -r -u 3 want text title first second; do
+        rm -rf "$j/w"; folders=("$j/w/default"); IFS=, read -r -a rows <<<"$first"; mk_pass "$j/w/default" "${rows[@]}"
+        [[ -z $second ]] || { folders+=("$j/w/daemon"); IFS=, read -r -a rows <<<"$second"; mk_pass "$j/w/daemon" "${rows[@]}"; }
+        got=$(joined "$lib" "${folders[@]}"); expect_status "$want" "$got" "$text" "ms5 join: $title" || return 1
+    done 3<<'PASSES'
+1|b: default=MissedMutant|a missed mutant is red|a=CaughtMutant=fail,b=MissedMutant=none|
+1|c: default=caught with no FAIL line|a caught row with no FAIL line is red|c=CaughtMutant=none|
+1|d: default=caught with a TIMEOUT line|a caught row with a TIMEOUT line is red|d=CaughtMutant=failtimeout|
+1|e: default=Timeout|a timed-out mutant is red|e=Timeout=timeout|
+0||a mutant killed by the daemon pass only is red|b=MissedMutant=none|b=CaughtMutant=fail
+0||a mutant killed by the default pass only is red|b=CaughtMutant=fail|b=MissedMutant=none
+1|b: default=MissedMutant; daemon=MissedMutant|a mutant missed by both passes|b=MissedMutant=none|b=MissedMutant=none
+0||a mutant unviable in every pass is a row|u=Unviable=none|u=Unviable=none
+1|u: default=Unviable; daemon=MissedMutant|a missed mutant is hidden by an unviable one|u=Unviable=none|u=MissedMutant=none
+1|q: default=MissedMutant|a missed row whose log holds a FAIL line is red|q=MissedMutant=fail|
+1|t: default=Timeout|a Timeout row whose log holds a FAIL line is red|t=Timeout=fail|
+1|b: default=MissedMutant|a repeated name is one row|b=MissedMutant=none,b=CaughtMutant=fail|
+1|b: default=MissedMutant|a later pass that lost a row kills nothing|a=CaughtMutant=fail,b=MissedMutant=none|a=CaughtMutant=fail
+0||a survivor killed by the daemon pass, the killed mutant with no row there|a=CaughtMutant=fail,b=MissedMutant=none|b=CaughtMutant=fail
+PASSES
     # Nothing can be trusted: passes of other mutants, no mutant, a folder that is not there, no folder.
     mk_pass "$j/o/default" "$killed"; mk_pass "$j/o/daemon" "$missed"
     got=$(joined "$lib" "$j/o/default" "$j/o/daemon"); refused_empty "$got" 2 "other mutants" "ms5 join: passes of other mutants are joined" || return 1
@@ -385,13 +354,36 @@ case_join() {
     got=$(joined "$lib" "$j/p/default"); refused_empty "$got" 2 "no mutant outcome" "ms5 join: a pass with no mutant outcome is clean" || return 1
     got=$(joined "$lib" "$j/absent/default"); refused_empty "$got" 2 "cannot join the passes" "ms5 join: a folder that is not there is clean" || return 1
     got=$(in_repo "$work" "$lib" ms_join "$j/p/default/list.txt") || true; refused_empty "$got" 2 "at least one" "ms5 join: no folder is clean" || return 1
-    # A pass with fewer outcomes than the list has lines lost rows; with more, the list is not the one of the pass.
-    mk_pass "$j/r/default" "$killed" "$missed"; mk_pass "$j/r/daemon" "$killed"
-    got=$(in_repo "$work" "$lib" ms_join "$j/r/default/list.txt" "$j/r/default/mutants.out" "$j/r/daemon/mutants.out") || true
-    refused_empty "$got" 2 "the daemon pass holds 1 mutant outcomes, the list file 2" "ms5 join: a pass that lost a row is clean" || return 1
-    mk_pass "$j/s/default" "$killed"; printf 'm0\nm1\n' >"$j/s/default/list.txt"
-    got=$(joined "$lib" "$j/s/default") || true
-    refused_empty "$got" 2 "the default pass holds 1 mutant outcomes, the list file 2" "ms5 join: a list longer than the pass is clean" || return 1
+    # The survivors of one pass for the daemon pass: names only; a kill needs a Compiling line, a caught row with none, a miss and a timeout are survivors, an unviable mutant is not.
+    mk_pass "$j/v/default" 'a.rs:1:1: replace f with 0=CaughtMutant=built' 'c.rs:1:1: x=CaughtMutant=fail' "$missed" 'u.rs:3:3: replace h with 2=Unviable=none'
+    got=$(MS_SURVIVORS=1 in_repo "$work" "$lib" ms_join "$j/v/default/list.txt" "$j/v/default/mutants.out") || true
+    expect_status 1 "$got" $'b.rs:2:2: replace g with 1\nc.rs:1:1: x' "ms5 survivors: a caught row with no Compiling line and a missed row" || return 1
+    # An unsplit pass and the parts of a split one, all together, hold exactly the names of the list, each as often as there. <status>|<output or message>|<list>|<part 0>|<part 1, or none: an unsplit pass>, + a kill, - a miss.
+    while IFS='|' read -r -u 3 want text list row; do
+        rm -rf "$j/w"; folders=("$j/w/default"); [[ $row == *'|none' ]] || folders=("$j/w/default.0of2" "$j/w/default.1of2")
+        read -r -a rows <<<"${row%%|*}"; rows=("${rows[@]/%+/=CaughtMutant=fail}"); mk_pass "${folders[0]}" "${rows[@]/%-/=MissedMutant=none}"
+        read -r -a rows <<<"${row#*|}"; rows=("${rows[@]/%+/=CaughtMutant=fail}"); [[ $row == *'|none' ]] || mk_pass "${folders[1]}" "${rows[@]/%-/=MissedMutant=none}"
+        echo "${list// /$'\n'}" >"${folders[0]}/list.txt"; got=$(joined "$lib" "${folders[@]}")
+        if [[ $want -eq 2 ]]; then refused_empty "$got" 2 "$text" "ms5 parts: $list|$row"; else expect_status "$want" "$got" "$text" "ms5 parts: $list|$row"; fi || return 1
+    done 3<<'PARTS'
+0||p q r|p+ q+|r+
+1|r: default=MissedMutant|p q r|p+ q+|r-
+1|q: default=MissedMutant|p q q|p+ q+|q-
+2|: lost: r|p q r|p+ q+|none
+2|: lost: r|p q r s|p+ q+|s+
+2|: doubled or foreign: p|p q r|p+ q+|p+ q+ r+
+2|: doubled or foreign: x|p q|p+ q+|x+
+2|: lost: r; doubled or foreign: q|p q r|p+ q+|q+
+2|: lost: q|p q q|p+|q+
+2|: lost: s; lost: t; lost: u; lost: v; lost: w'|p s t u v w y|p+|none
+PARTS
+}
+case_parts() {
+    local lib=$1 got="" name
+    for name in 0 200 201 400 401 900; do got+="$(in_repo "$work" "$lib" ms_parts pigeon-sdk $name) "; done
+    expect "$got" "1 1 2 2 3 3 " "ms15 the parts of 0, 200, 201, 400, 401 and 900 mutants" || return 1
+    for name in pigeon-cli pigeon-crypto pigeon-crypto-primitives pigeon-node; do expect "$(in_repo "$work" "$lib" ms_parts $name 900)" 1 "ms15 $name is split" || return 1; done
+    got=$(in_repo "$work" "$lib" ms_parts pigeon-sdk ''); refused_empty "$got" 1 "no number of mutants" "ms15 a scope with no count"
 }
 case_signal_deaths() {
     local lib=$1 got j=$work/signal; rm -rf "$j" "$(dirname "$lib")/__pycache__"
@@ -433,10 +425,9 @@ case_tmp_mount_check() {
     got=$(check "$tmpfs"); expect_status 0 "$got" "" "ms12 test mount: a tmpfs of root with mode 1777 passes" || return 1
     got=$(check "$tmpfs" STUB_NO_MOUNT=1) || true; refused_empty "$got" 1 "is not a mount point" "ms12 test mount: a folder that is no mount point" || return 1
     got=$(check "$tmpfs" STUB_FSTYPE=ext4) || true; refused_empty "$got" 1 "not a tmpfs" "ms12 test mount: another file system" || return 1
-    got=$(check "$tmpfs" STUB_TMPFS_OWNER=1000) || true; refused_empty "$got" 1 "want root 1777" "ms12 test mount: an owner that is not root" || return 1
-    got=$(check "$tmpfs" STUB_TMPFS_MODE=755) || true; refused_empty "$got" 1 "want root 1777" "ms12 test mount: mode 0755" || return 1
-    got=$(check "$tmpfs" STUB_TMPFS_MODE=777) || true; refused_empty "$got" 1 "want root 1777" "ms12 test mount: mode 0777 with no sticky bit" || return 1
-    got=$(check "$tmpfs" STUB_TMPFS_MODE=1755) || true; refused_empty "$got" 1 "want root 1777" "ms12 test mount: mode 1755" || return 1
+    for bad in STUB_TMPFS_OWNER=1000 STUB_TMPFS_MODE=755 STUB_TMPFS_MODE=777 STUB_TMPFS_MODE=1755; do
+        got=$(check "$tmpfs" "$bad") || true; refused_empty "$got" 1 "want root 1777" "ms12 test mount: $bad" || return 1
+    done
     got=$(check "$work/fake-tmpfs-link") || true; refused_empty "$got" 1 "empty or a symlink" "ms12 test mount: a symlink to the mount" || return 1
     got=$(check "") || true; refused_empty "$got" 1 "empty or a symlink" "ms12 test mount: no folder" || return 1
 }
@@ -484,24 +475,27 @@ case_node_filter() {
     got=$(in_repo "$work" "$lib" ms_node_filter "$work/absent-set.txt") || true
     refused_empty "$got" 1 "is not a file" "ms8 a missing set file is accepted" || return 1
 }
+# tiers <dir> <lib> <arguments of ms_node_priority>...: the printed overrides on one line, `<priority> <filter>` in their order, joined with `;` (an override with
+# another key or another layout is left as it is, so the compare fails). The real nextest run of `case_node_priority_order` proves that the text is a valid file.
+tiers() {
+    local dir=$1 lib=$2; shift 2
+    in_repo "$dir" "$lib" ms_node_priority "$@" | sed "N;N;s/^\[\[profile\.default\.overrides\]\]\nfilter = '\(.*\)'\npriority = \(.*\)$/\2 \1/" | paste -sd';'
+}
 case_node_priority() {
-    local lib=$1 got file=$work/node-priority-tests.txt want modules='test(/^a::/) | test(/^b::c::/)'
+    local lib=$1 got file=$work/node-priority-tests.txt want modules='test(/^a::/) | test(/^b::c::/)' set='binary_id(=a::b) & test(/^c::/) | test(=e)'
     printf '%s\n' '# comment' '' 'binary_id(=a::b) & test(/^c::/)' '| test(=e)' >"$file"
-    got=$(in_repo "$work" "$lib" ms_node_priority "$file" pigeon-x)
-    status_is 0 || { echo "ms9 the override of a good set is refused: $(<"$work/err")"; return 1; }
-    printf '%s\n' "$got" >"$work/priority.toml"
-    priority_problems "$work/priority.toml" 'binary_id(=a::b) & test(/^c::/) | test(=e)' pigeon-x || return 1
-    # With the modules of the mutated files: a second override, with a positive priority (the node set stays first).
-    got=$(in_repo "$work" "$lib" ms_node_priority "$file" pigeon-x "$modules")
-    status_is 0 || { echo "ms9 the override with modules is refused: $(<"$work/err")"; return 1; }
-    printf '%s\n' "$got" >"$work/priority.toml"
-    priority_problems "$work/priority.toml" 'binary_id(=a::b) & test(/^c::/) | test(=e)' pigeon-x "$modules" || return 1
-    # The real set: the override holds exactly the filterset that `ms_node_filter` reads from it, the one set of the baseline exclusion.
+    mkdir -p "$work/heavy/.config"
+    printf '[[profile.default.overrides]]\nfilter = "%s"\ntest-group = "%s"\n' 'test(h1)' argon2-heavy 'test(other)' small 'test(h2)' nested-cargo >"$work/heavy/.config/nextest.toml"
+    # The first match wins: the node set, then the heavy tests (a heavy test of a changed module stays late), then the tests directly in a changed module, those below it, the changed integration tests.
+    want="-100 $set;-50 (test(h1)) | (test(h2));100 package(=pigeon-x) & (test(/^a::(tests::)?[^:]+\$/) | test(/^b::c::(tests::)?[^:]+\$/));95 package(=pigeon-x) & ($modules);90 package(=pigeon-x) & (binary(=it))"
+    got=$(tiers "$work/heavy" "$lib" "$file" pigeon-x "$modules" 'binary(=it)')
+    expect_status 0 "$got" "$want" "ms9 the five tiers" || return 1
+    got=$(tiers "$work" "$lib" "$file" pigeon-x)
+    expect_status 0 "$got" "-100 $set" "ms9 a diff with no module and no changed test" || return 1
+    # The real files: the node set is the one that `ms_node_filter` reads, and the heavy tier holds a binary of each heavy group.
     want=$(in_repo "$root" "$lib" ms_node_filter "$root/tools/dev/mutants-node-tests.txt")
-    got=$(in_repo "$root" "$lib" ms_node_priority "$root/tools/dev/mutants-node-tests.txt" pigeon-crypto)
-    status_is 0 || { echo "ms9 the override of the real set is refused: $(<"$work/err")"; return 1; }
-    printf '%s\n' "$got" >"$work/priority.toml"
-    priority_problems "$work/priority.toml" "$want" pigeon-crypto '' heavy || return 1
+    got=$(tiers "$root" "$lib" "$root/tools/dev/mutants-node-tests.txt" pigeon-crypto)
+    [[ $got == "-100 $want;-50 ("* && ${got##*;-50 } == *'binary(secret_types_ui)'* && ${got##*;-50 } == *'binary(os_keychain_daemon)'* ]] || { echo "ms9 the overrides of the real files are not the node set and the heavy tests: $got"; return 1; }
     printf '%s\n' "test(=a'b)" >"$file"
     got=$(in_repo "$work" "$lib" ms_node_priority "$file" pigeon-x) || true
     refused_empty "$got" 1 "single quote" "ms9 a single quote in the set is accepted" || return 1
@@ -545,7 +539,7 @@ case_mutated_modules() {
     got=$(in_repo "$work" "$lib" ms_mutated_modules "$work/absent.diff" crates/x) || true
     refused_empty "$got" 1 "is not a diff file" "ms10 a missing diff file names modules" || return 1
 }
-# case_changed_tests <lib> (ms14): the terms, then their override: after the heavy one (the first match wins, so a changed heavy test stays late), at 90.
+# case_changed_tests <lib> (ms14): the terms of the changed integration tests.
 case_changed_tests() {
     local lib=$1 got diff=$work/tests.diff want='binary(=it) & test(/^a::b::/) | binary(=it) & test(/^c::/) | binary(=solo)'
     mkdir -p "$work/crates/t/tests/it" && : >"$work/crates/t/tests/it/main.rs"
@@ -553,25 +547,20 @@ case_changed_tests() {
     printf '%s\n' '+++ b/crates/t-other/tests/e.rs' '+++ b/it/e.rs' '+++ /dev/null' >>"$diff"
     got=$(in_repo "$work" "$lib" ms_changed_tests "$diff" crates/t)
     expect_status 0 "$got" "$want" "ms14 the changed integration tests" || return 1
-    got=$(in_repo "$root" "$lib" ms_node_priority "$root/tools/dev/mutants-node-tests.txt" pigeon-t '' "$want" | tail -n 6 | grep -E '^(filter = .package|priority)' | tr '\n' ' ')
-    [[ $got == "priority = -50 filter = 'package(=pigeon-t) & ($want)' priority = 90 " ]] || { echo "ms14 the changed tests are not ordered after the heavy override at 90: $got"; return 1; }
     got=$(in_repo "$work" "$lib" ms_node_priority "$root/tools/dev/mutants-node-tests.txt" pigeon-t '' "a'b") || true
     refused_empty "$got" 1 "hold a single quote" "ms14 a quote in the changed tests is accepted" || return 1
 }
-# case_node_priority_order <lib>: the order itself, on a real nextest run (part 1 only: it builds one tiny package). The package `z-mutated` has a node-driving test
-# `a_node_test` that sorts first by name, a root test `m_root_test` and a module `zmod` whose test sorts after the root test. Without the override `cargo nextest` starts
-# them in that name order (the negative row). With the override of `ms_node_priority`, passed as the recipe passes it (`--tool-config-file pigeon-mutants:<file>`), the
-# node-driving test starts last; with the modules of a diff that changes `z-mutated/src/zmod.rs` (`ms_mutated_modules`), the module test starts before the root test,
-# and with a changed `tests/it/late.rs` and `tests/solo.rs` (`ms_changed_tests`) their tests start between the two.
-# One test thread, so the start order is the order of the PASS lines.
+# case_node_priority_order <lib>: the order itself, on a real nextest run (part 1 only: it builds one tiny package), one test thread, so the start order is the order of the
+# PASS lines. The diff changes `src/zmod.rs`, `tests/it/late.rs` and `tests/solo.rs` of the package `z-mutated`. By name (the run without the overrides) its node-driving test starts first and the test
+# of the child module `zmod::child` before the tests directly in `zmod`; with the file of `ms_node_priority`, passed as the recipe passes it, every test runs in the order of the tiers.
 case_node_priority_order() {
     local lib=$1 dir=$work/order-workspace got modules
-    mkdir -p "$dir/z-mutated/src"
+    mkdir -p "$dir/z-mutated/src" "$dir/z-mutated/tests/it" "$dir/.config"
     printf '[package]\nname = "z-mutated"\nversion = "0.0.0"\nedition = "2024"\n' >"$dir/z-mutated/Cargo.toml"
     printf 'mod zmod;\n#[test]\nfn a_node_test() {}\n#[test]\nfn m_root_test() {}\n' >"$dir/z-mutated/src/lib.rs"
-    printf '#[test]\nfn zmod_test() {}\n' >"$dir/z-mutated/src/zmod.rs"
+    printf '#[test]\nfn heavy_test() {}\n#[test]\nfn z_test() {}\nmod child {\n    #[test]\n    fn a_test() {}\n}\nmod tests {\n    #[test]\n    fn b_test() {}\n}\n' >"$dir/z-mutated/src/zmod.rs"
     printf '[workspace]\nresolver = "3"\nmembers = ["z-mutated"]\n' >"$dir/Cargo.toml"
-    mkdir -p "$dir/z-mutated/tests/it"
+    printf '[test-groups]\nargon2-heavy = { max-threads = 1 }\n[[profile.default.overrides]]\nfilter = "test(heavy)"\ntest-group = "argon2-heavy"\n' >"$dir/.config/nextest.toml"
     printf 'mod late;\n' >"$dir/z-mutated/tests/it/main.rs"
     printf '#[test]\nfn it_test() {}\n' | tee "$dir/z-mutated/tests/it/late.rs" >"$dir/z-mutated/tests/solo.rs"
     cp "$root/rust-toolchain.toml" "$dir/rust-toolchain.toml"
@@ -579,61 +568,16 @@ case_node_priority_order() {
     printf '%s\n' '+++ b/z-mutated/src/zmod.rs' '+++ b/z-mutated/src/lib.rs' '+++ b/z-mutated/tests/it/late.rs' '+++ b/z-mutated/tests/solo.rs' >"$work/order.diff"
     modules=$(in_repo "$work" "$lib" ms_mutated_modules "$work/order.diff" z-mutated)
     status_is 0 || { echo "ms9 the modules of the order run are refused: $(<"$work/err")"; return 1; }
-    in_repo "$work" "$lib" ms_node_priority "$work/order-node-set.txt" z-mutated >"$work/order-priority.toml"
-    status_is 0 || { echo "ms9 the override of the order run is refused: $(<"$work/err")"; return 1; }
-    in_repo "$work" "$lib" ms_node_priority "$work/order-node-set.txt" z-mutated "$modules" "$(in_repo "$dir" "$lib" ms_changed_tests "$work/order.diff" z-mutated)" >"$work/order-priority-modules.toml"
-    status_is 0 || { echo "ms9 the override with modules of the order run is refused: $(<"$work/err")"; return 1; }
+    in_repo "$dir" "$lib" ms_node_priority "$work/order-node-set.txt" z-mutated "$modules" "$(in_repo "$dir" "$lib" ms_changed_tests "$work/order.diff" z-mutated)" >"$work/order-priority.toml"
+    status_is 0 || { echo "ms9 the overrides of the order run are refused: $(<"$work/err")"; return 1; }
     pass_order() { # [extra nextest arguments]: the tests in the order of their PASS lines
         (cd "$dir" && CARGO_TARGET_DIR="$work/order-target" cargo nextest run --offline --test-threads 1 --no-fail-fast "$@" 2>&1) \
             | sed -nE 's/^ *PASS \[[^]]*\] \([0-9]+\/[0-9]+\) [^ ]+ +([a-z_:]+_test)$/\1/p' | tr '\n' ' '
     }
     got=$(pass_order)
-    [[ $got == "a_node_test m_root_test zmod::zmod_test late::it_test it_test " ]] || { echo "ms9 the run without the override does not start the node-driving test first (the order run proves nothing): '$got'"; return 1; }
+    [[ $got == "a_node_test m_root_test zmod::child::a_test zmod::heavy_test zmod::tests::b_test zmod::z_test late::it_test it_test " ]] || { echo "ms9 the run without the overrides is not in the order of the names (the order run proves nothing): '$got'"; return 1; }
     got=$(pass_order --tool-config-file "pigeon-mutants:$work/order-priority.toml")
-    [[ $got == "m_root_test zmod::zmod_test late::it_test it_test a_node_test " ]] || { echo "ms9 the override does not start the node-driving test last: '$got'"; return 1; }
-    got=$(pass_order --tool-config-file "pigeon-mutants:$work/order-priority-modules.toml")
-    [[ $got == "zmod::zmod_test late::it_test it_test m_root_test a_node_test " ]] || { echo "ms9 the override does not start the tests of a mutated module, then the changed integration tests, before the rest of the package: '$got'"; return 1; }
-}
-# priority_problems <toml file> <node filterset> <package> [<modules> [heavy]]: valid TOML, overrides of the default profile only, in this order (nextest applies the
-# first match): the node set at a negative priority; with modules, `package(=<package>) & (<modules>)` at a positive one; with `heavy`, a filter holding the nested-cargo
-# binary `secret_types_ui` and the argon2-heavy binary `os_keychain_daemon` at a priority above the node set and below 0; nothing else.
-priority_problems() {
-    python3 -I - "$1" "$2" "$3" "${4:-}" "${5:-}" <<'PY'
-import sys
-import tomllib
-
-node_set, package_name, modules, heavy = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
-problems = []
-try:
-    data = tomllib.load(open(sys.argv[1], "rb"))
-    overrides = data["profile"]["default"]["overrides"]
-except (OSError, KeyError, tomllib.TOMLDecodeError) as error:
-    print("ms9 the override is not a TOML file with [[profile.default.overrides]]: %r" % (error,))
-    sys.exit(1)
-want = 1 + bool(modules) + bool(heavy)
-if list(data) != ["profile"] or list(data["profile"]) != ["default"] or list(data["profile"]["default"]) != ["overrides"] or len(overrides) != want:
-    problems.append("ms9 the file does not hold exactly %d overrides of the default profile" % want)
-else:
-    def check(override, filter_ok, low, high, wrong_set, wrong_order):
-        priority = override.get("priority")
-        if set(override) != {"filter", "priority"}:
-            problems.append("ms9 the override holds keys other than filter and priority: %s" % sorted(override))
-        if not filter_ok(override.get("filter", "")):
-            problems.append("ms9 the %s: %r" % (wrong_set, override.get("filter")))
-        if not isinstance(priority, int) or isinstance(priority, bool) or not low <= priority <= high:
-            problems.append("ms9 the %s (priority %r, a number from %d to %d is required)" % (wrong_order, priority, low, high))
-    check(overrides[0], lambda f: f == node_set, -100, -1, "first override names another set than the node-driving tests", "node-driving tests are not ordered last")
-    if modules:
-        check(overrides[1], lambda f: f == "package(=%s) & (%s)" % (package_name, modules), 1, 100,
-              "module override names another set than the mutated modules", "mutated modules are not ordered before the rest of their package")
-    if heavy:
-        low = overrides[0]["priority"] + 1 if type(overrides[0].get("priority")) is int else -99
-        check(overrides[-1], lambda f: "binary(secret_types_ui)" in f and "binary(os_keychain_daemon)" in f, low, -1,
-              "last override is not the heavy set of .config/nextest.toml", "heavy tests are not ordered between the node-driving tests and the rest")
-if problems:
-    print("\n".join(problems))
-    sys.exit(1)
-PY
+    [[ $got == "zmod::tests::b_test zmod::z_test zmod::child::a_test late::it_test it_test m_root_test zmod::heavy_test a_node_test " ]] || { echo "ms9 a pass does not run the tests of a changed module, those below it, the changed integration tests, the rest, the heavy ones and the node-driving ones in this order: '$got'"; return 1; }
 }
 case_daemon_filter() {
     local lib=$1 got
@@ -699,8 +643,8 @@ changed-every-extension	ms2 the changed .rs files	grep -zE '\.rs$'	grep -zE '.'
 changed-git-failure-is-empty	ms2: a directory with no repository	>"$listing" || status=$?	>"$listing" || true
 members-outside-root-accepted	ms3 a member outside the root is accepted	[[ $location == "$root"/* ]] ||	true ||
 members-without-path-accepted	ms3 a cargo tree line with no path is accepted	[[ $location =~ ^\((.*)\)$ ]] ||	[[ $location =~ ^\((.*)\)$ || -z $location ]] ||
-scope-prefix-without-slash	ms3 a sibling folder with the same prefix	if [[ $path == "$dir"/* ]]	if [[ $path == "$dir"* ]]
-scope-client-counts	ms3 a changed apps/client file is no scope	[[ $path != apps/client/* ]] || continue	true
+scope-prefix-without-slash	ms3 a sibling folder with the same prefix	if [[ $path == "$dir"/* && $dir != apps/client ]]	if [[ $path == "$dir"* && $dir != apps/client ]]
+scope-client-counts	ms3 the desktop client is out of scope	"$dir"/* && $dir != apps/client ]]	"$dir"/* ]]
 scope-sorted-backwards	ms3 sorted and unique	printf '%s\n' "${!hit[@]}" | LC_ALL=C sort	printf '%s\n' "${!hit[@]}" | LC_ALL=C sort -r
 config-other-keys-pass	examine_re	problem "not a row of the grammar (only the key exclude_re is allowed): $line"	true
 config-reason-unchecked	why it is fine	[[ $reason -eq 1 ]] ||	true ||
@@ -714,22 +658,30 @@ config-double-quotes-pass	"x"	elif [[ $line =~ ^\ \ \ \ \'[^\']+\',$ ]]; then	el
 config-missing-file-passes	does not say 'missing or empty'	[[ -f $file && -s $file ]] ||	true ||
 daemon-filter-substitution-left	ms6: a filter with another command substitution is accepted	[[ -n $filter && $filter != *'$('* ]] ||	[[ -n $filter ]] ||
 daemon-filter-not-expanded	ms6: the real daemon filter is refused	filter=${filter//'$(ss_cross_ns_module)'/$(ss_cross_ns_module)}	true
-join-one-kill-is-not-enough	ms5 join: a mutant killed by the daemon pass only is red	if any(killed for killed, _unviable, _what in rows) or	if all(killed for killed, _unviable, _what in rows) or
-join-no-fail-line-is-a-kill	ms5 join: a caught row with no FAIL line is red	killed = summary == evidence.CAUGHT and has_fail and not has_timeout	killed = summary == evidence.CAUGHT and not has_timeout
-join-timeout-line-is-a-kill	ms5 join: a caught row with a TIMEOUT line is red	killed = summary == evidence.CAUGHT and has_fail and not has_timeout	killed = summary == evidence.CAUGHT and has_fail
-join-summary-ignored	ms5 join: a missed row whose log holds a FAIL line is red	killed = summary == evidence.CAUGHT and has_fail and not has_timeout	killed = has_fail and not has_timeout
-join-unviable-is-red	ms5 join: a pass of kills and an unviable mutant	or all(unviable for _killed, unviable, _what in rows)	or False
-join-one-unviable-hides-a-row	ms5 join: a missed mutant is hidden by an unviable one	or all(unviable for _killed, unviable, _what in rows)	or any(unviable for _killed, unviable, _what in rows)
+join-one-kill-is-not-enough	ms5 join: a mutant killed by the daemon pass only is red	if any(row[0] for _label, row in held) or	if all(row[0] for _label, row in held) or
+survivors-ignore-compiling	ms5 survivors: a caught row with no Compiling line	 and (evidence.COMPILING_MARK in text or not NAMES_ONLY)	
+join-summary-ignored	ms5 join: a missed row whose log holds a FAIL line is red	evidence.not_a_kill(summary, text)	evidence.not_a_kill(evidence.CAUGHT if evidence.FAIL_LINE.search(text) else summary, text)
+join-rule-of-its-own	ms5 join: a caught row with a TIMEOUT line is red	evidence.not_a_kill(summary, text)	None if summary == evidence.CAUGHT and evidence.FAIL_LINE.search(text) else evidence.NO_FAIL if summary == evidence.CAUGHT else summary
+join-unviable-is-red	ms5 join: a pass of kills and an unviable mutant	or all(row[1] for _label, row in held)	or False
+join-one-unviable-hides-a-row	ms5 join: a missed mutant is hidden by an unviable one	or all(row[1] for _label, row in held)	or any(row[1] for _label, row in held)
 join-repeated-name-merged	ms5 join: a repeated name is one row	seen[name] = seen.get(name, 0) + 1	seen[name] = 1
 join-baseline-is-a-mutant	TypeError	if not isinstance(scenario, dict) or "Mutant" not in scenario:	if False:
-join-other-mutants-joined	ms5 join: passes of other mutants are joined	if set(rows) != first:	if False:
+join-other-mutants-joined	ms5 join: passes of other mutants are joined	if not set(rows) <= first:	if False:
 join-no-outcome-is-clean	ms5 join: a pass with no mutant outcome is clean	if not passes[0][1]:	if False:
 join-unreadable-folder-is-no-status-2	ms5 join: a folder that is not there is clean	except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:	except (KeyError, ValueError, TypeError, AttributeError) as error:
 join-never-red	ms5 join: a missed mutant is red	sys.exit(1 if red else 0)	sys.exit(0)
 join-writes-bytecode	ms5 join: the join leaves a __pycache__	python3 -I -B - "$here/mutants-evidence.py" "$@"	python3 -I - "$here/mutants-evidence.py" "$@"
 join-no-folder-is-clean	ms5 join: no folder is clean	[[ $# -ge 2 ]] ||	true ||
 diff-skips-spaced-path-missed	ms7 three added skip lines, one spelled with spaces	grep -cE '^\+.*mutants[[:space:]]*::[[:space:]]*skip'	grep -cE '^\+.*mutants::skip'
-join-count-unchecked	ms5 join: a pass that lost a row is clean	if len(rows) != expected:	if False:
+join-count-only	ms5 parts: p q r|p+ q+|q+	if names != expected:	if sum(names.values()) != sum(expected.values()):
+join-names-without-repeats	ms5 parts: p q r|p+ q+|p+ q+ r+	if names != expected:	if set(names) != set(expected):
+join-parts-not-together	ms5 parts: p q r|p+ q+|r+	folders.setdefault(re.sub(r"^default\.\d+of\d+$", "default", label), [])	folders.setdefault(label, [])
+join-missing-part-accepted	ms5 parts: p q r|p+ q+|none	if names != expected:	if names - expected:
+parts-four	ms15 the parts of 0	parts > 3 ? 3	parts > 4 ? 4
+parts-limit-off-by-one	ms15 the parts of 0	$2 + 199	$2 + 200
+parts-of-the-named-packages	ms15 pigeon-cli is split	parts=1 ;; esac	: ;; esac
+parts-of-the-node	ms15 pigeon-node is split	 | pigeon-node) parts=1	) parts=1
+parts-count-unchecked	ms15 a scope with no count	[[ $2 =~ ^[0-9]+$ ]] ||	true ||
 node-filter-missing-file-passes	ms8 a missing set file is accepted	[[ -f $file ]] || { echo "mutants-scope: $file is not a file" >&2; return 1; }	true
 node-filter-empty-passes	ms8 a set with no expression is accepted	[[ -n $expression ]] || { echo "mutants-scope: $file holds no expression" >&2; return 1; }	true
 node-filter-comments-kept	ms8 the lines of the set are joined, the comments dropped	[[ $line =~ ^[[:space:]]*(#.*)?$ ]] && continue	[[ $line =~ ^[[:space:]]*$ ]] && continue
@@ -739,16 +691,18 @@ node-filter-backtick-passes	ms8 a backtick in the set is accepted	[[ $expression
 diff-skips-counts-context	ms7 context and removed lines are no added skip	grep -cE '^\+.*mutants[[:space:]]*::[[:space:]]*skip'	grep -cE '^[-+ ].*mutants[[:space:]]*::[[:space:]]*skip'
 diff-skips-missing-file-is-zero	ms7 a missing diff file is read as 0 skips	[[ -f $file ]] || { echo "mutants-scope: $file is not a diff file" >&2; return 2; }	true
 diff-skips-grep-error-is-zero	ms7 a grep error is read as 0 skips	[[ $status -le 1 ]] ||	true ||
-node-priority-node-first	ms9 the node-driving tests are not ordered last	'priority = -100'	'priority = 100'
-node-priority-no-order	ms9 the node-driving tests are not ordered last	'priority = -100'	'priority = 0'
-node-priority-other-set	ms9 the first override names another set than the node-driving tests	"filter = '$expression'"	"filter = 'none()'"
-node-priority-extra-key	ms9 the override holds keys other than filter and priority	'priority = -100'	'priority = -100' 'retries = 3'
-node-priority-extra-override	ms9 the file does not hold exactly	'priority = -100'	'priority = -100' '[[profile.default.overrides]]' "filter = 'package(=$package)'" 'priority = 50'
+node-priority-node-first	ms9 the five tiers: got '100 binary_id(	"-100 $expression"	"100 $expression"
+node-priority-other-set	ms9 the five tiers: got '-100 none();	"-100 $expression"	"-100 none()"
+node-priority-extra-key	retries = 3	\npriority = %s\n	\npriority = %s\nretries = 3\n
+node-priority-extra-override	;50 package(=pigeon-x);	rows=("-100 $expression")	rows=("-100 $expression" "50 package(=$package)")
 node-priority-package-name-unchecked	ms9 the package name	[[ $package =~ ^[A-Za-z0-9_-]+$ ]] ||	true ||
-node-priority-modules-not-above-package	ms9 the mutated modules are not ordered before the rest of their package	'priority = 100'	'priority = 0'
-node-priority-modules-dropped	ms9 the file does not hold exactly	[[ -z $modules ]] ||	true ||
-node-priority-heavy-not-below	ms9 the heavy tests are not ordered	'priority = -50'	'priority = 0'
-node-priority-other-modules	ms9 the module override names another set than the mutated modules	"filter = 'package(=$package) & ($modules)'"	"filter = 'package(=$package) & (all())'"
+node-priority-direct-at-95	;95 package(=pigeon-x) & (test(/^a::(tests::)?	"100 package	"95 package
+node-priority-direct-without-tests-module	;100 package(=pigeon-x) & (test(/^a::[^:]+$/)	'::(tests::)?[^:]+$/)'	'::[^:]+$/)'
+node-priority-below-at-100	;100 package(=pigeon-x) & (test(/^a::/)	"95 package	"100 package
+node-priority-modules-dropped	(test(h2));90 package	[[ -z $modules ]] ||	true ||
+node-priority-heavy-not-below	;0 (test(h1))	"-50 $heavy"	"0 $heavy"
+node-priority-heavy-behind-the-modules	(binary(=it));-50 (test(h1))	for row in "${rows[@]}"	for row in "${rows[0]}" "${rows[@]:2}" "${rows[1]}"
+node-priority-other-modules	& (all());90	& ($modules)"	& (all())"
 node-priority-modules-unchecked	ms9 the modules '	[[ -z $modules || $modules =~ ^$term(\ \|\ $term)*$ ]] ||	true ||
 modules-root-counted	ms10 the modules of the changed files	[[ $rel != lib && $rel != main ]] || continue	true
 modules-mod-kept	ms10 the modules of the changed files	rel=${rel%/mod}	rel=$rel
@@ -761,7 +715,7 @@ tests-helper-folder-counted	ms14 the changed integration tests	$module != main &
 tests-main-counted	ms14 the changed integration tests	$module != main && -f	-f
 tests-other-package-counted	ms14 the changed integration tests	$path == "$dir"/tests/*.rs && $rel	$rel
 tests-quote-passes	ms14 a quote in the changed tests	[[ $tests != *"'"* ]] ||	true ||
-tests-below-package	ms14 the changed tests are not ordered	'priority = 90'	'priority = 0'
+tests-below-package	;0 package(=pigeon-x) & (binary(=it))	"90 package	"0 package
 node-priority-quote-passes	ms9 a single quote in the set is accepted	[[ $expression != *"'"* ]] ||	true ||
 signal-bytecode-written	ms11 signal deaths: the function leaves a __pycache__	python3 -I -B - "$here/mutants-evidence.py" "$1"	python3 -I - "$here/mutants-evidence.py" "$1"
 signal-cargo-text-dropped	ms11 signal deaths: the three signal texts	\(signal: \d+[,)]|	
@@ -785,10 +739,10 @@ tmp-mount-symlink-allowed	ms12 test mount: a symlink to the mount	[[ -n $dir && 
 tmp-mount-empty-allowed	ms12 test mount: no folder	[[ -n $dir && ! -L $dir ]] ||	[[ ! -L $dir ]] ||
 tmp-mount-no-mount-point-allowed	ms12 test mount: a folder that is no mount point	|| { echo "mutants-scope: $dir is not a mount point" >&2; return 1; }	|| fstype=tmpfs
 tmp-mount-fstype-unchecked	ms12 test mount: another file system	[[ $fstype == tmpfs ]] ||	true ||
-tmp-mount-owner-unchecked	ms12 test mount: an owner that is not root	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == *" 1777" ]] ||
-tmp-mount-mode-unchecked	ms12 test mount: mode 0755	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == "0 "* ]] ||
-tmp-mount-sticky-unchecked	ms12 test mount: mode 0777 with no sticky bit	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == "0 "*777 ]] ||
-tmp-mount-mode-prefix	ms12 test mount: mode 1755	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == "0 1"* ]] ||
+tmp-mount-owner-unchecked	ms12 test mount: STUB_TMPFS_OWNER=1000	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == *" 1777" ]] ||
+tmp-mount-mode-unchecked	ms12 test mount: STUB_TMPFS_MODE=755	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == "0 "* ]] ||
+tmp-mount-sticky-unchecked	ms12 test mount: STUB_TMPFS_MODE=777	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == "0 "*777 ]] ||
+tmp-mount-mode-prefix	ms12 test mount: STUB_TMPFS_MODE=1755	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == "0 1"* ]] ||
 node-priority-refused-set-gets-override	ms9 a set with no expression gets an override	expression=$(ms_node_filter "$1") || return 1	expression=$(ms_node_filter "$1") || true
 oom-counter-unanchored	ms13 oom kills	's/^oom_kill \(	's/oom_kill \(
 oom-missing-counter-passes	ms13 oom kills	[[ $count =~ ^[0-9]+$ ]] ||	true ||
@@ -800,36 +754,21 @@ JUSTFILE_UNDER_TEST=${JUSTFILE_UNDER_TEST:-$root/justfile}
 mapfile -t wiring_rows <<'ROWS'
 1	ms_config_check tools/dev/mutants.toml || fail "tools/dev/mutants.toml is refused"
 1	ms_config_check tools/dev/mutants.toml || refuse "tools/dev/mutants.toml is refused"
-1	scope=(--config tools/dev/mutants.toml --in-diff "/target/mut/$package.diff" "${packages[@]}" --test-tool nextest -j "${MUTANTS_JOBS:-1}" --copy-target=false --copy-vcs=false)
-1	packages=(--package "$package")
 1	printf '%s %s\n' "$package" "$package"
-1	[[ -z $(compgen -e | grep -E '^CARGO_MUTANTS_' || true) ]] || fail "a CARGO_MUTANTS_* variable is set: cargo-mutants reads its flags from it, and the recipe passes every flag itself"
-1	ms_tmp_mount_check /tmp-tests || fail "/tmp-tests is not the tmpfs mount of ./dev (tmpfs, owned by root, mode 1777)"
-1	find /tmp-tests -mindepth 1 -delete || fail "cannot empty /tmp-tests"
-1	tmpdir=/tmp-tests
-1	trap 'rm -f "$tree_file"; [[ -z $tmpdir ]] || find "$tmpdir" -mindepth 1 -delete || true' EXIT
-1	export TMPDIR=$tmpdir
-1	"${isolate[@]}" "$cargo_mutants" mutants "${scope[@]}" "${iterate[@]}" --output "/target/mut/$package/$mode" -- "${filter_args[@]}" "${order_args[@]}" --no-tests=fail --fail-fast "${extra[@]}"
-1	priority_file=/target/mut/$package/$mode/priority.toml
-1	signal_logs=$(ms_signal_deaths "/target/mut/$package/$mode/mutants.out") || signal_status=$?
 1	package_dir=$(ms_package_dir <(ms_members "$(pwd -P)" <<<"$workspace_tree") "$package") ||
 1	mutated_modules=$(ms_mutated_modules "/target/mut/$package.diff" "$package_dir") ||
 1	changed_tests=$(ms_changed_tests "/target/mut/$package.diff" "$package_dir") ||
 1	ms_node_priority tools/dev/mutants-node-tests.txt "$package" "$mutated_modules" "$changed_tests" >"$priority_file" ||
-1	order_args=(--tool-config-file "pigeon-mutants:$priority_file")
-1	if [[ $option == list ]]; then
 1	ms_changed_rs "$base" >"$changed" || fail
 1	ms_scope_packages "$members" <"$changed" >"$owners" || fail "cannot map the changed files to packages"
 1	mapfile -t packages <"$owners"
 1	specs=(":(top,glob)$dir/**/*.rs")
 1	if scopes_out=$(clean "${just_cmd[@]}" mutants-scopes
-1	for function in ms_config_check ms_daemon_filter ms_join ms_signal_deaths ms_tmp_mount_check ms_diff_skips ms_node_filter ms_mutated_modules ms_changed_tests ms_node_priority; do
+1	for function in ms_config_check ms_daemon_filter ms_parts ms_join ms_signal_deaths ms_tmp_mount_check ms_diff_skips ms_node_filter ms_mutated_modules ms_changed_tests ms_node_priority; do
 1	node_filter=$(ms_node_filter tools/dev/mutants-node-tests.txt) || refuse
 1	1) rm -rfv "$prebuilt_dir"; node_set=$(ms_node_filter tools/dev/mutants-node-tests.txt) || fail "cannot read the node-driving tests of tools/dev/mutants-node-tests.txt" ;;
-2	if [[ -n $node_set ]]; then
-1	if [[ $mode == daemon ]]; then filter_args=(-E "($filter) & not ($node_set)"); else filter_args=(-E "not ($node_set)"); fi
+1	if [[ -n $node_set ]]; then
 1	node_closure=" $(pn_closure_names <(printf '%s\n' "$closure_tree") | tr '\n' ' ')"
-1	removes_node() { [[ $closure_failed -eq 1 || ${MUTANTS_JOBS:-1} != 1 || $node_closure == *" $1 "* ]]; }
 1	if removes_node "$package"; then expression="($expression) & not ($node_filter)"; fi
 1	if removes_node "$package"; then expression="$expression & not ($node_filter)"; fi
 1	run_stage gate "fast-diff-$package" -- "${just_cmd[@]}" mutants-diff "$package"
@@ -839,7 +778,7 @@ mapfile -t wiring_rows <<'ROWS'
 1	if [[ $listed == 0 ]]; then
 1	if [[ ${diff_skips[$package]:-unread} == 0 ]]; then say "scope: $package lists 0 mutants
 1	record gate "$package:skip-attribute" 1 0
-1	else live_scopes+=("$scope"); fi
+1	else live_scopes+=("$scope") mutant_count[$package]=$listed; fi
 1	plan_scopes=("${live_scopes[@]+"${live_scopes[@]}"}")
 1	run_stage gate "scope-check-$package" HOST_ONLY=
 1	daemon_tests=$(clean cargo nextest list --workspace --locked --message-format oneline --run-ignored only -E "$expression"
@@ -849,42 +788,47 @@ mapfile -t wiring_rows <<'ROWS'
 1	record gate daemon-pass 1 0
 1	modes=(default); [[ -z ${has_daemon[$package]:-} ]] || modes+=(daemon)
 1	run_stage mutant "diff-$tag" -- "${just_cmd[@]}" mutants-diff "$package"
-1	run_stage mutant "pass-$tag" "${scope_env[@]}" -- bash -c "$pass_script" _ "${just_cmd[@]}" mutants "$package" "$mode"
-1	case $status in 0 | 2 | 3) exit 0 ;; *) exit "$status" ;; esac
-1	if [[ $last_code == 0 ]]; then kill_evidence "$package" "$mode"; finished+=("/target/mut/$package/$mode/mutants.out"); fi
-1	no_verdict_stop() {
+1	pass_option=""; [[ $mode == default ]] || pass_option=survivors
+1	run_stage mutant "pass-$tag" "${scope_env[@]}" -- bash -c "$pass_script" _ "${just_cmd[@]}" mutants "$package" "$mode" "$pass_option"
+1	if [[ $last_code == 0 && -e $folder/skipped ]]; then say "mutants: pass-$tag skipped: the default pass killed every mutant"; modes=(default)
+1	elif [[ $last_code == 0 ]]; then kill_evidence "$package" "$tag" "$folder"; finished+=("$folder/mutants.out"); fi
 1	no_verdict_stop "sweep-$tag" "$last_code"
 1	no_verdict_stop "diff-$tag" "$last_code"
 1	no_verdict_stop "pass-$tag" "$last_code"
 1	no_verdict_stop "mutants-$package" "$last_code" 1
 1	no_verdict_stop "tar-$package" "$last_code"
 1	no_verdict_stop "evidence-$tag" "$evidence_status"
-1	run_stage mutant "mutants-$package" -- bash -c "$join_script" _ "${#modes[@]}" "/target/mut/$package/survivors.txt" "/target/mut/$package.list" "${finished[@]+"${finished[@]}"}"
-1	[[ $# -eq $expected ]] || { echo "mutants: $# of $expected passes finished: no verdict" >&2; exit 1; }
-1	join_status=0; ms_join "$list" "$@" >"$survivors" || join_status=$?
-1	cat "$survivors"; exit "$join_status"
+1	[[ -n $part ]] || join_scope "$package" whole "${#modes[@]}" "${finished[@]+"${finished[@]}"}"
+1	run_stage mutant "mutants-$package" -- bash -c "$join_script" _ "$expected" "/target/mut/$package/survivors.txt" "/target/mut/$package.list" "$run_id" "$run/ledger.tsv" "$@"
+1	set -- "$@" "$out"; counts+=" $(cat "$out"/{caught,missed,timeout,unviable}.txt | wc -l)"
+1	say "scope: $package: $(wc -l <"/target/mut/$package.list") mutants listed; in its $expected parts:$counts"
+1	[[ -z $part ]] || scope_env+=("MUTANTS_SHARD=$part")
+1	need_gb=$((DEV_MIN_FREE_GB + 2 * units_total))
+1	run_stage mutant "diff-$1" -- "${just_cmd[@]}" mutants-diff "$1"
+1	run_stage mutant "list-$1" -- "${just_cmd[@]}" mutants "$1" default list
+1	pn_decide "$package" "$tree_status" "$tree_file"
+2	cargo tree --locked --offline -p pigeon-node -e normal,build --all-features --target all --prefix none --format '{p}'
 1	elif [[ $line =~ $daemon_re ]]; then daemon_rows=$((daemon_rows + 1)); daemon_cards+=("$card")
 1	if [[ $((none_rows + daemon_rows)) -ne 1 ]]; then bad
 1	run_stage mutant "sweep-$tag" "CARGO_TARGET_DIR=$scope_target" -- "${just_cmd[@]}" ci-crate-clean-only "$scope_target"
-1	scope_env+=("CARGO_TARGET_DIR=$scope_target"); [[ $beside -eq 0 ]] || scope_env+=(MUTANTS_TMP_SHARED=1)
+1	scope_env+=("CARGO_TARGET_DIR=$scope_target" "MUTANTS_RUN_ID=${run##*/}"); [[ $beside -eq 0 ]] || scope_env+=(MUTANTS_TMP_SHARED=1)
 1	if [[ $beside -gt 0 ]]; then threads=$((threads / beside > 0 ? threads / beside : 1)); fi
-1	run_scope "$package" "$testpkgs" "$target/mut-$package" "${#batch[@]}" &
 1	run_scope "$package" "$testpkgs" "$target" 0
 1	run_stage mutant tmp-tests-before -- bash -c 'find /tmp-tests -mindepth 1 -delete
 1	run_stage mutant tmp-tests-after -- bash -c "$tmp_after"
-1	wait "${pids[$index]}" || record mutant "${names[$index]}:process" 1 0
 ROWS
 # Flags and words that would shrink the scope, set a timeout or mark a row as killed by inspection: no live line holds one (`--config-file` would replace `.config/nextest.toml`; `--tool-config-file` is the layered one).
-forbidden_re='--test-workspace|--test-package|--minimum-test-timeout|--no-config|--config-file|--exclude( |=|-re|-globs)|--examine-(re|globs)|--shard|--iterate|--in-place|--timeout|--build-timeout|--baseline|--skip-calls|--re |--file |waive|by inspection|benign|equivalent'
-# wiring_problems <justfile>: what the live text lacks or holds too much of (a comment never counts).
+forbidden_re='--test-workspace|--test-package|--minimum-test-timeout|--no-config|--config-file|--exclude( |=|-re|-globs)|--examine-(re|globs)|--shard|--iterate|--in-place|--max-fail|--timeout|--build-timeout|--baseline|--skip-calls|--re |--file |waive|by inspection|benign|equivalent'
+# wiring_problems <justfile>: what the live text lacks or holds too much of (a comment never counts). `--shard` stands in one array of the recipe, once.
 wiring_problems() {
-    local live row count needle
+    local live row count needle stripped name shard="shard=(--shard \"\$MUTANTS_SHARD\")"
     live=$(grep -vE '^[[:space:]]*(#|$)' "$1" || true)
     for row in "${wiring_rows[@]}"; do
         count=${row%%$'\t'*} needle=${row#*$'\t'}
         [[ $(grep -cF -- "$needle" <<<"$live" || true) -eq $count ]] || echo "$count live line(s) must hold: $needle"
     done
-    ! grep -nE -- "$forbidden_re" <<<"${live//iterate=(--iterate)/}" || echo "a live line holds a flag or a word that shrinks the scope or marks a row by inspection"
+    stripped=${live//iterate=(--iterate)/}
+    ! grep -nE -- "$forbidden_re" <<<"${stripped/"$shard"/}" || echo "a live line holds a flag or a word that shrinks the scope or marks a row by inspection"
     [[ $(awk '/^mutants package / { in_recipe = 1; next } in_recipe && /^[^ \t#]/ { in_recipe = 0 } !in_recipe' <<<"$live" | grep -ciE 'iterate' || true) -eq 0 ]] || echo "a live line outside the recipe mutants names iterate: the gate run never passes it"
     # The short forms (-e, -f, -F, -E, -t) are cargo-mutants flags only before the `--` of its call; after it, `-E` is the nextest filter and no scope flag.
     local call
@@ -903,17 +847,11 @@ wiring_problems() {
     # The scope is read from a file, never from a process substitution (a failing function would read as "no scope").
     # shellcheck disable=SC2016 # the pattern is a regular expression, nothing expands
     ! grep -qE '< <\(ms_' <<<"$live" || echo "a live line reads an ms_ function through a process substitution: its failure would read as an empty scope"
-    # The list-only branch of `mutants` comes before the test-set environment checks of the daemon mode (the list reads no test set).
-    local list_at env_at
-    # shellcheck disable=SC2016 # the needles are text of the justfile, not expanded here
-    list_at=$(grep -nF -- 'if [[ $option == list ]]; then' <<<"$live" | head -1 | cut -d: -f1 || true)
-    # shellcheck disable=SC2016 # the needles are text of the justfile, not expanded here
-    env_at=$(grep -nF -- '[[ ${MUTANTS_RUN_IGNORED:-} == only ]] || fail' <<<"$live" | head -1 | cut -d: -f1 || true)
-    [[ -n $list_at && -n $env_at && $list_at -lt $env_at ]] || echo "the list-only branch of mutants does not come before the daemon environment checks"
     # shellcheck disable=SC2016 # the patterns are text of the justfile, not expanded here
     ! grep -qE 'mutants-diff "\$card"|mutants "\$card"|plan_scopes\+=\("\$card' <<<"$live" || echo "a live line still takes the scope from a card"
-    grep -qxF '    bash tools/dev/mutants-scope-selftest.sh' < <(awk '$0 ~ "^ci-selftest:" { inside = 1; next } inside && /^[^ \t#]/ { inside = 0 } inside { print }' "$1") \
-        || echo "the ci-selftest recipe does not run mutants-scope-selftest.sh"
+    for name in mutants-scope prebuilt-node; do
+        grep -qxF "    bash tools/dev/$name-selftest.sh" < <(awk '$0 ~ "^ci-selftest:" { inside = 1; next } inside && /^[^ \t#]/ { inside = 0 } inside { print }' "$1") || echo "the ci-selftest recipe does not run $name-selftest.sh"
+    done
 }
 problems=$(wiring_problems "$JUSTFILE_UNDER_TEST")
 [[ -z $problems ]] || fail "wiring: $problems"
@@ -939,62 +877,39 @@ planted_files=$(find "$work/occurrences" -name '*.justfile' | wc -l)
 for file in "$work"/occurrences/*.justfile; do
     [[ -n $(wiring_problems "$file") ]] || fail "a planted justfile ($(basename "$file"): one live line turned into a comment) passes the wiring check"
 done
+# added_line_problems <line>: the wiring problems of the justfile with that line added.
+added_line_problems() { printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "$1" >"$work/added.justfile"; wiring_problems "$work/added.justfile"; }
+# text_plants <checker> <file> <sed program>...: each program must change the file, and the checker must find a problem in the result.
+text_plants() {
+    local checker=$1 source=$2 program; shift 2
+    for program in "$@"; do
+        sed "$program" "$source" >"$work/planted"
+        if cmp -s "$source" "$work/planted"; then fail "the plant '$program' changes nothing"
+        elif [[ -z $("$checker" "$work/planted") ]]; then fail "the plant '$program' passes $checker"; fi
+    done
+}
 # A flag or a word of the forbidden list added to a live line, one at a time.
-for word in '--no-config' '--exclude-re foo' '--exclude foo' '--timeout 99' '--in-place' '--file src/lib.rs' '--re foo' '--baseline=skip' 'killed by inspection' 'waived'; do
-    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    echo $word" >"$work/forbidden.justfile"
-    [[ -n $(wiring_problems "$work/forbidden.justfile") ]] || fail "a live line with '$word' passes the wiring check"
+for word in '--shard 1/2' "shard=(--shard \"\$MUTANTS_SHARD\")" '--no-config' '--exclude-re foo' '--exclude foo' '--timeout 99' '--in-place' '--file src/lib.rs' '--re foo' '--baseline=skip' 'killed by inspection' 'waived'; do
+    [[ -n $(added_line_problems "    echo $word") ]] || fail "a live line with '$word' passes the wiring check"
 done
 # Every timeout flag of cargo-mutants, the flags of the test set and the flag that replaces the repository's nextest file, one at a time.
 for word in '--timeout-multiplier 2' '--build-timeout 9' '--build-timeout-multiplier 2' '--minimum-test-timeout 99' '--minimum-test-timeout=99' '--test-package pigeon-sdk' '--test-workspace' '--test-workspace=true' '--config-file x.toml'; do
-    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" $word -- x" >"$work/forbidden.justfile"
-    [[ -n $(wiring_problems "$work/forbidden.justfile") ]] || fail "a cargo-mutants call with '$word' passes the wiring check"
-done
-# The recipe without the priority override, the copy flag, the no-test rule or the one test package; with the config file of the repository replaced: each must be named.
-# shellcheck disable=SC2016 # sed programs, nothing expands
-for program in 's/ "\${order_args\[@\]}" --no-tests=fail --fail-fast/ --no-tests=fail --fail-fast/' 's/ --no-tests=fail --fail-fast/ --fail-fast/' 's/ --copy-vcs=false//' \
-    's/(--tool-config-file "pigeon-mutants:\$priority_file")/(--config-file "$priority_file")/'; do
-    sed "$program" "$JUSTFILE_UNDER_TEST" >"$work/timeoutplant.justfile"
-    cmp -s "$JUSTFILE_UNDER_TEST" "$work/timeoutplant.justfile" && { fail "the text plant '$program' changes nothing"; continue; }
-    [[ -n $(wiring_problems "$work/timeoutplant.justfile") ]] || fail "the text plant '$program' passes the wiring check"
+    [[ -n $(added_line_problems "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" $word -- x") ]] || fail "a cargo-mutants call with '$word' passes the wiring check"
 done
 # The short and the new long forms, on the call line of cargo-mutants and on its flag array; -E after the `--` is nextest's and passes.
 for flag in '-e foo' '-f x.rs' '-F foo' '-E foo' '-t 9' '-C x' '-d x' '--shard 1/2' '--iterate' '--examine-re foo' '--examine-globs x' '--exclude-globs x' '--test-workspace' '--workspace' '--check' \
     '--cargo-test-arg x' '--cargo-arg x' '--features x' '--all-features' '--no-default-features' '--profile dev' '--manifest-path x' '--dir x' '--shuffle' '--no-shuffle' '--list-files'; do
-    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" $flag -- x" >"$work/flag.justfile"
-    [[ -n $(wiring_problems "$work/flag.justfile") ]] || fail "a cargo-mutants call with '$flag' passes the wiring check"
-    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    scope=($flag --list)" >"$work/flag.justfile"
-    [[ -n $(wiring_problems "$work/flag.justfile") ]] || fail "a flag array with '$flag' passes the wiring check"
-    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    packages=(--package x $flag)" >"$work/flag.justfile"
-    [[ -n $(wiring_problems "$work/flag.justfile") ]] || fail "a package array with '$flag' passes the wiring check"
+    [[ -n $(added_line_problems "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" $flag -- x") ]] || fail "a cargo-mutants call with '$flag' passes the wiring check"
+    [[ -n $(added_line_problems "    scope=($flag --list)") ]] || fail "a flag array with '$flag' passes the wiring check"
+    [[ -n $(added_line_problems "    packages=(--package x $flag)") ]] || fail "a package array with '$flag' passes the wiring check"
 done
-printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" --list -- -E foo --fail-fast" >"$work/flag.justfile"
-[[ -z $(wiring_problems "$work/flag.justfile") ]] || fail "-E after the -- of the cargo-mutants call is nextest's and must pass the wiring check: $(wiring_problems "$work/flag.justfile")"
-# The scope read through a process substitution again; the list-only branch moved behind the environment checks; text changes of the lines that
+problems=$(added_line_problems "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" --list -- -E foo --fail-fast")
+[[ -z $problems ]] || fail "-E after the -- of the cargo-mutants call is nextest's and must pass the wiring check: $problems"
+# The scope read through a process substitution again; no `ci-selftest` line that runs this file or the one of the prebuilt node; text changes of the lines that
 # decide what leaves the run (`-le 5` for `== 0`, the live scope list emptied, the kept scope dropped): each one removes a needle.
 # shellcheck disable=SC2016 # sed programs, nothing expands
-sed 's/^    mapfile -t packages <"\$owners"$/    mapfile -t packages < <(ms_scope_packages "$members" <"$changed")/' "$JUSTFILE_UNDER_TEST" >"$work/procsub.justfile"
-[[ -n $(wiring_problems "$work/procsub.justfile") ]] || fail "a scope read through a process substitution passes the wiring check"
-python3 -I - "$JUSTFILE_UNDER_TEST" "$work/list-after-env.justfile" <<'PY'
-import sys
-
-text = open(sys.argv[1], encoding="utf-8").read()
-start = text.index("    if [[ $option == list ]]; then\n")
-end = text.index("    fi\n", start) + len("    fi\n")
-block = text[start:end]
-text = text[:start] + text[end:]
-anchor = '        [[ -z ${MUTANTS_RUN_IGNORED:-} ]] || fail "MUTANTS_RUN_IGNORED is set in the default mode"\n    fi\n'
-if text.count(anchor) != 1:
-    sys.exit("selftest: the end of the environment checks is not in the justfile exactly once")
-text = text.replace(anchor, anchor + block)
-open(sys.argv[2], "w", encoding="utf-8").write(text)
-PY
-[[ -n $(wiring_problems "$work/list-after-env.justfile") ]] || fail "a list-only branch behind the daemon environment checks passes the wiring check"
-# shellcheck disable=SC2016 # sed programs, nothing expands
-for program in 's/\$listed == 0 \]\]; then$/$listed -le 5 ]]; then/' 's/^    plan_scopes=("\${live_scopes\[@\]+"\${live_scopes\[@\]}"}")$/    plan_scopes=()/' 's/else live_scopes+=("\$scope"); fi/else :; fi/' 's/\${diff_skips\[\$package\]:-unread} == 0/${diff_skips[$package]:-unread} -ge 0/' 's/case \$status in 0 | 2 | 3)/case $status in 0 | 1 | 2 | 3)/' 's/ mutants "\$package" "\$mode"$/& iterate/' 's/ mutants "\$package" default list$/ mutants "$package" default iterate/' 's/ mutants "\$package" default list$/ mutants "$package" default incremental/' 's/iterate=(--iterate);/& scope+=(--shard 1\/2);/' 's/^\( *no_verdict_stop() {.*\)$/\1\n    no_verdict_stop() { :; }/'; do
-    sed "$program" "$JUSTFILE_UNDER_TEST" >"$work/textplant.justfile"
-    cmp -s "$JUSTFILE_UNDER_TEST" "$work/textplant.justfile" && { fail "the text plant '$program' changes nothing"; continue; }
-    [[ -n $(wiring_problems "$work/textplant.justfile") ]] || fail "the text plant '$program' passes the wiring check"
-done
+text_plants wiring_problems "$JUSTFILE_UNDER_TEST" 's/^    mapfile -t packages <"\$owners"$/    mapfile -t packages < <(ms_scope_packages "$members" <"$changed")/' 's/^    bash tools\/dev\/mutants-scope-selftest.sh$//' 's/^    bash tools\/dev\/prebuilt-node-selftest.sh$//' \
+    's/\$listed == 0 \]\]; then$/$listed -le 5 ]]; then/' 's/^    plan_scopes=("\${live_scopes\[@\]+"\${live_scopes\[@\]}"}")$/    plan_scopes=()/' 's/else live_scopes+=("\$scope") mutant_count.*fi$/else :; fi/' 's/\${diff_skips\[\$package\]:-unread} == 0/${diff_skips[$package]:-unread} -ge 0/' 's/ mutants "\$package" "\$mode" "\$pass_option"$/ mutants "$package" "$mode" iterate/' 's/ mutants "\$package" default list$/ mutants "$package" default iterate/' 's/ mutants "\$package" default list$/ mutants "$package" default incremental/' 's/iterate=(--iterate);/& scope+=(--shard 1\/2);/'
 # The two scripts that the recipe hands to `bash -c` (`pass_script` and `join_script`) are run as the justfile holds them: a finished pass (0, 2, 3) is green and
 # any other status stays; the join is red for a mutant no pass killed, and is never a verdict when a pass is missing.
 live_script() { # <justfile> <variable>: the text between the single quotes of `<variable>='...'` in the live text
@@ -1020,23 +935,42 @@ behaviour_problems() { # <justfile>: what the live scripts do wrong
     rm -rf "$j"
     mk_pass "$j/ok/default" 'a.rs:1:1: x=MissedMutant=none'; mk_pass "$j/ok/daemon" 'a.rs:1:1: x=CaughtMutant=fail'
     mk_pass "$j/bad/default" 'a.rs:1:1: x=MissedMutant=none'; mk_pass "$j/bad/daemon" 'a.rs:1:1: x=MissedMutant=none'
-    status=0; out=$(cd "$root" && bash -c "$join_script" _ 2 "$j/ok.txt" "$j/ok/default/list.txt" "$j/ok/default/mutants.out" "$j/ok/daemon/mutants.out" 2>&1) || status=$?
+    status=0; out=$(cd "$root" && bash -c "$join_script" _ 2 "$j/ok.txt" "$j/ok/default/list.txt" "" "" "$j/ok/default/mutants.out" "$j/ok/daemon/mutants.out" 2>&1) || status=$?
     [[ $status -eq 0 && -z $out && ! -s $j/ok.txt ]] || echo "join_script: a mutant killed by the daemon pass is red (status $status): $out"
-    status=0; out=$(cd "$root" && bash -c "$join_script" _ 2 "$j/bad.txt" "$j/bad/default/list.txt" "$j/bad/default/mutants.out" "$j/bad/daemon/mutants.out" 2>&1) || status=$?
+    status=0; out=$(cd "$root" && bash -c "$join_script" _ 2 "$j/bad.txt" "$j/bad/default/list.txt" "" "" "$j/bad/default/mutants.out" "$j/bad/daemon/mutants.out" 2>&1) || status=$?
     [[ $status -eq 1 && $out == *"a.rs:1:1: x: default=MissedMutant; daemon=MissedMutant"* && -s $j/bad.txt ]] || echo "join_script: a mutant missed by both passes is not red with its row (status $status): $out"
-    status=0; out=$(cd "$root" && bash -c "$join_script" _ 2 "$j/one.txt" "$j/ok/default/list.txt" "$j/ok/default/mutants.out" 2>&1) || status=$?
-    [[ $status -eq 1 && $out == *"no verdict"* ]] || echo "join_script: one finished pass of two is a verdict (status $status): $out"
-    # removes_node: which scopes leave the node-driving tests out (a package of the node closure, more than one job, a closure that could not be read).
+    status=0; out=$(cd "$root" && bash -c "$join_script" _ 2 "$j/one.txt" "$j/ok/default/list.txt" "" "" "$j/ok/default/mutants.out" 2>&1) || status=$?
+    [[ $status -eq 2 && $out == *"no verdict"* ]] || echo "join_script: one finished pass of two is a verdict (status $status): $out"
+    # A split scope: <status>|<stamp of part 1, SHA for the sha256 of the diff>|<sed program on a green ledger>. Every outcome is there and a kill, so only the ledger and the stamp can refuse.
+    local mut=$j/mut/pigeon-x want stamp program sha
+    mk_pass "$mut/default.0of2" 'p=CaughtMutant=fail'; mk_pass "$mut/default.1of2" 'q=CaughtMutant=fail'; printf 'p\nq\n' >"$mut.list"; echo diff >"$mut.diff"; sha=$(sha256sum <"$mut.diff" | cut -d' ' -f1)
+    while IFS='|' read -r -u 3 want stamp program; do
+        printf 'mutant\t%s\t0\t1\n' {seed,sweep,pass}-pigeon-x-{0,1}of2 | sed "$program" >"$j/ledger"; echo "run1 $sha 0/2" >"$mut/default.0of2/stamp"; echo "${stamp/SHA/$sha}" >"$mut/default.1of2/stamp"
+        status=0; out=$(cd "$root" && bash -c "$join_script" _ 2 "$j/parts.txt" "$mut.list" run1 "$j/ledger" "$mut"/default.{0,1}of2/mutants.out 2>&1) || status=$?
+        [[ $status -eq $want && ( $want -eq 0 || $out == *"no verdict"* ) ]] || echo "join_script: two parts with the stamp '$stamp' and the ledger '$program' end $status, want $want: $out"
+    done 3<<'PARTS'
+0|run1 SHA 1/2|
+0|run1 SHA 1/2|$a mutant\tpass-pigeon-x-1of2-extra\t4\t1
+2|run1 SHA 1/2|/pass-pigeon-x-1of2/d
+2|run1 SHA 1/2|s/\(pass-pigeon-x-1of2\t\)0/\128/
+2|run1 SHA 1/2|s/\(pass-pigeon-x-1of2\t\)0/\167/
+2|run1 SHA 1/2|$a mutant\tpigeon-x-1of2:evidence\t1\t0
+2|run1 SHA 1/2|s/\(sweep-pigeon-x-0of2\t\)0/\1SKIPPED/
+2|run2 SHA 1/2|
+2|run1 0000 1/2|
+2|run1 SHA 1/3|
+2|run1 SHA 0/2|
+PARTS
+    # removes_node: which scopes leave the node-driving tests out (a package of the node closure, a closure that could not be read).
     local fn
     fn=$(grep -F 'removes_node() {' "$1" | head -1 | sed 's/ # <package>$//')
     [[ -n $fn ]] || { echo "removes_node is not in $1"; return; }
-    removes() { bash -c "$fn; node_closure=\" $1 \"; closure_failed=$2; MUTANTS_JOBS=$3; removes_node $4" >/dev/null 2>&1; } # <closure> <failed> <jobs> <package>
-    removes "pigeon-crypto pigeon-node" 0 1 pigeon-crypto || echo "removes_node: a package of the node closure keeps the node"
-    removes "pigeon-crypto pigeon-node" 0 1 pigeon-sdk && echo "removes_node: a package outside the closure removes the node"
-    removes "pigeon-crypto-extra pigeon-node" 0 1 pigeon-crypto && echo "removes_node: a package that is a prefix of a closure package removes the node"
-    removes "pigeon-crypto pigeon-node" 0 2 pigeon-sdk || echo "removes_node: more than one job keeps the node"
-    removes "pigeon-crypto pigeon-node" 1 1 pigeon-sdk || echo "removes_node: a closure that could not be read keeps the node"
-    status=0; out=$(cd "$root" && bash -c "$join_script" _ 1 "$j/none.txt" "$j/ok/default/list.txt" "$j/absent/mutants.out" 2>&1) || status=$?
+    removes() { bash -c "$fn; node_closure=\" $1 \"; closure_failed=$2; removes_node $3" >/dev/null 2>&1; } # <closure> <failed> <package>
+    removes "pigeon-crypto pigeon-node" 0 pigeon-crypto || echo "removes_node: a package of the node closure keeps the node"
+    removes "pigeon-crypto pigeon-node" 0 pigeon-sdk && echo "removes_node: a package outside the closure removes the node"
+    removes "pigeon-crypto-extra pigeon-node" 0 pigeon-crypto && echo "removes_node: a package that is a prefix of a closure package removes the node"
+    removes "pigeon-crypto pigeon-node" 1 pigeon-sdk || echo "removes_node: a closure that could not be read keeps the node"
+    status=0; out=$(cd "$root" && bash -c "$join_script" _ 1 "$j/none.txt" "$j/ok/default/list.txt" "" "" "$j/absent/mutants.out" 2>&1) || status=$?
     [[ $status -eq 2 ]] || echo "join_script: an unreadable pass folder ends $status, want 2: $out"
     # no_verdict_stop: a stage that ends red with no verdict blocks the later scopes (the reason names it, an earlier reason stays); a green or skipped stage and a code that is a verdict do not.
     fn=$(grep -vE '^[[:space:]]*(#|$)' "$1" | grep -F 'no_verdict_stop() {' | sed 's/ # <stage>.*$//'); [[ -n $fn && $fn != *$'\n'* ]] || { echo "no_verdict_stop is not in the live text of $1 exactly once"; return; }
@@ -1049,17 +983,87 @@ behaviour_problems() { # <justfile>: what the live scripts do wrong
 problems=$(behaviour_problems "$JUSTFILE_UNDER_TEST")
 [[ -z $problems ]] || fail "wiring, behaviour of the live scripts: $problems"
 # shellcheck disable=SC2016 # sed programs, nothing expands
-for program in 's/\$node_closure == \*" \$1 "\*/$node_closure == *"$1"*/' 's/closure_failed -eq 1 ||/closure_failed -eq 9 ||/' 's/\${MUTANTS_JOBS:-1} != 1 || \$node_closure/${MUTANTS_JOBS:-1} == 9 || $node_closure/' 's/case \$status in 0 | 2 | 3) exit 0 ;;/case $status in 0 | 2 | 3 | 4) exit 0 ;;/' 's/case \$status in 0 | 2 | 3) exit 0 ;;/case $status in 0 | 3) exit 0 ;;/' 's/\[\[ \$# -eq \$expected \]\]/[[ $# -ge 0 ]]/' 's/ || join_status=\$?/ || join_status=0/' 's/^        cat "\$survivors"; exit "\$join_status"/        cat "$survivors"; exit 0/' 's/ || " \${\*:3} " == \*" \$2 "\*//' 's/ || \$2 == SKIPPED//' 's/mutants_blocked="\${mutants_blocked:-\$1 ended/mutants_blocked="$1 ended/' 's/\[\[ \$2 == 0 ||/[[ $2 != 9 ||/'; do
-    sed "$program" "$JUSTFILE_UNDER_TEST" >"$work/behaviour.justfile"
-    cmp -s "$JUSTFILE_UNDER_TEST" "$work/behaviour.justfile" && { fail "the behaviour plant '$program' changes nothing"; continue; }
-    [[ -n $(behaviour_problems "$work/behaviour.justfile") ]] || fail "the behaviour plant '$program' passes the live-script check"
-done
+text_plants behaviour_problems "$JUSTFILE_UNDER_TEST" 's/\$node_closure == \*" \$1 "\*/$node_closure == *"$1"*/' 's/closure_failed -eq 1 ||/closure_failed -eq 9 ||/' 's/case \$status in 0 | 2 | 3) exit 0 ;;/case $status in 0 | 2 | 3 | 4) exit 0 ;;/' 's/case \$status in 0 | 2 | 3) exit 0 ;;/case $status in 0 | 3) exit 0 ;;/' 's/\[\[ \$# -eq \$expected \]\]/[[ $# -ge 0 ]]/' 's/ || join_status=\$?/ || join_status=0/' 's/^        cat "\$survivors"; exit "\$join_status"/        cat "$survivors"; exit 0/' 's/ || " \${\*:3} " == \*" \$2 "\*//' 's/ || \$2 == SKIPPED//' 's/mutants_blocked="\${mutants_blocked:-\$1 ended/mutants_blocked="$1 ended/' 's/\[\[ \$2 == 0 ||/[[ $2 != 9 ||/' \
+    's/^\( *no_verdict_stop() {.*\)$/\1\n    no_verdict_stop() { :; }/' 's/verdict" >&2; exit 2; }/verdict" >\&2; exit 1; }/' 's/\[\[ \$finished -eq 1 \]\]/true/' 's/\[\[ \$code == 0 \]\] ||/true ||/' 's/== \*-"\$tag":\* \]\]/== *-"$tag"* ]]/' \
+    's/== "\$run_id \$diff_sha /== *" $diff_sha /' 's/== "\$run_id \$diff_sha /== "$run_id "*" /' 's/ \$k\/\$expected" \]\]/ $k\/"* ]]/' 's/ \$k\/\$expected" \]\]/ "*"\/$expected" ]]/'
+# pool_run <justfile> <package>:<mutants>:<starts>:<ok|exit|kill|daemon>...: the live text that plans the parts and runs the scopes beside each other (from `scopes_parallel=` to the end part of the recipe), in this bash, with a
+# stub `run_scope` (`join_scope`, `split_inputs`; the verdict of a scope `exit` exits 2 too): it ends once the log holds <starts> start lines (5 s at most), and then returns, exits 2 or, once a red row is written, kills itself. `record` returns when every running scope is dead, so the killed one always ends between two waits.
+pool_run() {
+    local justfile=$1; shift
+    rm -rf "$work/pool"; mkdir -p "$work/pool/target"
+    { echo "source $here/mutants-scope.sh"; cat <<'EOF'; sed -n '/^    declare -A scope_parts=/,/^    done$/p; /^    scopes_parallel=/,/^    # --- the end: /p' "$justfile"; } >"$work/pool/script"
+set -uo pipefail
+cd "$1" || exit 1; shift
+target=$PWD/target mutants_blocked="" last_code=0 plan_scopes=(); declare -A has_daemon=() mutant_count=() starts=() how=()
+for row; do IFS=: read -r name count at end <<<"$row"; plan_scopes+=("$name $name"); mutant_count[$name]=$count starts[$name]=$at how[$name]=$end; [[ $end != daemon ]] || has_daemon[$name]=1; done
+log() { printf '%s\n' "$*" >>log; }
+say() { :; }; clean() { :; }; no_verdict_stop() { :; }; die() { log "die $*"; exit 2; }
+run_stage() { log "stage $2"; }; record() { local p; log "red $2"; for p in "${!running[@]}"; do while kill -0 "$p" 2>/dev/null; do sleep 0.05; done; done; sleep 0.1; }
+run_scope() {
+    log "start $1${5:+-$5} in ${3##*/} share $4"
+    for ((n = 0; n < 100; n++)); do [[ $(grep -c '^start' log) -lt ${starts[$1]} ]] || break; sleep 0.05; done
+    sleep 0.2; log "end $1${5:+-$5}"
+    case ${how[$1]} in exit) exit 2 ;; kill) for ((n = 0; n < 100; n++)); do ! grep -q '^red' log || break; sleep 0.05; done; kill -KILL "$BASHPID" ;; esac
+}
+split_inputs() { log "inputs $1"; }; join_scope() { log "join $*"; [[ ${how[$1]} != exit ]] || exit 2; }
+trap 'echo "$units_total" >units' EXIT
+EOF
+    timeout 60 bash "$work/pool/script" "$work/pool" "$@" >"$work/pool/out" 2>&1 || true
+}
+pool_problems() { # <justfile>: what the live pool does wrong
+    local log=$work/pool/log got
+    # Five scopes, two of them with the same count: b ends first and the slot it frees goes to e while c and d still run.
+    pool_run "$1" a:10:5:ok b:50:3:ok c:30:4:ok d:40:4:ok e:30:5:ok
+    got=$(awk '$1 == "start" { if (++n > max) max = n } $1 == "end" { n-- } END { print max + 0 }' "$log")
+    [[ $got -eq 3 ]] || echo "pool: $got of five scopes ran at once, want 3"
+    got=$(sed -n 's/^start \(.\) .*/\1/p' "$log"); got="$(head -n 3 <<<"$got" | sort | tr -d '\n') $(tail -n +4 <<<"$got" | tr -d '\n')"
+    [[ $got == "bcd ea" ]] || echo "pool: the scopes start as '$got', want the largest three (bcd), then e, then a"
+    [[ $(grep -c ' share 3$' "$log") -eq 5 ]] || echo "pool: a scope of five does not get a third of the threads: $(grep '^start' "$log" | paste -sd';')"
+    [[ $(grep -nm1 '^start e' "$log" | cut -d: -f1) -lt $(grep -nm1 '^end [cd]' "$log" | cut -d: -f1) ]] || echo "pool: a free slot waits for the other scopes"
+    [[ $(tail -n 1 "$log") == "stage tmp-tests-after" ]] && ! grep -q '^red' "$log" || echo "pool: five green scopes end as '$(tail -n 1 "$log")' or with a red row"
+    # Two scopes that die: one exits 2, one is killed while the row of the other is written, so it has ended before the next wait.
+    pool_run "$1" a:10:2:exit b:50:2:kill
+    [[ $(grep '^red' "$log" | sort | paste -sd' ') == "red a:process red b:process" ]] || echo "pool: an exit 2 and a kill are not a red row each: $(paste -sd';' "$log")"
+    [[ $(grep -c ' share 2$' "$log") -eq 2 && $(tail -n 1 "$log") == "stage tmp-tests-after" ]] || echo "pool: two scopes do not share by two, or the stage after them does not come last: $(paste -sd';' "$log")"
+    # One scope of 450 mutants alone in the diff runs as three parts beside each other, each in a folder of its own: its inputs once before them, one verdict after them, then the last stage.
+    pool_run "$1" a:450:3:ok; got="$(grep '^start' "$log" | sort | paste -sd';') $(grep -v '^start\|^end' "$log" | paste -sd';') $(sed -n '3,5p' "$log" | cut -c1-9 | sort | paste -sd';')"
+    [[ $got == "start a-0/3 in mut-a-0of3 share 3;start a-1/3 in mut-a-1of3 share 3;start a-2/3 in mut-a-2of3 share 3 stage tmp-tests-before;inputs a;join a split 3;stage tmp-tests-after start a-0;start a-1;start a-2" ]] || echo "pool: one long scope does not run in three parts: $(paste -sd';' "$log")"
+    # Parts that die are a red row each, a verdict that dies one for its package; the next scope still gets its verdict. A daemon scope stays whole and runs alone, a named package stays whole: 6 units for the disk floor.
+    pool_run "$1" a:250:3:exit b:248:4:ok d:900:5:daemon pigeon-cli:900:3:ok
+    got="$(grep '^red\|^join' "$log" | LC_ALL=C sort | paste -sd';') $(grep '^start [dp]' "$log" | sort | paste -sd';') $(<"$work/pool/units") units"
+    [[ $got == "join a split 2;join b split 2;red a-0of2:process;red a-1of2:process;red a:process start d in target share 0;start pigeon-cli in mut-pigeon-cli share 3 6 units" ]] || echo "pool: parts that die, a daemon scope or a named package: $got"
+}
+problems=$(pool_problems "$JUSTFILE_UNDER_TEST")
+[[ -z $problems ]] || fail "wiring, the live pool: $problems"
+# In turn: four at once, no order by count, the exit code of a scope dropped, no reap after the last start, no wait for a known pid, a share computed again for a late scope.
+# shellcheck disable=SC2016 # sed programs, nothing expands
+text_plants pool_problems "$JUSTFILE_UNDER_TEST" 's/^    scopes_parallel=3/    scopes_parallel=4/' 's/ | LC_ALL=C sort -k1,1nr -k2 | / | /' 's/ "\${!running\[@\]}" || code=\$?/ "${!running[@]}" || true/' '/^ *while \[\[ \${#running\[@\]} -gt 0 \]\]; do reap_scope; done$/d' \
+    's/^\( *\)if \[\[ -z \${pid:-} \]\]; then .*$/\1[[ -n ${pid:-} ]] || { running=(); return; }/' 's/^\( *\)run_scope .* "\$beside" "\$part" &.*$/\1n=$((${n:-0} + 1)); [[ $n -le 3 ]] || beside=2\n&/' \
+    '/^ *if \[\[ -z \${has_daemon\[\$package\]:-} \]\]; then scope_parts/s/if .*; then \(.*\); fi$/\1/' '/has_daemon\[\$package\]:-} \]\]; then alone/s/if .*; then .*$/if false; then :/' 's/\${#together\[@\]} -lt 2 /${#plan_scopes[@]} -lt 2 /' 's/; do split_inputs .*; done$/; do :; done/' 's/; do (join_scope "\$package" split .*; done$/; do :; done/' \
+    's/(join_scope "\$package" split \(.*\)) || record .*; done$/join_scope "$package" split \1; done/' 's/\(split "\${scope_parts\[\$package\]}")\) || record mutant "\$package:process" 1 0/\1/' 's/^\( *tag=\$package\)\${part:+.*$/\1/'
 # --- part 4: the live recipe `mutants` run with stubbed tools: what the pass hands to cargo-mutants, and what its status and the files of the pass directory decide ---
 # The recipe text is cut out of the justfile and rendered (its `{{ }}` expressions, the tool path, /target, /tmp-tests and the cgroup file are replaced by folders of this
 # self-test); cargo, just and cargo-mutants are stubs that log their arguments and environment. The statuses are those of docs/dev.md, "Group-run mutants": 0, 2, 3 pass
 # through, 4 the unmutated baseline fails, 28 files that stay in the pass directory after a green cargo-mutants or a rise of the OOM-kill counter, 65 no mutant, 67 a changed node.
 stub=$work/stub
 mkdir -p "$stub/bin"
+# compile_fail_problems <root>: the pass leaves the binaries `*_ui` out, so the files that use trybuild must be exactly the test binaries of that name, no other target or package may end so, and such a file includes no module (it could hold another kind of test).
+compile_fail_problems() {
+    local uses named
+    uses=$(cd "$1" && grep -rl --include='*.rs' 'trybuild::' crates apps | LC_ALL=C sort) || true
+    named=$(cd "$1" && { find crates apps -regextype posix-extended -regex '[^/]+/[^/]+/(tests|src/bin)/[^/]*_ui(\.rs|/main\.rs)'; grep -rlE --include=Cargo.toml '^name = "[^"]*[-_]ui"' crates apps || true; } | LC_ALL=C sort)
+    [[ -n $uses && $uses == "$named" ]] || echo "the files that use trybuild (<) are not the test binaries named _ui (>): $(diff <(echo "$uses") <(echo "$named"))"
+    ! (cd "$1" && xargs -r grep -HnE '^[[:space:]]*(pub(\([a-z ]+\))? )?mod |include!' <<<"$uses") || echo "a compile-fail binary includes a module or a file"
+}
+problems=$(compile_fail_problems "$root")
+[[ -z $problems ]] || fail "compile-fail tests: $problems"
+# The control: one good binary, then beside it a trybuild binary of another name, a `_ui` binary without trybuild, trybuild in a unit test, a program and a package named `_ui`, and a good file that includes a module.
+mkdir -p "$work/names/apps" "$work/names/crates/a/tests"; echo 'trybuild::TestCases::new();' >"$work/names/crates/a/tests/x_ui.rs"
+[[ -z $(compile_fail_problems "$work/names") ]] || fail "one trybuild binary named _ui is refused"
+for row in 'tests/cases.rs trybuild::' 'tests/y_ui.rs none' 'src/lib.rs trybuild::' 'src/bin/z_ui.rs none' 'Cargo.toml name = "b-ui"' 'tests/y_ui.rs mod other; // trybuild::'; do
+    rm -rf "$work/names/crates/b"; mkdir -p "$work/names/crates/b/tests" "$work/names/crates/b/src/bin"; echo "${row#* }" >"$work/names/crates/b/${row%% *}"
+    [[ -n $(compile_fail_problems "$work/names") ]] || fail "the compile-fail check passes with '$row'"
+done
 cat >"$stub/bin/cargo" <<'EOF'
 #!/usr/bin/env bash
 case $1 in
@@ -1084,7 +1088,7 @@ esac
 EOF
 cat >"$stub/bin/cargo-mutants" <<'EOF'
 #!/usr/bin/env bash
-if [[ " $* " == *" --list "* ]]; then for ((i = 0; i < ${STUB_COUNT:-3}; i++)); do echo "mutant $i"; done; exit 0; fi
+if [[ " $* " == *" --list "* ]]; then echo "$*" >>"$STUB_CALLS.list"; for ((i = 0; i < ${STUB_COUNT:-3}; i++)); do echo "mutant $i"; done; exit 0; fi
 { printf 'cargo-mutants'; printf ' %s' "$@"; printf '\n'; echo "env TMPDIR=${TMPDIR-unset} CARGO_INCREMENTAL=${CARGO_INCREMENTAL-unset}"; echo "tmpdir at start: $(ls -A "${TMPDIR:-/nonexistent}" 2>/dev/null | tr '\n' ' ')"; } >>"$STUB_CALLS"
 if [[ -z ${STUB_NO_OUT:-} ]]; then
     out=""; while [[ $# -gt 0 ]]; do [[ $1 != --output ]] || out=$2; shift; done
@@ -1098,8 +1102,10 @@ if [[ -z ${STUB_NO_OUT:-} ]]; then
     full) log="${head}No space left on device (os error 28)"; summary=Unviable ;;
     *) log="${head}${STUB_LINE- FAIL [   0.1s] t::a}"; summary=CaughtMutant ;;
     esac
-    printf '%s\n' "$log" >"$out/mutants.out/log/m0.log"
-    printf '{"outcomes":[{"scenario":{"Mutant":{"name":"m"}},"summary":"%s","log_path":"log/m0.log"}]}' "$summary" >"$out/mutants.out/outcomes.json"
+    for ((i = 0; i < ${STUB_COUNT:-3} - ${STUB_SHORT:-0}; i++)); do
+        printf '%s\n' "$log" >"$out/mutants.out/log/m$i.log"
+        printf '%s{"scenario":{"Mutant":{"name":"mutant %d"}},"summary":"%s","log_path":"log/m%d.log"}' "${rows:+,}" "$i" "$summary" "$i"; rows=1
+    done | { printf '{"outcomes":['; cat; printf ']}'; } >"$out/mutants.out/outcomes.json"
 fi
 case ${STUB_OOM:-} in rise) printf 'oom_kill 8\n' >"$STUB_MEMEVENTS" ;; gone) rm -f "$STUB_MEMEVENTS" ;; esac
 [[ -z ${STUB_LEAK:-} ]] || head -c 4096 /dev/zero >"$TMPDIR/leak.bin"
@@ -1134,19 +1140,29 @@ if "{{" in text:
 sys.stdout.write(text + "\n")
 PY
 }
-# stub_run <recipe file> <package> <NAME=value>...: one run of the recipe in the repository root; output in $stub/out, status in $stub/status, the stubs' calls in $stub/calls (NO_TMPFS=1: no tmpfs folder; MODE=daemon).
+# stub_run <recipe file> <package> <NAME=value>...: one run of the recipe in the repository root; output in $stub/out, status in $stub/status, the stubs' calls in $stub/calls (NO_TMPFS=1: no tmpfs folder; MODE=daemon;
+# OLD_CLEAN=1: the earlier pass of `iterate` holds kills only; DEFAULT=<kill|miss|nocompile|unviable|signal>,...: the finished default pass of run1 on this diff, one mutant per word; STAMP=<text>: its stamp file instead, none: no stamp; KEEP=1: the files of the run before stay).
 stub_run() {
-    local recipe=$1 package=$2 status=0 mode=default option="" assignment; shift 2
-    for assignment in "$@"; do [[ $assignment != MODE=* ]] || mode=${assignment#MODE=}; [[ $assignment != OPTION=* ]] || option=${assignment#OPTION=}; done
+    local recipe=$1 package=$2 status=0 mode=default option="" assignment default="" stamp="" kind rows=() old=() n=0; shift 2
+    local -A row=([kill]=CaughtMutant=built [miss]=MissedMutant=none [nocompile]=CaughtMutant=fail [unviable]=Unviable=none [signal]=Unviable=sigkill)
+    for assignment in "$@"; do
+        [[ $assignment != MODE=* ]] || mode=${assignment#MODE=}; [[ $assignment != OPTION=* ]] || option=${assignment#OPTION=}
+        [[ $assignment != DEFAULT=* ]] || default=${assignment#DEFAULT=}; [[ $assignment != STAMP=* ]] || stamp=${assignment#STAMP=}
+    done
     chmod -R u+w "$stub/tmp-tests" "$stub/target" 2>/dev/null || true
-    rm -rf "$stub/target" "$stub/tmp-tests" "$stub/calls"
+    rm -f "$stub/calls" "$stub/calls.list"; [[ " $* " == *" KEEP=1 "* ]] || rm -rf "$stub/target" "$stub/tmp-tests"
     mkdir -p "$stub/target/mut" "$stub/tmp-tests"
     [[ " $* " != *" NO_TMPFS=1 "* ]] || rmdir "$stub/tmp-tests"
     # STALE=1: a file and a dotfile of a killed earlier pass are in the test mount; UNREMOVABLE=1: so is a folder that cannot be emptied (mode 0500 with a file in it).
     [[ " $* " != *" STALE=1 "* ]] || { head -c 4096 /dev/zero >"$stub/tmp-tests/stale.bin" && head -c 4096 /dev/zero >"$stub/tmp-tests/.hidden-stale"; }
     [[ " $* " != *" UNREMOVABLE=1 "* ]] || { mkdir -p "$stub/tmp-tests/locked" && : >"$stub/tmp-tests/locked/file" && chmod 0500 "$stub/tmp-tests/locked"; }
     printf -- '--- a/crates/%s/src/kdf.rs\n+++ b/crates/%s/src/kdf.rs\n@@ -1 +1 @@\n+fn f() {}\n' "${package#pigeon-}" "${package#pigeon-}" >"$stub/target/mut/$package.diff"
-    if [[ $option == iterate ]]; then env STUB_CALLS=/dev/null "$@" "$stub/bin/cargo-mutants" mutants --output "$stub/target/mut/$package/$mode" || true; fi
+    if [[ -n $default ]]; then
+        for kind in ${default//,/ }; do rows+=("mutant $n=${row[$kind]}"); n=$((n + 1)); done
+        mk_pass "$stub/target/mut/$package/default" "${rows[@]}"; printf 'mutant %s\n' $(seq 0 $((n - 1))) >"$stub/target/mut/$package.list"
+        [[ $stamp == none ]] || printf '%s\n' "${stamp:-run1 $(sha256sum <"$stub/target/mut/$package.diff" | cut -d' ' -f1)}" >"$stub/target/mut/$package/default/stamp"
+    fi
+    if [[ $option == iterate ]]; then [[ " $* " == *" OLD_CLEAN=1 "* ]] || old=("$@"); env STUB_CALLS=/dev/null "${old[@]}" "$stub/bin/cargo-mutants" mutants --output "$stub/target/mut/$package/$mode" || true; fi
     # The cgroup file holds oom_kill 7 among lines that must not count; NO_COUNTER=1: no counter, NO_CGROUP=1: no file.
     printf 'oom 0\nx_oom_kill 5\noom_kill 7\noom_group_kill 3\n' >"$stub/memory.events"
     [[ " $* " != *" NO_COUNTER=1 "* ]] || printf 'oom 0\noom_group_kill 3\n' >"$stub/memory.events"
@@ -1170,7 +1186,8 @@ expect_stub() {
     done
 }
 recipe_problems() { # <rendered recipe>: what a run of the recipe does wrong
-    local r=$1 dir=$stub/tmp-tests prio=$stub/target/mut/pigeon-crypto/default/priority.toml cm line assignment
+    local r=$1 assignments dir=$stub/tmp-tests prio=$stub/target/mut/pigeon-crypto/default/priority.toml cm line assignment kind text
+    local -A owner=([none]=STUB_LINE= [hung]=$'STUB_LINE= TIMEOUT [  20s] t::b\n FAIL [  0.1s] t::a' [stale]=STUB_COMP= [full]=STUB_SIGNAL=full [short]=STUB_SHORT=1)
     # A pass: the mutated package only (no test package, no timeout flag, no recipe baseline), the copy without .git, the order and node-set filter after the `--` (as for the baseline of cargo-mutants), TMPDIR, the priority file.
     stub_run "$r" pigeon-crypto
     expect_stub "a pass" 0 "mutants: before cargo-mutants:" "mutants: after cargo-mutants:" "--package pigeon-crypto" "--copy-vcs=false" "--tool-config-file pigeon-mutants:$prio" \
@@ -1178,15 +1195,59 @@ recipe_problems() { # <rendered recipe>: what a run of the recipe does wrong
     [[ -s $prio ]] || echo "recipe, a pass: the priority file is not in the pass output folder ($prio)"
     [[ -d $dir && -z $(ls -A "$dir") ]] || echo "recipe, a pass: $dir is gone or not empty after the run"
     cm=$(grep -m1 '^cargo-mutants' "$stub/calls" || true)
-    [[ $cm == *" -- -E not ("*") --tool-config-file pigeon-mutants:$prio --no-tests=fail --fail-fast" ]] || echo "recipe, a pass: the cargo-mutants call is '$cm'"
+    [[ $cm == "cargo-mutants mutants --config tools/dev/mutants.toml --in-diff $stub/target/mut/pigeon-crypto.diff --package pigeon-crypto --test-tool nextest -j 1 --copy-target=false --copy-vcs=false --output $stub/target/mut/pigeon-crypto/default -- -E not (binary(/_ui$/) | "*") --tool-config-file pigeon-mutants:$prio --no-tests=fail --fail-fast" ]] || echo "recipe, a pass: the cargo-mutants call is '$cm'"
     stub_run "$r" pigeon-crypto OPTION=iterate
     expect_stub "the iterate option" 0 "--iterate --output" "mutants: iterate: on"; [[ $(grep -m1 '^cargo-mutants' "$stub/calls" | sed 's/ --iterate//') == "$cm" ]] || echo "recipe, iterate: the call differs from a pass by more than --iterate"
-    stub_run "$r" pigeon-crypto OPTION=bogus; expect_stub "an unknown third argument" 2 "'list' or 'iterate'" "!cargo-mutants mutants"
-    for assignment in STUB_SIGNAL=cargo STUB_LINE= STUB_LINE=$' FAIL [  0.1s] t::a\n TIMEOUT [  20s] t::b' STUB_SIGNAL=full STUB_COMP= STUB_NO_OUT=1; do stub_run "$r" pigeon-crypto OPTION=iterate "$assignment"; expect_stub "iterate after $assignment" 2 "run the full scope" "!cargo-mutants mutants"; done
+    stub_run "$r" pigeon-crypto OPTION=bogus; expect_stub "an unknown third argument" 2 "'iterate' or 'survivors'" "!cargo-mutants mutants"
+    # The daemon pass of a gate run tests the survivors of the default pass of the same run on the same diff and nothing else (`MS_SURVIVORS=1 ms_join`); a stamp of another run or diff, none, or an unviable row ended by a signal is exit 2, no call.
+    stub_run "$r" pigeon-crypto MUTANTS_RUN_ID=run1; expect_stub "a default pass stamps its run and diff" 0 "!--iterate"
+    [[ -f $stub/target/mut/pigeon-crypto/default/stamp && $(<"$stub/target/mut/pigeon-crypto/default/stamp") == "run1 $(sha256sum <"$stub/target/mut/pigeon-crypto.diff" | cut -d' ' -f1)" ]] || echo "recipe, a default pass: its stamp is not the run and the sha256 of the diff"
+    survivors=(MODE=daemon MUTANTS_RUN_IGNORED=only OPTION=survivors MUTANTS_RUN_ID=run1)
+    stub_run "$r" pigeon-crypto "${survivors[@]}" DEFAULT=kill,miss,nocompile,unviable
+    expect_stub "a daemon pass of the survivors" 0 "mutants: daemon pass: 2 survivors" "--iterate --output $stub/target/mut/pigeon-crypto/daemon" "--no-tests=fail --fail-fast --run-ignored only" "!--max-fail"
+    [[ $(<"$stub/target/mut/pigeon-crypto/daemon/mutants.out/caught.txt") == $'mutant 0\nmutant 3' ]] || echo "recipe, a daemon pass of the survivors: the mutants it skips are not the killed and the unviable one"
+    stub_run "$r" pigeon-crypto "${survivors[@]}" DEFAULT=kill,kill,unviable
+    expect_stub "a default pass that killed every mutant" 0 "daemon pass skipped" "!cargo-mutants mutants"; [[ -e $stub/target/mut/pigeon-crypto/daemon/skipped ]] || echo "recipe, a skipped daemon pass: no skipped file"
+    for assignment in "STAMP=run1 $(printf x | sha256sum | cut -d' ' -f1)" MUTANTS_RUN_ID=run2 STAMP=none; do stub_run "$r" pigeon-crypto "${survivors[@]}" DEFAULT=kill,miss "$assignment"; expect_stub "a default pass of another diff or run, or with no stamp ($assignment)" 2 "not written by this run on this diff" "!cargo-mutants mutants"; done
+    for assignment in MUTANTS_RUN_ID= MODE=default; do stub_run "$r" pigeon-crypto "${survivors[@]}" DEFAULT=kill,miss "$assignment"; expect_stub "survivors outside the daemon pass of a gate run ($assignment)" 2 "survivors is the daemon pass of a gate run" "!cargo-mutants mutants"; done
+    stub_run "$r" pigeon-crypto "${survivors[@]}" DEFAULT=kill,signal; expect_stub "a default pass with a build that a signal ended" 2 "a signal ended" "!cargo-mutants mutants"
+    for assignment in STUB_SIGNAL=cargo STUB_LINE= STUB_LINE=$' TIMEOUT [  20s] t::b\n FAIL [  0.1s] t::a' STUB_SIGNAL=full STUB_COMP= STUB_NO_OUT=1; do stub_run "$r" pigeon-crypto OPTION=iterate "$assignment"; expect_stub "iterate after $assignment" 2 "run the full scope" "!cargo-mutants mutants"; done
+    # The owner's call (no run id) ends with the verdict of the gate on its new folder, whatever the earlier folder of `iterate` held; with a run id the status of cargo-mutants stays.
+    while IFS='|' read -r -u 3 line assignment kind text; do
+        stub_run "$r" pigeon-crypto OLD_CLEAN=1 "$assignment" "${owner[$kind]}"
+        expect_stub "the owner's check ($assignment $kind)" "$line" "cargo-mutants mutants" "!run the full scope" "$text"
+    done 3<<'OWNER'
+2|OPTION=|none|mutant 0: default=caught with no FAIL line
+2|OPTION=|hung|mutant 2: default=caught with a TIMEOUT line
+2|OPTION=iterate|none|no FAIL: ['log/m0.log'
+2|OPTION=iterate|hung|TIMEOUT: ['log/m0.log'
+2|OPTION=iterate|stale|/log/m0.log
+28|OPTION=|full|DISK-FULL
+28|OPTION=iterate|full|DISK-FULL
+1|OPTION=|short|: lost: mutant 2
+1|STUB_CM_EXIT=3|short|: lost: mutant 2
+OWNER
+    for kind in "${!owner[@]}"; do stub_run "$r" pigeon-crypto MUTANTS_RUN_ID=run1 "${owner[$kind]}"; expect_stub "the same rows with a run id ($kind)" 0 "cargo-mutants mutants"; done
     stub_run "$r" pigeon-crypto CARGO_INCREMENTAL=0; expect_stub "CARGO_INCREMENTAL=0 in the environment (every pass builds incrementally)" 0 "CARGO_INCREMENTAL=1" "!CARGO_INCREMENTAL=0"
     # Scopes beside each other share the test mount: with MUTANTS_TMP_SHARED=1 the recipe keeps TMPDIR=/tmp-tests but neither empties it nor counts its bytes (the gate run does, once); any other value is refused.
     stub_run "$r" pigeon-crypto MUTANTS_TMP_SHARED=1 STALE=1; expect_stub "a shared test mount" 0 "tmpdir at start: .hidden-stale stale.bin" "env TMPDIR=$dir" "!bytes in the files of" "!DISK-FULL-RISK"; [[ -e $dir/stale.bin ]] || echo "recipe, a shared test mount: the recipe emptied it"
     stub_run "$r" pigeon-crypto MUTANTS_TMP_SHARED=2; expect_stub "MUTANTS_TMP_SHARED=2" 2 "MUTANTS_TMP_SHARED is empty or 1" "!cargo-mutants mutants"
+    # A list for the daemon pass needs no setting of that pass: it ends before the checks of the test set.
+    stub_run "$r" pigeon-crypto MODE=daemon OPTION=list; expect_stub "a daemon list without MUTANTS_RUN_IGNORED" 0 "mutants: 3 mutants listed" "!cargo-mutants mutants"
+    # A part of a split scope: the call of a pass plus `--shard`, a folder and a stamp of its own; it reads the full list, never writes it and never calls for one.
+    local part=(MUTANTS_RUN_ID=run1 MUTANTS_TMP_SHARED=1 KEEP=1 STALE=1) mut=$stub/target/mut/pigeon-crypto k
+    stub_run "$r" pigeon-crypto OPTION=list; cp "$mut.list" "$stub/full.list"
+    for k in 0 1; do
+        stub_run "$r" pigeon-crypto "${part[@]}" MUTANTS_SHARD=$k/2; expect_stub "part $k/2" 0 "--shard $k/2 --output $mut/default.${k}of2 " "mutants: 3 mutants in scope, this pass runs part $k/2"
+        [[ $(grep -s '^cargo-mutants' "$stub/calls" | sed "s# --shard $k/2##; s#/default\.${k}of2#/default#g") == "$cm" && ! -e $stub/calls.list && $(cat "$mut/default.${k}of2/stamp" 2>&1) == "run1 $(sha256sum <"$mut.diff" | cut -d' ' -f1) $k/2" ]] \
+            || echo "recipe, part $k/2: the call is not the one of a pass with --shard, a list was made or the stamp is wrong"
+    done
+    cmp -s "$mut.list" "$stub/full.list" && [[ -e $mut/default.0of2/mutants.out && -e $mut/default.1of2/mutants.out ]] || echo "recipe, two parts: the full list changed or a part removed the folder of the other"
+    for line in 2/2 0/4 x "0/2 MODE=daemon MUTANTS_RUN_IGNORED=only" "0/2 OPTION=iterate" "0/2 OPTION=list" "0/2 MUTANTS_RUN_ID=" "0/2 MUTANTS_TMP_SHARED="; do
+        read -r -a assignments <<<"MUTANTS_SHARD=$line"; stub_run "$r" pigeon-crypto "${part[@]}" "${assignments[@]}"
+        expect_stub "a refused part ($line)" 2 "MUTANTS_SHARD is k/n" "!cargo-mutants mutants"; [[ -e $dir/stale.bin && ! -e $stub/calls.list ]] || echo "recipe, a refused part ($line): a list was made or the test mount was emptied"
+    done
+    rm "$mut.list"; stub_run "$r" pigeon-crypto "${part[@]}" MUTANTS_SHARD=0/2; expect_stub "a part without the full list" 2 "writes the full list before the first part" "!cargo-mutants mutants"
     # The OOM killer: a rise of the oom_kill counter over the pass is exit 28 whatever the status of cargo-mutants; a counter that cannot be read, before or after, is no pass.
     stub_run "$r" pigeon-crypto STUB_OOM=rise; expect_stub "an OOM kill during the pass" 28 "OOM-KILL: oom_kill rose from 7 to 8"
     stub_run "$r" pigeon-crypto STUB_OOM=rise STUB_CM_EXIT=4; expect_stub "an OOM kill beside a failed baseline" 28 "OOM-KILL"
@@ -1194,7 +1255,7 @@ recipe_problems() { # <rendered recipe>: what a run of the recipe does wrong
     for assignment in NO_CGROUP=1 NO_COUNTER=1; do stub_run "$r" pigeon-crypto "$assignment"; expect_stub "no OOM-kill counter before the pass ($assignment)" 28 "OOM-kill counter of the cgroup cannot be read" "!cargo-mutants mutants"; done
     # The daemon pass: the same rule (the mutated package only), the daemon filter without the node set, the ignored tests.
     stub_run "$r" pigeon-crypto MODE=daemon MUTANTS_RUN_IGNORED=only
-    expect_stub "a daemon pass" 0 "--package pigeon-crypto" "!--test-package" "!--test-workspace" "--no-tests=fail --fail-fast --run-ignored only" "env TMPDIR=$stub/tmp-tests"
+    expect_stub "a daemon pass" 0 ") & not (binary(/_ui\$/) | " "--package pigeon-crypto" "!--test-package" "!--test-workspace" "--no-tests=fail --fail-fast --run-ignored only" "env TMPDIR=$stub/tmp-tests"
     # Statuses of cargo-mutants pass through (4 is its own baseline failing in the copy, before a mutant runs); a scope of 0 mutants is 65 and runs no cargo-mutants.
     stub_run "$r" pigeon-crypto STUB_COUNT=0
     expect_stub "a scope of 0 mutants" 65 "NO-MUTANTS" "!--fail-fast"
@@ -1221,35 +1282,27 @@ recipe_problems() { # <rendered recipe>: what a run of the recipe does wrong
     done
     stub_run "$r" pigeon-crypto STUB_LOCK=1
     expect_stub "an empty lock file made by cargo-mutants (tests keep such files by design)" 0 "!DISK-FULL-RISK"
-    # A set CARGO_MUTANTS_* variable and more than one job on the tmpfs copy are refused before any tool runs; without the tmpfs the run has no TMPDIR.
-    stub_run "$r" pigeon-crypto CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT=1
-    expect_stub "a CARGO_MUTANTS_ variable" 2 "CARGO_MUTANTS_" "!cargo-mutants mutants"
-    stub_run "$r" pigeon-crypto MUTANTS_JOBS=2
-    expect_stub "two jobs on the tmpfs" 2 "MUTANTS_JOBS above 1" "!cargo-mutants mutants"
-    stub_run "$r" pigeon-crypto MUTANTS_JOBS=2 NO_TMPFS=1
-    expect_stub "two jobs without the tmpfs" 0 "env TMPDIR=unset" "!bytes free"
+    # A set CARGO_MUTANTS_* variable is refused before any tool runs, the one that would run several jobs included; without the tmpfs the run has no TMPDIR.
+    for assignment in CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT=1 CARGO_MUTANTS_JOBS=2; do stub_run "$r" pigeon-crypto "$assignment"; expect_stub "$assignment" 2 "a CARGO_MUTANTS_* variable is set" "!cargo-mutants mutants"; done
+    stub_run "$r" pigeon-crypto NO_TMPFS=1
+    expect_stub "a pass without the tmpfs" 0 "env TMPDIR=unset" "!bytes free"
     # A mutant build that a signal ended is Unviable for cargo-mutants (cargo exits 101): no verdict, exit 28, whatever its finished status and in the daemon pass too; a compile error, a kill and a failed baseline stay as they were; unreadable outcomes are exit 1.
-    stub_run "$r" pigeon-crypto STUB_SIGNAL=cargo
-    expect_stub "a mutant build ended by a signal" 28 "SIGNAL-DEATH" "log/m0.log"
-    stub_run "$r" pigeon-crypto STUB_SIGNAL=link
-    expect_stub "a mutant link ended by a signal" 28 "SIGNAL-DEATH" "log/m0.log"
-    for line in 2 3; do
-        stub_run "$r" pigeon-crypto STUB_SIGNAL=cargo STUB_CM_EXIT=$line
-        expect_stub "a signal death beside cargo-mutants status $line" 28 "SIGNAL-DEATH"
+    for line in STUB_SIGNAL=cargo STUB_SIGNAL=link "STUB_SIGNAL=cargo STUB_CM_EXIT=2" "STUB_SIGNAL=cargo STUB_CM_EXIT=3" "STUB_SIGNAL=cargo MODE=daemon MUTANTS_RUN_IGNORED=only"; do
+        read -r -a assignments <<<"$line"; stub_run "$r" pigeon-crypto "${assignments[@]}"
+        expect_stub "a mutant build ended by a signal ($line)" 28 "SIGNAL-DEATH" "log/m0.log"
     done
-    stub_run "$r" pigeon-crypto MODE=daemon MUTANTS_RUN_IGNORED=only STUB_SIGNAL=cargo
-    expect_stub "a signal death in the daemon pass" 28 "SIGNAL-DEATH"
     stub_run "$r" pigeon-crypto STUB_SIGNAL=cargo STUB_CM_EXIT=4
     expect_stub "a failed baseline keeps its status" 4 "!SIGNAL-DEATH"
     stub_run "$r" pigeon-crypto STUB_SIGNAL=compile
     expect_stub "an unviable mutant that does not compile" 0 "!SIGNAL-DEATH"
     stub_run "$r" pigeon-crypto STUB_SIGNAL=caught
     expect_stub "a kill whose test output names a signal" 0 "!SIGNAL-DEATH"
-    stub_run "$r" pigeon-crypto STUB_NO_OUT=1
-    expect_stub "no outcomes after a finished cargo-mutants" 1 "cannot read the outcomes"
-    # A scope that keeps the prebuilt node proves it unchanged before and after cargo-mutants (67 above every other status) and removes no node-driving test.
+    for assignment in OPTION= MUTANTS_RUN_ID=run1; do
+        stub_run "$r" pigeon-crypto STUB_NO_OUT=1 "$assignment"; expect_stub "no outcomes after a finished cargo-mutants ($assignment)" 1 "cannot read the outcomes"
+    done
+    # A scope that keeps the prebuilt node proves it unchanged before and after cargo-mutants (67 above every other status) and leaves out the compile-fail tests only.
     stub_run "$r" pigeon-store
-    expect_stub "a scope that keeps the node" 0 "unchanged after the node step" "unchanged after cargo-mutants" "!-E not ("
+    expect_stub "a scope that keeps the node" 0 "unchanged after the node step" "unchanged after cargo-mutants" "-- -E not (binary(/_ui\$/)) --tool-config-file" "compile-fail tests left out: "
     stub_run "$r" pigeon-store STUB_NODE=1 STUB_CM_EXIT=2
     expect_stub "a node changed by cargo-mutants" 67 "PREBUILT-CHANGED"
 }
@@ -1258,41 +1311,23 @@ problems=$(recipe_problems "$stub/recipe.sh")
 [[ -z $problems ]] || fail "recipe mutants with stubbed tools: $problems"
 # One change of the recipe at a time (the rule it breaks is named): every one must make a row above red.
 # shellcheck disable=SC2016 # sed programs, nothing expands
-for program in 's/== "logs without a Compiling line: "\$'"'"'\\n/== *$'"'"'\\n/' '/^ *\[\[ \$evidence == /d' '/^ *dead=\$(ms_signal_deaths /d' 's/"\$previous") || fail "cannot read/"$previous") || echo "cannot read/' 's/ "\${iterate\[@\]}"//' 's/\[\[ \$option != iterate \]\] ||/true ||/' 's/ --no-tests=fail --fail-fast/ --fail-fast/' 's/ "\${order_args\[@\]}" --no-tests=fail/ --no-tests=fail/' 's/ --copy-vcs=false//' '/^ *export TMPDIR=\$tmpdir$/d' \
+text_plants recipe_problems "$stub/recipe.sh" 's/ \&\& \$mode == default \]\]; then$/ \&\& $mode == none ]]; then/' '/^ *kill_rule_read .* || rule=/d' 's/\$rule -ne 28 /0 -ne 28 /' 's/ || mutants_status=2$/ || true/' 's/if \[\[ \$option != iterate \]\]; then/if true; then/' 's/\[\[ -z \${MUTANTS_RUN_ID:-} && \$mode/[[ $mode/' 's/status == 28 ? 28 : 1/1/' 's/^ *\[\[ \$rule -ne 2 \]\] || exit 1$/true/' \
+    's/== "logs without a Compiling line: "\$'"'"'\\n/== *$'"'"'\\n/' '/^ *\[\[ \$evidence == /d' '/^ *dead=\$(ms_signal_deaths /d' 's/ || fail "\$previous holds a row/ || echo "$previous holds a row/' 's/ "\${iterate\[@\]}"//' 's/\[\[ \$option != iterate \]\] ||/true ||/' '/^ *\[\[ -f \$first\/stamp && /d' 's/ \&\& -n \${MUTANTS_RUN_ID:-} \]\]/ ]]/' '/^ *dead=\$(ms_signal_deaths "\$first/d' '/^ *printf .%s %s%s\\n. "\${MUTANTS_RUN_ID:-}"/d' 's/grep -vxFf <(printf .%s\\n. "\$survivors") /cat /' 's/ --no-tests=fail --fail-fast/ --fail-fast/' 's/ "\${order_args\[@\]}" --no-tests=fail/ --no-tests=fail/' 's/ --copy-vcs=false//' '/^ *export TMPDIR=\$tmpdir$/d' \
     's/^packages=(--package "\$package")$/packages=(--package "$package" --test-package pigeon-sdk)/' 's/ "\${filter_args\[@\]}" "\${order_args\[@\]}"/ "${order_args[@]}"/' \
     's/\[\[ \$tmp_used -gt \$tmp_before \]\]/[[ 0 -gt 1 ]]/' 's/|| exit 28$/|| exit 1/' 's/\[\[ \$mutants_status -ne 0 \]\] || exit 28/exit 28/' \
-    "/^\[\[ -z \$(compgen -e | grep -E '\^CARGO_MUTANTS_' || true) \]\]/d" '/MUTANTS_JOBS above 1 is refused while the copy/d' 's/\[\[ \$count -gt 0 \]\]/[[ $count -ge 0 ]]/' \
+    "/^\[\[ -z \$(compgen -e | grep -E '\^CARGO_MUTANTS_' || true) \]\]/d" 's/\[\[ \$count -gt 0 \]\]/[[ $count -ge 0 ]]/' \
     's/ || pn_check_unchanged "\$node_sha" "\$prebuilt_dir" "cargo-mutants" || exit \$?//' 's/ || pn_check_unchanged "\$node_sha" "\$prebuilt_dir" "the node step" || exit \$?//' \
-    's/; \[\[ -z \$tmpdir \]\] || find "\$tmpdir" -mindepth 1 -delete || true//' 's/|| find "\$tmpdir" -mindepth 1 -delete || true/|| rm -rf "$tmpdir" || true/' 's#/\$package/\$mode/priority.toml#/$package-$mode-priority.toml#' \
-    's/else filter_args=(-E "not (\$node_set)"); fi/else filter_args=(); fi/' 's/^packages=(--package "\$package")$/packages=(--package "$package" --test-workspace)/' \
+    's/; \[\[ -z \$tmpdir \]\] || find "\$tmpdir" -mindepth 1 -delete || true//' 's/|| find "\$tmpdir" -mindepth 1 -delete || true/|| rm -rf "$tmpdir" || true/' 's#/\$package/\$pass/priority.toml#/$package-$mode-priority.toml#' \
+    's/\${node_set:+ | \$node_set}//' "s/^compile_fail=.*/compile_fail='binary(\/_ui\/)'/" 's/(\$compile_fail\${node_set/(none()${node_set/' 's/\${filter:+(\$filter) & }//' 's/^packages=(--package "\$package")$/packages=(--package "$package" --test-workspace)/' \
     's/-mindepth 1 -delete || fail "cannot empty/-mindepth 1 -delete || echo "cannot empty/' 's/^ *find [^ ]*tmp-tests -mindepth 1 -delete || fail "cannot empty [^ ]*"$/true/' 's/^ *ms_tmp_mount_check .*$/true/' 's/^ *tmpdir=\(.*\)tmp-tests$/    tmpdir=\1tmp-tests\/x/' '\#"\$kept" | sed -n#d' 's/ --fail-fast "\${extra\[@\]}" || mutants_status/ --fail-fast || mutants_status/' \
     '/^ *oom_before=/d' 's/ || { echo "mutants: the OOM-kill counter[^}]*exit 28; }/ || oom_before=0/' 's/no pass without it" >&2; exit 28; }/no pass without it" >\&2; exit 2; }/' 's/\[\[ \$oom_after -eq \$oom_before \]\]/true/' 's/oom_after=\$(ms_oom_kills \([^)]*\)) || exit 28/oom_after=$(ms_oom_kills \1) || oom_after=$oom_before/' 's/run again" >&2; exit 28; }$/run again" >\&2; exit 1; }/' \
-    '/^ *export CARGO_INCREMENTAL=1$/d' 's/export CARGO_INCREMENTAL=1/export CARGO_INCREMENTAL=0/' 's/MUTANTS_TMP_SHARED:-} == 1 \]\]; then/MUTANTS_TMP_SHARED:-} == 2 ]]; then/' '/MUTANTS_TMP_SHARED == 1 \]\] || fail/d' \
-    's/ || signal_status=\$?$/ || true/' 's/mutants_status -eq 0 || \$mutants_status -eq 2 || \$mutants_status -eq 3/mutants_status -eq 0/' 's/exit 28 ;;$/exit 1 ;;/' 's/; exit 1 ;;$/ ;;/'; do
-    sed "$program" "$stub/recipe.sh" >"$stub/planted.sh"
-    if cmp -s "$stub/recipe.sh" "$stub/planted.sh"; then fail "the recipe plant '$program' changes nothing"; continue; fi
-    [[ -n $(recipe_problems "$stub/planted.sh") ]] || fail "the recipe plant '$program' leaves every row green"
-done
-# A commented copy of a needle beside a removed live line does not stand in for it (a comment never counts).
-python3 -I - "$JUSTFILE_UNDER_TEST" "$work/comment-copy.justfile" <<'PY'
-import sys
-
-text = open(sys.argv[1], encoding="utf-8").read().split("\n")
-needle = 'run_stage mutant "mutants-$package" -- bash -c "$join_script"'
-out = []
-for line in text:
-    out.append("    # " + line.strip() if needle in line else line)
-    if needle in line:
-        out.append("    # " + line.strip())
-open(sys.argv[2], "w", encoding="utf-8").write("\n".join(out))
-PY
-[[ -n $(wiring_problems "$work/comment-copy.justfile") ]] || fail "a commented copy of the join line passes the wiring check"
+    's/ -j 1 / -j 2 /' 's/ --fail-fast "\${extra/ --max-fail=1:immediate "${extra/' 's/ --fail-fast "\${extra\[@\]}"/& --max-fail=1:immediate/' 's/extra=(--run-ignored only)/extra=(--run-ignored only --max-fail=1:immediate)/' 's/(--tool-config-file "pigeon-mutants:\$priority_file")/(--config-file "$priority_file")/' '/^ *export CARGO_INCREMENTAL=1$/d' 's/export CARGO_INCREMENTAL=1/export CARGO_INCREMENTAL=0/' 's/MUTANTS_TMP_SHARED:-} == 1 \]\]; then/MUTANTS_TMP_SHARED:-} == 2 ]]; then/' '/MUTANTS_TMP_SHARED == 1 \]\] || fail/d' \
+    's/^if \[\[ \$option == list \]\]; then$/if [[ $option == list \&\& -n ${MUTANTS_RUN_IGNORED:-} ]]; then/' 's/ --copy-vcs=false)$/ --copy-vcs=false "${shard[@]}")/' 's/if \[\[ -n \${MUTANTS_SHARD:-} \]\]; then count=/if false; then count=/' 's/\${MUTANTS_SHARD:+ \$MUTANTS_SHARD}//' \
+    's/^\( *\)pass=default\..*$/\1:/' 's/ && BASH_REMATCH\[1\] -lt BASH_REMATCH\[2\]//' 's/(\[1-3\])\$/([1-4])$/' '/^ *\[\[ \$MUTANTS_SHARD =~ /d' 's/ && \$mode == default && -z \$option/ \&\& -z $option/' 's/ && -z \$option && -n/ \&\& -n/' 's/ && -n \${MUTANTS_RUN_ID:-} && / \&\& /' 's/ && \${MUTANTS_TMP_SHARED:-} == 1 \]\]/ ]]/' '/^ *\[\[ -s [^ ]*\.list \]\] || fail/d' \
+    's/ || signal_status=\$?$/ || true/' 's/mutants_status -eq 0 || \$mutants_status -eq 2 || \$mutants_status -eq 3/mutants_status -eq 0/' 's/exit 28 ;;$/exit 1 ;;/' 's/; exit 1 ;;$/ ;;/'
 # A live line that takes the scope from a card argument again.
 # shellcheck disable=SC2016 # the planted line is text of the justfile, not expanded here
-printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" '    run_stage gate x -- just mutants-diff "$card" crates/core' >"$work/card-scope.justfile"
-[[ -n $(wiring_problems "$work/card-scope.justfile") ]] || fail "a live line that takes the scope from a card passes the wiring check"
-sed 's/^    bash tools\/dev\/mutants-scope-selftest.sh$//' "$JUSTFILE_UNDER_TEST" >"$work/noselftest.justfile"
-[[ -n $(wiring_problems "$work/noselftest.justfile") ]] || fail "a justfile without the ci-selftest line passes the wiring check"
+[[ -n $(added_line_problems '    run_stage gate x -- just mutants-diff "$card" crates/core') ]] || fail "a live line that takes the scope from a card passes the wiring check"
 
 # The gate path: tools/ is a gate path, so a change of the exclusions (tools/dev/mutants.toml) falls under the gate-path review.
 gate_lists_tools() { grep -qxF 'tools/' "$1"; }

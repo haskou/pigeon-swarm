@@ -19,9 +19,9 @@ test-support = []
 
 # ADR 0004 section 3: a leaf whose only dependent is `pigeon-platform`. It names no
 # member and no cryptographic library. `rustix` (the workspace version, `fs` only)
-# opens the data directory without following a link and sets its mode through the
-# open descriptor (Linux only).
-[target.'cfg(target_os = "linux")'.dependencies]
+# opens the data directory and a key file without following a link, reads the facts of
+# the open descriptor and sets a mode through it (unix).
+[target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs"] }
 
 # `std::time::SystemTime::now` panics on `wasm32-unknown-unknown`, so the browser

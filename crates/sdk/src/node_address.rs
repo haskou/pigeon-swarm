@@ -9,9 +9,11 @@
 //! authenticated handshake showed, and its text is the stored address. [`reach_node`] joins them:
 //! it asks a [`NodeProbe`](crate::port::NodeProbe) for the id that the handshake proves and never
 //! takes an id from any other source. [`TypedNodes`] and [`ThirdPartyAddresses`] say which dials
-//! the person typed and the setting for every other address.
+//! the person typed and the setting for every other address. [`ConnectFailure`] is the reason a
+//! connection to a typed node failed, told apart where it arose, and [`ReachError`] carries it.
 
 mod destination;
+mod failure;
 mod known;
 mod reach;
 #[cfg(test)]
@@ -23,7 +25,9 @@ use std::{fmt, net::Ipv4Addr, num::NonZeroU16};
 use multiaddr::{Multiaddr, Protocol};
 
 pub use destination::{DestinationRefused, check_destination};
-pub use known::{KnownNode, SHORT_ID_CHARACTERS};
+pub use failure::ConnectFailure;
+pub(crate) use failure::check_addressed_peer;
+pub use known::{KnownNode, MAX_NODE_ADDRESS_BYTES, SHORT_ID_CHARACTERS};
 pub use reach::{DifferentNode, ReachError, ReachedNode, reach_node};
 pub use typed_nodes::{ThirdPartyAddresses, TypedNodes};
 
@@ -58,6 +62,17 @@ pub enum NodeAddressError {
     /// The name has an empty part between two dots, or starts or ends with a dot.
     #[error("the node name has an empty part")]
     EmptyLabel,
+    /// The address of the node, with its port and node id, is longer than
+    /// [`MAX_NODE_ADDRESS_BYTES`] in binary form, so no contact card, linking code or kept node
+    /// can hold it.
+    #[error("the node address is too long to be stored")]
+    AddressTooLong,
+    /// The name ends in a number that is not a dotted IPv4 address (`127.1`, `010.0.0.1`,
+    /// `0x7f.0.0.1`, `1.2.3`): the system resolver reads such a name as an address, so it would
+    /// be one destination under two spellings. Write the four numbers of the address, or a name
+    /// whose last part is not a number.
+    #[error("the node name ends in a number that is not an IPv4 address")]
+    NumericName,
     /// The stored text is not an address that [`KnownNode::address`] writes.
     #[error("the stored node address is not a name and port with a node id")]
     NotAStoredAddress,
@@ -72,7 +87,10 @@ enum Host {
 
 /// A node typed as a name and a port: ASCII letters, digits, hyphens and dots, at most 253
 /// characters, then `:` and a port from 1 to 65535, and nothing else. A name of four numbers
-/// separated by dots that is an IPv4 address is kept as that address.
+/// separated by dots that is an IPv4 address is kept as that address; a name that ends in
+/// another number (`127.1`, `0x7f.0.0.1`) is refused. A name is kept in lower
+/// case, so two spellings that differ only in letter case are one endpoint and one pin; an
+/// IPv6 literal is not an endpoint (the host has no `:`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeEndpoint {
     host: Host,
@@ -93,13 +111,19 @@ impl NodeEndpoint {
         })
     }
 
-    /// The name or the IPv4 address as typed, without the port.
+    /// The name, in lower case, or the IPv4 address, without the port.
     #[must_use]
     pub fn host(&self) -> String {
         match &self.host {
             Host::Name(name) => name.clone(),
             Host::Ipv4(address) => address.to_string(),
         }
+    }
+
+    /// Whether the host is a DNS name that a lookup resolves, and not an IP address.
+    #[must_use]
+    pub const fn is_name(&self) -> bool {
+        matches!(self.host, Host::Name(_))
     }
 
     /// The port, 1 to 65535.
@@ -139,9 +163,21 @@ fn parse_host(text: &str) -> Result<Host, NodeAddressError> {
     if text.split('.').any(str::is_empty) {
         return Err(NodeAddressError::EmptyLabel);
     }
-    Ok(text
-        .parse::<Ipv4Addr>()
-        .map_or_else(|_| Host::Name(text.to_owned()), Host::Ipv4))
+    match text.parse::<Ipv4Addr>() {
+        Ok(address) => Ok(Host::Ipv4(address)),
+        Err(_) if ends_in_a_number(text) => Err(NodeAddressError::NumericName),
+        Err(_) => Ok(Host::Name(text.to_ascii_lowercase())),
+    }
+}
+
+/// Whether the last part of `text` is a number the way a system resolver reads one: only digits,
+/// or `0x` or `0X` and hex digits (the "ends in a number" rule of the URL standard). Such a name
+/// is read as an IPv4 address with no lookup (`127.1`), so it is kept out of the names.
+fn ends_in_a_number(text: &str) -> bool {
+    let last = text.rsplit('.').next().unwrap_or(text);
+    let hex = last.strip_prefix("0x").or_else(|| last.strip_prefix("0X"));
+    last.bytes().all(|byte| byte.is_ascii_digit())
+        || hex.is_some_and(|digits| digits.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 /// The port of `text`: digits only, from 1 to 65535.

@@ -3,8 +3,9 @@
 //! when it rotates and when it signs, writes and sends nothing (row P1), the one
 //! transaction before the request, and the seed opened only when the rotation
 //! is due. What the node answers is in `answers`, the record in `record`, the
-//! schedule over many opens and networks in `schedule`. A real profile, real
-//! libsignal keys and real signed bundles; the double replaces the node.
+//! times later than the clock in `clock_ahead`, the schedule over many opens and
+//! networks in `schedule`. A real profile, real libsignal keys and real signed
+//! bundles; the double replaces the node.
 
 use std::{collections::VecDeque, future::Future, time::Duration};
 
@@ -36,15 +37,19 @@ use crate::{
             signed_floor::{SIGNED_FLOOR_RECORD_NAME, StoredFloor},
         },
     },
-    test_signing,
+    test_support::signing,
 };
 
 mod answers;
+mod clock_ahead;
+mod ended;
 mod log;
+pub(crate) mod planted;
 mod record;
 mod removed;
 mod rival;
 mod schedule;
+mod wipe;
 
 const PASSWORD: &[u8] = b"static prekey rotation test password";
 /// The peer id of the node of the first publication's batch.
@@ -208,7 +213,7 @@ impl Device {
         Snapshot::of(&self.profile)
     }
 
-    /// Runs the static step of this open at `node` and hands the node back.
+    /// Runs one static step at `node` and hands the node back.
     async fn step(&self, node: BundleNode) -> (Result<(), RotationError>, BundleNode) {
         step(&self.profile, node).await
     }
@@ -219,7 +224,7 @@ fn open(directory: &tempfile::TempDir, clock: &ManualClock) -> Profile {
     Profile::open_in(
         &directory.path().join("profile.db"),
         PASSWORD,
-        &crate::test_seed::from_provisioning(seed_bytes()).unwrap(),
+        &crate::test_support::seed::from_provisioning(seed_bytes()).unwrap(),
         &PlatformFiles,
         &Environment::for_open().with_wall_clock(clock.wall_clock()),
     )
@@ -245,7 +250,7 @@ fn first_publication(
     profile: &Profile,
     clock: &ManualClock,
 ) -> (PendingPublication, PrivatePrekeys) {
-    let seed = crate::test_seed::from_provisioning(seed_bytes()).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(seed_bytes()).unwrap();
     let identity = seed.identity().unwrap();
     let own_keys = pigeon_core::account::seed_account_keys(&seed).unwrap();
     let account_id = *own_keys.account_id();
@@ -298,9 +303,7 @@ fn record_of(profile: &Profile) -> Option<Vec<u8>> {
 }
 
 fn signed_floor_of(profile: &Profile) -> SignedFloor {
-    StoredFloor::read(profile, SignedFloor::NOTHING)
-        .unwrap()
-        .floor
+    StoredFloor::read(profile).unwrap().floor
 }
 
 /// The records the step writes, as stored: equal snapshots mean nothing was
@@ -335,7 +338,7 @@ impl Snapshot {
 /// of the account is kept first, as the creation does).
 fn remove_this_device(profile: &Profile) {
     let account = profile.account(seed_bytes()).unwrap();
-    let records = test_signing::first_records(
+    let records = signing::first_records(
         &account,
         profile.device_key_for_test(),
         network_ids(&[PUBLIC.to_vec()]).unwrap(),
@@ -361,7 +364,7 @@ fn remove_this_device(profile: &Profile) {
     devices.revoke(&own_key).unwrap();
     let identity = account.identity().unwrap();
     let identity_pq = account.identity_pq().unwrap();
-    let removing = test_signing::device_list(
+    let removing = signing::device_list(
         &RecordSigner::new(&identity, &identity_pq).unwrap(),
         FIRST_VERSION + 1,
         &devices,
@@ -491,6 +494,9 @@ impl DirectoryNode for BundleNode {
             | DirectoryRequest::PublishHandle { .. }
             | DirectoryRequest::LookupHandle { .. }
             | DirectoryRequest::SearchHandles { .. }
+            | DirectoryRequest::ProveAccess(_)
+            | DirectoryRequest::OpenNetwork { .. }
+            | DirectoryRequest::UnreadableOpenNetwork(_)
             | DirectoryRequest::Unreadable(_) => {
                 self.other_requests += 1;
                 self.requests.push(OTHER);
@@ -501,11 +507,15 @@ impl DirectoryNode for BundleNode {
     }
 }
 
-/// Runs the static step of `profile` at `node` and hands the node back.
+/// Runs the wipe and then the static step of `profile` at `node`, the order of a round that read
+/// every queue to the end, and hands the node back.
 async fn step(profile: &Profile, node: BundleNode) -> (Result<(), RotationError>, BundleNode) {
+    planted::wipe_what_is_due(profile);
     let mut directory = DirectoryClient::new(node);
-    let result = profile.keep_static_prekeys(&mut directory).await;
-    (result, directory.into_node())
+    let result = profile
+        .keep_static_prekeys(&mut directory, &profile.use_for_tests(PUBLIC))
+        .await;
+    (result.map(drop), directory.into_node())
 }
 
 /// Asserts that the step of `device` at `node` rotated the pair: the record
@@ -669,21 +679,39 @@ async fn a_signed_counter_with_no_successor_signs_writes_and_sends_nothing() {
 }
 
 #[tokio::test]
-async fn a_created_identity_with_no_signed_counter_rotates_at_version_two() {
-    // The creation of an identity writes no counter: the first bundle and
-    // batch are at version 1 (the bootstrap of the refill, `FIRST_SIGNED`).
-    let device = Device::published();
-    device
-        .profile
-        .database
-        .delete(SIGNED_FLOOR_RECORD_NAME)
-        .unwrap();
-    let old = device.current();
-    device.at(ROTATED);
+async fn a_device_with_no_signed_counter_rotates_and_sends_nothing() {
+    let due = Device::published();
+    due.at(ROTATED);
+    let holding_a_retired_pair = Device::published();
+    holding_a_retired_pair.at(ROTATED);
+    let (_, node) = holding_a_retired_pair
+        .step(BundleNode::answering(Answer::TimedOut))
+        .await;
+    assert_eq!(node.bundles.len(), 1, "it rotated and no node confirmed it");
 
-    let (_, node) = device.step(BundleNode::confirming()).await;
+    for (name, device) in [
+        ("a due pair", due),
+        ("a held retired pair", holding_a_retired_pair),
+    ] {
+        device
+            .profile
+            .database
+            .delete(SIGNED_FLOOR_RECORD_NAME)
+            .unwrap();
+        let before = device.snapshot();
 
-    assert_rotated(&device, old, 2, ROTATED, &node);
+        let (result, node) = device.step(BundleNode::confirming()).await;
+
+        assert!(
+            matches!(
+                result,
+                Err(RotationError::Profile(ProfileError::RecordMissing))
+            ),
+            "{name}: {result:?}"
+        );
+        assert!(node.saw_nothing(), "{name}");
+        assert_eq!(device.snapshot(), before, "{name}");
+    }
 }
 
 // ---- P1: one transaction before the request -----------------------------------

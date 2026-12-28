@@ -29,7 +29,7 @@ use crate::{
     own_list::{
         OwnListError, OwnListOperation, OwnListOutcome, fetch_served, publish_own_device_list,
     },
-    port::{DirectoryConnector, DirectoryNode},
+    port::{DirectoryConnector, DirectoryNode, NetworkEntry},
     profile::Profile,
 };
 
@@ -105,7 +105,9 @@ impl Unfinished {
         &self,
         connector: &C,
     ) -> Result<DirectoryClient<C::Node>, RecoveryError> {
-        let node = connector.connect_directory(&self.node_address).await?;
+        let node = connector
+            .connect_directory(NetworkEntry::public(), &self.node_address)
+            .await?;
         Ok(DirectoryClient::new(node))
     }
 

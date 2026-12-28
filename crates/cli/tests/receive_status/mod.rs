@@ -62,6 +62,66 @@ fn the_cause_of_a_refusal_for_quota_is_told_apart_from_no_answer() {
     );
 }
 
+/// The one line of a rotation that waits because of `cause`.
+fn line_of(cause: RotationRetryCause) -> Vec<String> {
+    status_lines(&[], &[public(cause, 1)])
+}
+
+#[test]
+fn a_new_key_the_node_refused_is_named_as_refused() {
+    assert_eq!(
+        line_of(RotationRetryCause::Refused),
+        vec![format!(
+            "mailbox rotation pending in network {PUBLIC_HEX}: the node refused it, failed attempts: 1; trying again"
+        )]
+    );
+}
+
+#[test]
+fn contacts_not_told_yet_are_named_as_a_number_of_attempts_and_no_contact_is() {
+    assert_eq!(
+        line_of(RotationRetryCause::GrantMessages),
+        vec![format!(
+            "contacts not told yet of the mailbox in network {PUBLIC_HEX}, failed attempts: 1; trying again"
+        )]
+    );
+}
+
+#[test]
+fn a_fault_of_this_device_is_told_apart_from_the_node() {
+    assert_eq!(
+        line_of(RotationRetryCause::LocalFailure),
+        vec![format!(
+            "mailbox rotation pending in network {PUBLIC_HEX}: this device could not read or write its data, failed attempts: 1; trying again"
+        )]
+    );
+}
+
+/// The registration and the messages of one mailbox wait apart: the rotation
+/// is over only when neither is left.
+#[test]
+fn a_network_that_still_has_a_waiting_round_gives_no_cleared_line() {
+    let before = [
+        public(RotationRetryCause::NoAnswer, 1),
+        public(RotationRetryCause::GrantMessages, 1),
+    ];
+
+    assert_eq!(
+        status_lines(&before, &before[1..]),
+        Vec::<String>::new(),
+        "the messages still wait"
+    );
+    for left in [&before[1..], &before[..]] {
+        assert_eq!(
+            status_lines(left, &[]),
+            vec![format!(
+                "mailbox rotation no longer pending in network {PUBLIC_HEX}"
+            )],
+            "one line, however many entries it had"
+        );
+    }
+}
+
 #[test]
 fn a_status_that_did_not_change_gives_no_line() {
     let status = [public(RotationRetryCause::NoAnswer, 3)];

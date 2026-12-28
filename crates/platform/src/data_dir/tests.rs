@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The data directory rules of spec section 4.1 against a real file system:
-//! every case runs on a temporary directory under `/tmp` (root, sticky, so the
-//! sticky branch of the ancestor rule is the one every test walks through), and
-//! the owner halves of the rules run as another user id through `prepare_as`
-//! (no `chown` is available to the test user). The pure judges follow at the end.
+//! every case runs on a temporary directory of the test host (`/tmp` on Linux,
+//! root and sticky, so the sticky branch of the ancestor rule is walked there;
+//! the per-user temporary folder on macOS, or `/private/tmp` there for the cases
+//! that run as another user), and the owner halves of the rules
+//! run as another user id through `prepare_as` (no `chown` is available to the
+//! test user). The pure judges follow at the end.
 
-// The check runs on Linux only (spec section 4.1); `#![cfg]` here, not on the
+// The check runs on unix (Linux and macOS); `#![cfg]` here, not on the
 // declaration, because clippy's `allow-unwrap-in-tests` knows `#[cfg(test)]` only.
-#![cfg(target_os = "linux")]
+#![cfg(unix)]
 
 use std::{
     fs,
@@ -21,11 +23,11 @@ use pigeon_fsio::test_files;
 use pigeon_test_support::files;
 
 use super::{
-    DataDir, DataDirError, check, linux::EntryRefusal, linux::LeafRefusal, linux::judge_entry,
-    linux::judge_leaf, linux::prepare_as, linux::require_entries_of_trusted_owners, prepare,
-    private_tempdir, set_permission_bits,
+    DataDir, DataDirError, check, keep_new_folder, name_complete_folder, prepare, private_tempdir,
+    set_permission_bits, unix::EntryRefusal, unix::LeafRefusal, unix::judge_entry,
+    unix::judge_leaf, unix::prepare_as, unix::require_entries_of_trusted_owners,
 };
-use crate::place_check::effective_user;
+use crate::{AclRefusal, place_check::effective_user};
 
 /// The permission, set-id and sticky bits of `path`.
 fn mode_of(path: &Path) -> u32 {
@@ -46,6 +48,21 @@ fn another_user() -> u32 {
         "this test needs a runner that is not root: root is a trusted owner"
     );
     user + 1
+}
+
+/// A temporary directory whose ancestors pass the ancestor rule for any user
+/// id, so a test that runs the rules as another user meets the rule it aims at
+/// first. The default temporary folder of macOS sits under `/var/folders/..`,
+/// owned by the user running the test, which the ancestor rule refuses for
+/// another user; `/private/tmp` there is root's and sticky, as `/tmp` is on
+/// Linux.
+fn tempdir_under_root_ancestors() -> tempfile::TempDir {
+    let directory = if cfg!(target_os = "macos") {
+        tempfile::tempdir_in("/private/tmp")
+    } else {
+        tempfile::tempdir()
+    };
+    directory.unwrap()
 }
 
 fn canonical(path: &Path) -> PathBuf {
@@ -135,7 +152,7 @@ fn a_world_enterable_data_dir_is_refused() {
 
 #[test]
 fn a_data_dir_owned_by_another_user_is_refused() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tempdir_under_root_ancestors();
     let error = refusal(prepare_as(tmp.path(), true, another_user()));
     assert!(matches!(error, DataDirError::NotOwned { .. }), "{error:?}");
 }
@@ -154,6 +171,16 @@ fn a_symlinked_data_dir_is_refused() {
         0,
         "nothing was created"
     );
+}
+
+#[test]
+fn a_dangling_link_as_the_data_dir_is_refused_and_its_target_is_not_made() {
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = tmp.path().join("nowhere");
+    test_files::symlink(&missing, tmp.path().join("link")).unwrap();
+    let error = refusal(prepare(&tmp.path().join("link")));
+    assert!(matches!(error, DataDirError::Symlink { .. }), "{error:?}");
+    assert!(!missing.exists(), "nothing was created through the link");
 }
 
 #[test]
@@ -222,7 +249,7 @@ fn a_data_dir_that_cannot_be_created_is_a_create_error() {
 /// A directory `parent` of mode `mode` inside a fresh tempdir, and the data
 /// directory path below it.
 fn below_parent_of_mode(mode: u32) -> (tempfile::TempDir, PathBuf) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tempdir_under_root_ancestors();
     let parent = tmp.path().join("p");
     files::create_dir(&parent).unwrap();
     set_mode(&parent, mode);
@@ -329,7 +356,7 @@ fn an_empty_data_dir_has_no_entry_to_judge() {
     // them would refuse the directory for the owner of "." and "..".
     let tmp = private_tempdir().unwrap();
     let leaf = open_directory(tmp.path());
-    require_entries_of_trusted_owners(tmp.path(), &leaf, another_user()).unwrap();
+    require_entries_of_trusted_owners(tmp.path(), tmp.path(), &leaf, another_user()).unwrap();
 }
 
 #[test]
@@ -348,7 +375,15 @@ fn a_file_with_a_second_name_is_refused() {
     }
     let message = error.to_string();
     assert!(message.contains("2 hard links"), "{message}");
-    assert!(message.contains("recreate the data directory"), "{message}");
+    assert!(
+        message.contains("this program, a copy or backup program, or a person"),
+        "{message}"
+    );
+    assert!(
+        message.contains("find the other name before you remove one"),
+        "{message}"
+    );
+    assert!(!message.contains("another user"), "{message}");
 }
 
 #[test]
@@ -371,7 +406,7 @@ fn an_entry_owned_by_another_user_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     files::write(tmp.path().join("directory.db-wal"), b"x").unwrap();
     let leaf = open_directory(tmp.path());
-    let error = require_entries_of_trusted_owners(tmp.path(), &leaf, another_user())
+    let error = require_entries_of_trusted_owners(tmp.path(), tmp.path(), &leaf, another_user())
         .expect_err("a file of this user is foreign to another user");
     match &error {
         DataDirError::ForeignEntry { entry, .. } => assert_eq!(entry, "directory.db-wal"),
@@ -485,4 +520,69 @@ fn judge_leaf_refuses_what_is_not_a_directory_and_accepts_an_owner_only_director
         Err(LeafRefusal::NotADirectory)
     );
     assert_eq!(judge_leaf(USER, 0o700, true, USER), Ok(()));
+}
+
+// ---- the texts of a refused access list ----
+
+/// The refusal texts for the access list of the directory itself, of a folder above it and of an
+/// entry in it, each with the object it is about.
+fn access_list_refusals(reason: AclRefusal) -> [(&'static str, String); 3] {
+    ["/srv/pigeon/data", "/srv", "/srv/pigeon/data/node.addr"].map(|object| {
+        let error = DataDirError::ExtendedAcl {
+            path: PathBuf::from("/srv/pigeon/data"),
+            object: PathBuf::from(object),
+            reason,
+        };
+        (object, error.to_string())
+    })
+}
+
+#[test]
+fn an_access_list_that_grants_access_is_told_with_the_object_that_has_it() {
+    for (object, shown) in access_list_refusals(AclRefusal::GrantsAccess) {
+        assert_eq!(
+            shown,
+            format!(
+                "data directory /srv/pigeon/data: {object} has an access list (extended ACL) that \
+                 may give access to others, whatever its mode says; use a private folder of your \
+                 own, or ask the administrator of this computer"
+            )
+        );
+    }
+}
+
+#[test]
+fn an_access_list_that_cannot_be_read_is_told_with_the_object_that_has_it() {
+    for (object, shown) in access_list_refusals(AclRefusal::Unreadable) {
+        assert_eq!(
+            shown,
+            format!(
+                "data directory /srv/pigeon/data: the access list (extended ACL) of {object} \
+                 could not be read, so nothing shows that others have no access; use a private \
+                 folder of your own, or ask the administrator of this computer"
+            )
+        );
+    }
+}
+
+#[test]
+fn a_complete_new_folder_moves_whole_to_its_name_and_its_entry_is_kept() {
+    let root = private_tempdir().unwrap();
+    let (staging, folder) = (root.path().join(".new"), root.path().join("named"));
+    prepare(&staging).unwrap();
+    files::write(staging.join("file"), b"content").unwrap();
+
+    name_complete_folder(&staging, &folder).unwrap();
+    keep_new_folder(&folder).unwrap();
+
+    assert!(!staging.exists());
+    assert_eq!(fs::read(folder.join("file")).unwrap(), b"content");
+}
+
+#[test]
+fn a_new_folder_that_is_not_there_is_an_error_and_never_a_success() {
+    let root = private_tempdir().unwrap();
+    let missing = root.path().join("missing");
+    assert!(name_complete_folder(&missing, &root.path().join("named")).is_err());
+    assert!(keep_new_folder(&missing.join("folder")).is_err());
 }

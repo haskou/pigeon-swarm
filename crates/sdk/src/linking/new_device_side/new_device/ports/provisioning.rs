@@ -121,7 +121,8 @@ impl ProvisioningPort<AcceptedProvisioning, dyn DeviceDrafter + '_> for SdkProvi
 }
 
 /// The grant the reply is put with: the one the provisioning carries for the
-/// mailbox of the existing device that sent it. The one lookup of that rule: the
+/// mailbox of the existing device that sent it, in the public network: the new
+/// device is in no list yet, so it can enter no other one. The one lookup of that rule: the
 /// check before the dial ([`SdkProvisioning::has_initiator_grant`]) and the put
 /// (`ports::reply`) both call it.
 pub(super) fn initiator_grant(
@@ -134,6 +135,7 @@ pub(super) fn initiator_grant(
     provisioning
         .grants()
         .iter()
+        .filter(|carried| carried.grant().network_id().is_public())
         .find(|carried| GrantSender::from_carried(carried.sender()) == sender)
 }
 

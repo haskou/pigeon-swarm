@@ -34,7 +34,11 @@ pub(crate) enum Source {
     /// Served by a node to a send that has the contact in hand: a list that
     /// teaches nothing is not an error, the send goes on from the held list (ADR
     /// 0011 section 2.6, R4). What a list teaches is stored before anything else
-    /// is asked of the node.
+    /// is asked of the node. An `IdentityDoc` older than the held one is no error
+    /// either: the nodes of a private network hold the document their owner
+    /// brought in, which can be behind the one this device knows. It is still
+    /// verified, both signatures and the pinned key, before the held one stands
+    /// in for it. Another document for the held version is refused.
     Resolved,
     /// Attached by the sender to its first message (ADR 0011 section 2.6, "The
     /// first-message frame"). The sender's view can be older than the
@@ -226,6 +230,8 @@ fn accept_routed(
         identity_doc_bytes: doc.bytes,
         device_list: list.list,
         device_list_bytes: list.bytes,
+        // The label of a held contact outlives every record accepted for it.
+        username: held.and_then(|held| held.username_crypto().cloned()),
     };
     Ok(Acceptance {
         contact,

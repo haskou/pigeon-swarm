@@ -52,7 +52,7 @@ normal-dependency cycle but accepts one closed by a dev-dependency, so the guard
 ## 2. Decision
 
 1. **`platform` is a leaf.** Its only internal dependencies are the Win32 leaf `pigeon-win32` (section 11), the
-   file and clock leaf `pigeon-fsio` (section 13.3, "The file and clock leaf crate"), the Secret Service bus leaf
+   macOS leaf `pigeon-macos` (section 15), the file and clock leaf `pigeon-fsio` (section 13.3, "The file and clock leaf crate"), the Secret Service bus leaf
    `pigeon-secret-bus` (section 13.3, "The Secret Service bus leaf crate") and the charter leaf
    `pigeon-key-protection-charter` (Graph rule 17), which depend on no internal crate. It holds the operating-system services the other layers consume: process
    hardening, the clocks, the keystore, key-file and data-directory adapters, and the locked-allocation port of ADR
@@ -60,8 +60,9 @@ normal-dependency cycle but accepts one closed by a dev-dependency, so the guard
    (ADR 0028 section 2.4; section 14 item 3).
    Being a leaf is what makes `crypto -> platform` safe: nothing below `crypto` can reach back up.
    The services, by module of `crates/platform/src`:
-   - `secure_process` (`startup`): `harden_process` (ADR 0001 section 2.7.2), then the generator check it is given as a `fn()` (ADR 0013 section 3.7), then the start-up refusal of `SSLKEYLOGFILE` (`refuse_key_log_env`), in that order;
+   - `secure_process` (`startup`): `harden_process` (ADR 0001 section 2.7.2), then the generator check it is given as a `fn()` (ADR 0013 section 3.7), then the start-up refusal of `SSLKEYLOGFILE` (`refuse_key_log_env`), then the cryptographic self-test it is given as a second function (ADR 0001 section 2.15), in that order;
    - the wall clock (`clock`, section 4) and the suspend-counting monotonic clock of deadlines (`monotonic`);
+   - the local UTC offset at an instant (`utc_offset`: the `LocalOffset` port, `SystemLocalOffset` and `local_utc_offset`), read by `jiff` and UTC when the system gives none, so a client shows message times without reading the time zone itself;
    - the memory probe of the password KDF (`memory`, ADR 0002 sections 2.4 and 2.5) and the platform
      capabilities of the key protection (`capability`, ADR 0008 section 2.9 rule 1);
    - the owner-only, atomic key files next to the database (`key_files`, ADR 0008 section 2.10) and the
@@ -70,7 +71,16 @@ normal-dependency cycle but accepts one closed by a dev-dependency, so the guard
    - the unbuffered, optionally echo-free reading of secret lines (`terminal`) and the owner-only data
      directory of the node, created `0700` and refused when another local user could reach it (`data_dir`,
      the node guide);
-   - the admission of native targets (`target_gate`): every native target but Linux is refused before any
+   - the default profile folder of the user (`default_dir`), for a client that is started without a folder:
+     `default_profile_dir` gives `<base>/pigeon-swarm` on Linux, where the base is `XDG_DATA_HOME` when it is set and not empty, else
+     `.local/share` of the home (`HOME`, then the user database), and `~/Library/Application Support/Pigeon Swarm` on macOS, where the
+     home comes from the user database (`pigeon_macos::user::home_of_effective_user`) and no variable is read. A base that is not a full
+     path is refused and never ignored, because another folder than the one the user meant would open. A base that is missing is refused
+     and never made, because its disk may not be mounted. The module makes only `.local` and `.local/share`, one by one with mode `0700`,
+     under a home that exists; `data_dir::prepare_held` then makes, locks and judges the profile folder itself, its ancestors included. The parents
+     are made before that judgement, so under a home that it then refuses these two empty folders can stay. Every other
+     target gets `DefaultDirError::Unsupported`. The crate `dirs` is not used: it skips a relative value without a word and reads `HOME` on macOS;
+   - the admission of native targets (`target_gate`): every native target but Linux and macOS is refused before any
      profile file is created or read; `harden_process` and `ProfileLock::acquire` ask for its clearance first;
    - the one text of an error and its causes, for the binaries that print a failure (`error_chain`):
      `pigeon_platform::error_chain::chain_text` is the one printer of an error chain of the binaries; a crate
@@ -78,6 +88,23 @@ normal-dependency cycle but accepts one closed by a dev-dependency, so the guard
    - the one table of log caps of the binaries (`log_caps`): each dependency target held at a ceiling (one whose events can carry a
      secret or that a peer can make loud), its highest level and why; the node and the CLI turn it into their filter, and the table itself
      needs no logging dependency.
+   - the one write to the system pasteboard (`clipboard`, Linux and macOS, under the feature `pasteboard`): `write_public_text` puts a public
+     text value (a node ID) on the pasteboard through `arboard` (exact pin, no default feature: no image data and no Wayland
+     data-control backend, so on Linux only the X11 and XWayland backend is built) and calls `Clipboard::set_text` only. This function never
+     reads or clears the pasteboard and gives it nothing but text, and the text is never logged or kept in the error (`ClipboardFault` holds no data). Only
+     the caller can keep a secret out: it passes public values only. The call blocks (on X11 a socket connect and write, under the process
+     lock), so it does not run on a UI thread; on X11 the text stays in process memory until another program takes the selection or the
+     process ends, and after the X server is lost every later write fails until the process restarts. The feature follows the rule of
+     `tokio-timer` (section 4 item 5): `arboard` is an optional dependency, and only `apps/client` enables the feature, so `arboard`
+     and the X11 libraries are in no other closure (the node, the CLI, `crypto`, the fuzz targets); the tests of `platform` build the
+     module without it.
+   - the one read of the system pasteboard (`pasted_secret`, Linux and macOS, under the same feature; on another target the function does
+     nothing): `clear_if_still_held` reads the pasteboard once (on Linux also the PRIMARY selection), compares it with a text the caller
+     already holds, white space ignored, and clears it when they are equal. Nothing that was read leaves the module: the function gives back
+     no text, no match and no error, so it is no general read of the pasteboard, and any other read needs its own decision. It takes a
+     handle of its own and never the lock of `clipboard`; on X11 the library shares one connection in the process, but it reads a selection
+     of another program through a separate one, so an owner that does not answer does not hold up a copy. The call blocks without a bound (on X11 the owner of the selection decides
+     when it answers), so it runs on a thread that nothing waits for.
 
    The test-support helpers are compiled only under `cfg(test)` or the `test-support` feature, which other
    crates enable from `[dev-dependencies]` only (`tools/guards` rule `platform-test-support`), and
@@ -126,8 +153,10 @@ keep the format (backticked package names, three cells).
 |---|---|---|
 | `pigeon-proto` | — | Leaf: wire types shared by node and client (section 13.1); they must compile everywhere with no logic below them. |
 | `pigeon-platform` | `pigeon-win32` | Wraps the Win32 `unsafe` calls (owner-only check, console input, dump control, memory probe, durable rename) in its own ports; the only dependent of the Win32 leaf (section 11). |
-| `pigeon-win32` | — | Leaf: the one crate with `unsafe_code = "deny"`, every Win32 call behind a safe typed function; depends on no internal crate (section 11). |
-| `pigeon-platform` | `pigeon-fsio` | Makes its raw file and clock calls (the exclusive owner-only create and the keep of a new file, the mode setters, the durability barrier, the lock sidecars of a database and of the data directory, the data directory, the no-follow open of a node key file, the system time) through the purpose-typed functions of the leaf and re-exports none of its items; the only dependent of the leaf (section 13.3, "The file and clock leaf crate"). |
+| `pigeon-win32` | — | Leaf: one of the two crates with `unsafe_code = "deny"`, every Win32 call behind a safe typed function; depends on no internal crate (section 11). |
+| `pigeon-platform` | `pigeon-macos` | Calls the Keychain of the macOS T1 adapter, the check of the program's own signature, the ACL judge and the list of preferred languages through the safe typed functions of the macOS leaf and keeps every decision; the only dependent of the macOS leaf (section 15). |
+| `pigeon-macos` | — | Leaf: the other crate with `unsafe_code = "deny"`, every macOS call behind a safe typed function; depends on no internal crate (section 15). |
+| `pigeon-platform` | `pigeon-fsio` | Makes its raw file and clock calls (the exclusive owner-only create and the keep of a new file, the mode setters, the durability barrier, the lock sidecars of a database and of the data directory, the data directory, the no-follow open of a node key file, the dump filter of the process, the system time) through the purpose-typed functions of the leaf and re-exports none of its items; the only dependent of the leaf (section 13.3, "The file and clock leaf crate"). |
 | `pigeon-fsio` | — | Leaf: the raw file and clock calls behind functions whose argument types carry the policy; depends on no internal crate and holds platform `cfg` (section 13.3, "The file and clock leaf crate"). |
 | `pigeon-platform` | `pigeon-secret-bus` | On Linux, the Secret Service adapter opens its bus connection and sends its calls only through the leaf (the checked stream, the owner pin, the call bound and the operation deadline) and re-exports none of its items; the only dependent of the leaf (section 13.3, "The Secret Service bus leaf crate"). |
 | `pigeon-secret-bus` | — | Leaf: the checked D-Bus connection of the Secret Service adapter (the bus address, the peer check, the owner pin, the first call and its race repeat, the bounds); depends on no internal crate and holds platform `cfg` (section 13.3, "The Secret Service bus leaf crate"). |
@@ -145,7 +174,7 @@ keep the format (backticked package names, three cells).
 | `pigeon-directory` | `pigeon-crypto` | The seam of the R3 fetch: names the account and the fetched-list and answer-set types of `crypto`, and the `MaybeSend` bound of its source ports (ADR 0011 section 2.6.5; ADR 0025 section 9.7); only `pigeon-sdk` depends on it (13.3, rule 16). |
 | `pigeon-directory` | `pigeon-directory-charter` | `fetch_for_r3` and `fetch_every_answer` mint the charter for `FetchedDeviceList::from_node` and `FetchedAnswers::from_node` (ADR 0011 section 2.6.5; ADR 0025 section 9.7): the one product caller. |
 | `pigeon-crypto` | `pigeon-proto` | Encodes and verifies the signed records whose wire form `proto` defines. |
-| `pigeon-crypto` | `pigeon-platform` | The `Clock` trait, the `Timer` port and `MaybeSend` it re-exports (decision 4; section 4 item 5); the locked-allocation port for secret buffers (ADR 0001 section 2.7.1 rule 11) reaches it through `crypto-base`. |
+| `pigeon-crypto` | `pigeon-platform` | The `Clock` trait, the `Timer` port and `MaybeSend` it re-exports (decision 4; section 4 item 5); the locked-allocation port for secret buffers (ADR 0001 section 2.7.1 rule 11) reaches it through `crypto-base`; `SelfTestFailed`, the error of the start-up self-test (ADR 0001 section 2.15). |
 | `pigeon-crypto` | `pigeon-crypto-base` | The items that the key adapter `pigeon-keys` and the rest of the crate both need; `crypto` keeps their public paths, and turns the base error into `CryptoError` with one function that lists every variant. |
 | `pigeon-crypto` | `pigeon-keys` | Sessions, prekeys, history objects, local records and seeds reach libsignal only through the adapter, whose public API names Pigeon types only (section 13.3, "The key adapter crate"). |
 | `pigeon-crypto` | `pigeon-crypto-primitives` | The operator key, the node secret, the identity seed of a node and the node hedge key come from `node_keys`, which `crypto` wraps with the slot and the file layout of ADR 0031 section 5.2. The identity key, the ML-DSA seed and the history root key of key version 1 come from its purpose functions, the object key of a history header from `HistoryRoot::object_key`, the record keys from `local_protection::record_keys`, and the root key (drawn, hedged, opened, sealed, its AES-256-GCM key and the nonce of its wrap) from `local_protection::RootKey`; `crypto` wraps their outputs in its own types and names no `hkdf` or `hmac` item for them. |
@@ -190,15 +219,16 @@ keep the format (backticked package names, three cells).
 | `pigeon-libp2p-client` | `pigeon-net` | The `libp2p` codecs of the node protocols, and the dial filter (`dial_filter::check_dial`) that judges every address the person did not type. |
 | `pigeon-libp2p-client` | `pigeon-platform` | The native timer behind the `Timer` port (section 4 item 5). |
 | `pigeon-client` | `pigeon-sdk` | Section 13.2: the UI reaches everything through `sdk` and only translates types. |
-| `pigeon-client` | `pigeon-platform` | Platform differences of the app (and `secure_process` on desktop, with the generator check of `sdk`) come from `platform`, never from `cfg` in the UI (section 13.2). |
+| `pigeon-client` | `pigeon-platform` | Platform differences of the app (and `secure_process` on desktop, with the generator check and the self-test of `sdk`) come from `platform`, never from `cfg` in the UI (section 13.2). |
+| `pigeon-client` | `pigeon-libp2p-client` | Composition root, as `cli`: gives the libp2p connector to `sdk` (ADR 0028 section 2.4; section 13.3 rule 11) and names no other item of the crate. |
 | `pigeon-cli` | `pigeon-sdk` | Section 13.2: headless client and bot runner over `sdk`. |
 | `pigeon-cli` | `pigeon-libp2p-client` | Composition root: gives the libp2p connector to `sdk` (ADR 0028 section 2.4). |
-| `pigeon-cli` | `pigeon-platform` | Calls `secure_process` at start-up (ADR 0001 section 2.7.2, ADR 0013 section 3.7) and uses platform adapters. |
+| `pigeon-cli` | `pigeon-platform` | Calls `secure_process` at start-up (ADR 0001 section 2.7.2, ADR 0013 section 3.7, ADR 0001 section 2.15) and uses platform adapters. |
 | `pigeon-sdk-node` | `pigeon-sdk` | Section 13.2: the napi-rs binding only translates `sdk` types; no protocol logic. |
 | `pigeon-node` | `pigeon-proto` | Section 13.2: the node speaks the wire types. |
 | `pigeon-node` | `pigeon-crypto` | Section 13.2: verifies signatures and mailbox auth through the facade. |
 | `pigeon-node` | `pigeon-net` | Section 13.2: libp2p transport and discovery. |
-| `pigeon-node` | `pigeon-platform` | Calls `secure_process` at start-up (no core dumps, ADR 0001 section 2.7.2; the generator check, ADR 0013 section 3.7). |
+| `pigeon-node` | `pigeon-platform` | Calls `secure_process` at start-up (no core dumps, ADR 0001 section 2.7.2; the generator check, ADR 0013 section 3.7; the cryptographic self-test, ADR 0001 section 2.15). |
 | `pigeon-node` | `pigeon-node-charter` | `SystemNonceSource` mints the charter for the challenge nonce draw (ADR 0013 row 12): the one product caller. |
 <!-- crate-graph:end -->
 
@@ -251,27 +281,150 @@ Section 13.3, "The `Clock` trait", holds the layout. The reasons:
 direct dependencies (`[crypto]` of `metadata_check.py`, `CRYPTO_PATTERNS`), and it names `rusqlite` as not cryptographic. The gap: a
 crate can enable a feature that pulls a native cryptographic toolkit below it, and no rule would notice. `crates/sqlcipher`
 does: `rusqlite` with `bundled-sqlcipher-vendored-openssl` makes `libsqlite3-sys` depend on `openssl-sys` and
-`openssl-src`. The `libp2p` facade brings `ring` (through `libp2p-noise` -> `snow`, and `libp2p-quic`) and
-`aws-lc-rs` / `aws-lc-sys` (through `libp2p-quic` -> `quinn-proto`) below `pigeon-node`, `pigeon-libp2p-client` and `pigeon-net`.
+`openssl-src`. The `libp2p` facade brings `ring` (through `libp2p-tls` and `libp2p-quic`) and
+`aws-lc-rs` / `aws-lc-sys` (through `rustls`, below both) below `pigeon-node`, `pigeon-libp2p-client` and `pigeon-net`.
 
 **Decision.** The values are in section 13.3, "Cryptographic toolkits below other crates". The reasons:
 
 1. **Two groups of exceptions, nothing else.** SQLCipher needs a crypto provider for page encryption of the database
    at rest (ADR 0001 section 2.7.2); the vendored build keeps it reproducible and independent of a system
-   OpenSSL. It is not a protocol primitive of Pigeon Swarm. The `libp2p` toolkits are what Noise and QUIC/TLS pull
-   in under the facade rule. `ring` is not pure Rust (it has a C and assembly core) and `aws-lc` is a native C
+   OpenSSL. It is not a protocol primitive of Pigeon Swarm. The `libp2p` toolkits are what TLS over TCP and over QUIC
+   pulls in under the facade rule. `ring` is not pure Rust (it has a C and assembly core) and `aws-lc` is a native C
    library; both are listed, not waved through.
 2. **Store code never calls OpenSSL directly.** The direct-dependency rule and `unsafe_code = "forbid"` keep any
    store source from naming `openssl` or writing FFI to libcrypto; the database key reaches SQLCipher only through
    `pigeon-crypto`.
 3. **The closure is checked, not only the direct dependencies** (`[transitive-crypto]` of `metadata_check.py`), because a wrapper crate
-   could add the same kind of dependency below any other crate. The RustCrypto crates and the Rust TLS and Noise
-   stacks are not on the list: the facade rule accepts them and they are not a second native implementation.
+   could add the same kind of dependency below any other crate. The RustCrypto crates and the Rust TLS
+   stack are not on the list: the facade rule accepts them and they are not a second native implementation.
 4. **The allow-list is explicit and bound to a gateway.** An entry excuses a package only below its gateway, the
    crates.io package named by the member's own lock entry, so a git or path package with the same name excuses
    nothing. The lock is unified over the workspace and cannot say which crate enabled a feature, so a second check
    refuses a member that enables the feature without an entry of its own. A malformed or stale entry stops the guard
    (exit 2); it is never a pass.
+5. **No third group for the desktop client (decided 2026-12-05; built; it runs on Linux and macOS).** `pigeon-client` takes its UI runtime
+   from Dioxus 0.7.10, the version of ADR 0007. The crates.io release of `dioxus-desktop` 0.7.10 was measured on a
+   scratch copy of the workspace (`cargo tree -p pigeon-client -e normal,build --target all`, then
+   `metadata_check.py`): it puts `native-tls`, `ring` and `aws-lc-rs` in the closure of the client, through
+   `tungstenite`, whose TLS feature it enables on every target and behind no Cargo feature, and it brings the `image`
+   crate with every codec of its default set (section 7). Its closure is 533 packages over all targets and it adds 326
+   packages to `Cargo.lock`. The client opens no TLS connection, so a third group would excuse a TLS stack that no
+   code path of the client uses, and there is none. The workspace patches `dioxus-desktop` with a copy
+   (`vendor/dioxus-desktop`, through `[patch.crates-io]`, as `vendor/yamux`; its `PIGEON-PATCH.md` lists every changed
+   file and line and the condition under which the copy goes away). Two more crates of the runtime are patched the
+   same way, each with its own `PIGEON-PATCH.md`: `vendor/dioxus-interpreter-js` wipes the buffers of
+   the edit channel when it is reset, so the text of the last batch (a shown seed among it) does not stay in their
+   capacity, and its page script sends no key event but Escape (the key listeners of the client are the dialog and the Escape scope of the four setup screens that have a
+   cancel control, both in `components/dialog.rs`, and the listeners of a bubbling event sit on the root, so
+   without this every key typed in a secret field would reach the process); it goes away when an upstream
+   release wipes the buffers and the client needs no key listener; `vendor/muda` builds the macOS menu icon without a
+   PNG encoder, so no image codec is in the closure (section 7), and goes away when `muda` puts that code behind a
+   Cargo feature. The copy of `dioxus-desktop` makes six changes:
+   - **Code removed.** The dependencies `image`, `infer`, `rfd`, `tray-icon`, `global-hotkey`, `webbrowser` and
+     `dioxus-devtools` go, with the code that names them: the tray icon, the global shortcuts, the native file
+     dialog, the decoding of a window icon, the call that hands an address to the operating system, the hot-reload
+     client and the web inspector.
+   - **Navigation denied by default.** A navigation to an address that is not the app's own is refused unless the
+     application allows it; the release allows it unless the application refuses.
+   - **No socket for the edits.** The release sends every change of the page to the webview over a WebSocket on a
+     TCP listener of the loopback interface (`tungstenite`, with two 256-byte keys from `rand` compared with
+     `subtle`). Any local process, and any page open in a browser on the same machine, can connect to that listener
+     and reach its handshake parser, and everything the client renders crosses the loopback interface in clear. The
+     copy replaces it (`src/edits.rs`): the page asks the custom protocol it is served from for the next batch of
+     changes and the client answers that request when a batch is ready, so the process opens no socket at all. A
+     request is answered only when it comes from the page of that webview (exact path, `GET`, the count header, no
+     `Origin` header or the app's own). `tungstenite`, `rand` 0.9 and `subtle` leave the closure with it.
+   - **The web process in its sandbox (Linux).** The GTK 3 build of WebKitGTK runs its web process, which lays out
+     the text of other people, with every right of the user unless the program asks for the sandbox, and `wry` has no
+     call for it. The copy starts the process again with `WEBKIT_FORCE_SANDBOX=1` before anything else runs
+     (`src/webkit_env.rs`), and makes no window without it. The release also asked for the X11 backend on a Wayland
+     session; the copy does not. In a run with that variable the window was a Wayland window all the same, and only
+     the web process inherited it. Where the system cannot run that sandbox, the client says so in a message of GTK
+     with no webview and ends (`src/webkit_sandbox.rs`). For that message and for the refusal of the inspector of GTK
+     the copy names `gtk` 0.18.2 on Linux, the release that `tao` and `wry` bring; the lock gains no package.
+   - **A press on a link is refused** before the webview acts on it, because WebKitGTK connects to the host before it
+     asks the navigation handler.
+   - **No raw keys of the display (Linux).** `tao` is built without its feature `x11`, whose thread asks an X11
+     display for the keys of every program and keeps them in memory.
+
+   Measured with the three copies and without `router` (2026-12-07): the union of the closures of `dioxus` and
+   `dioxus-desktop` is 379 packages over all targets (177 on macOS; `cargo tree -e normal,build`), the client adds 222
+   packages to `Cargo.lock`, `[transitive-crypto]` and `[transitive-codec]` report nothing below `pigeon-client`, and
+   the running process holds no TCP and no UDP socket (`lsof` on macOS, 2026-12-05). `pigeon-client` names `dioxus`
+   with `default-features = false` and the features `macro`, `html`, `signals` and `hooks` (no `router`: the client
+   has one window and no route), and `dioxus-desktop` with `default-features = false` and the
+   feature `tokio_runtime`. It never enables the feature `desktop` of `dioxus`, which would switch the default
+   features of `dioxus-desktop` back on (`devtools` among them), and never `devtools`, `logger`, `fullstack`,
+   `server`, `liveview`, `web` or `native`.
+
+   The translation layer of the client ([ADR 0037](0037-client-translation-layer.md)) adds one direct dependency,
+   `fluent-bundle` 0.16.0 (`=0.16.0`, `default-features = false`), and one dev-dependency, `fluent-syntax` 0.12.0
+   (`=0.12.0`, the syntax tree the catalogue test walks). Together they add nine packages to `Cargo.lock`:
+   `fluent-bundle`, `fluent-syntax`, `fluent-langneg`, `intl-memoizer`, `intl_pluralrules`, `self_cell`, `type-map`,
+   `unic-langid` and `unic-langid-impl`. None is a cryptographic or codec package, none has a build script or a
+   procedural macro, and none moves the version of a package that was already in the lock.
+
+   The QR code of the own contact card adds one direct dependency, `qrcode` 0.14.1 (`=0.14.1`,
+   `default-features = false`, named in `apps/client/src/model/shell/qr.rs` only), and one dev-dependency, the decoder
+   `quircs` 0.10.3 (`=0.10.3`, `default-features = false`, named in the tests of that module only), which proves
+   that a drawn code holds the text. With no default features `qrcode` has no dependency of its own and builds no
+   renderer: it returns the grid of modules, and the client draws the grid itself, so the `image` and `png` packages
+   stay out of the closure. The decoder was chosen against `rqrr` 0.11.0 for the fewer packages it adds. Together
+   they add three packages to `Cargo.lock`: `qrcode`, `quircs` and `num-derive` (a procedural-macro package that
+   `quircs` uses for its enums). The QR code is derived from the public text of the card (an account id and node
+   addresses) and holds no key. None of the three is a cryptographic package, none has a build script, and none moves
+   the version of a package that was already in the lock.
+
+   The log filter of the client (`apps/client/src/logging.rs`, `docs/security/desktop-client.md` rules 32 and 33) adds
+   two direct dependencies, `tracing` and `tracing-subscriber`, with the workspace entries that `pigeon-cli` takes. The
+   client names `tracing-subscriber` in that one module and installs the subscriber over stderr with
+   `tracing::subscriber::set_global_default`; it builds no `EnvFilter` and reads no environment variable for its
+   levels. Both packages were in the lock already, so they add no package to `Cargo.lock`.
+6. **What stays below the UI runtime is not a toolkit, and the client can call none of it.** These packages are in
+   the closure of `pigeon-client` with the copy of item 5. None is on the toolkit list and none is a direct
+   dependency of the client (`[crypto]`), so no client source can name one:
+
+   | Package | Parent below `pigeon-client` | Why it stays |
+   |---|---|---|
+   | `sha2` 0.10.9 with `digest` 0.10.7 | `wry` | `wry` hashes a script for a content security policy on Android only (`target_os = "android"`). |
+   | `rand` 0.7.3 and 0.8.8 with their `rand_core`, `rand_chacha`, `rand_hc`, `rand_pcg` and `getrandom` 0.1.16 and 0.2.17 | `phf_generator` 0.8.0, 0.10.0 and 0.11.3, below the HTML parser `kuchikiki` that `wry` uses on Android only (`target_os = "android"`) | Build-time generation of perfect-hash tables. They draw nothing at run time. |
+
+   The UI runtime draws no random number at run time and holds no key: the copy has no socket to protect.
+7. **Security advisories cover the patched copies too.** `cargo-deny` matches an advisory only against a package that
+   comes from a registry, and Cargo gives a path package no source, so its run over the product graph passes over
+   `vendor/yamux`, `vendor/libp2p-tls`, `vendor/libp2p-quic`, `vendor/dioxus-desktop`, `vendor/dioxus-interpreter-js` and
+   `vendor/muda`. `vendor/released.json` names the crates.io release that each copy is made from, and `just deny` checks
+   those releases in a run of its own, with the `[advisories]` section of `deny.toml` and without a network. The file is a
+   `cargo metadata` document written by hand: it adds nothing to `Cargo.lock`, and the check downloads none of the six
+   crates. The recipe is red when a release has a published advisory (a vulnerability, unsound code or an unmaintained crate), when the
+   version in the file differs from the manifest of the copy, and when a copy is missing from the file. An advisory
+   names the release, not the copy, so a copy that already carries the fix is red as well until it moves to the fixed
+   release. An `ignore` entry for a copy needs a policy file of its own for this run: in `deny.toml` it would match
+   nothing in the product graph, and an unused entry fails there. The database is RustSec, as for every
+   other package: this check does not see an advisory published only elsewhere (GitHub's database holds three for
+   `yamux` releases before 0.13.10 that RustSec does not have). Those are looked for once per milestone, at its
+   security review, and not in every change: `osv-scanner` compares the lock files, the patched copies included, with
+   the database of osv.dev, which holds both lists (`docs/dev.md`, "Second list of known security holes: osv-scanner").
+8. **The TLS provider of `libp2p`.** Every TCP and QUIC connection between Pigeon peers runs TLS 1.3 with one key
+   exchange group, X25519MLKEM768. `aws-lc-rs` and `aws-lc-sys` provide it and run on every handshake; `ring` stays
+   below `libp2p-tls`, `libp2p-quic`, `rcgen` and `rustls-webpki`. They leave when a `ring` or pure-Rust provider of
+   `rustls` ships the group. `libp2p-tls` 0.7.0 has no setting for the groups, so `vendor/libp2p-tls` is that release
+   with three changes: the group list holds X25519MLKEM768 alone, no key log is installed, and no session is kept to
+   resume, because a ticket holds a certificate of up to 64 KiB that the peer chose (`PIGEON-PATCH.md`). No parameter,
+   feature or environment variable brings another group, the key log or the tickets back.
+
+   How it is tested. No crate outside `pigeon-crypto` names a TLS library, in tests too. The group list and the
+   resumption settings of the two configuration functions, which TCP and QUIC share, and the group negotiated on a TCP connection are read through
+   the `libp2p` facade. The peer without the hybrid group is `go-libp2p` with `GODEBUG=tlsmlkem=0`, over TCP and
+   QUIC, as dialer and as listener; the same peer with its default groups connects, which shows that the group alone
+   is refused (`e2e/flows/f35_hybrid_key_exchange`).
+9. **The cipher of `pnet`.** `pigeon-node` alone turns on the `pnet` feature of `libp2p`, in its own manifest. It adds two
+   packages to the lock, both pinned by version in `deny.toml`: `libp2p-pnet` 0.27.0, unmodified, and `salsa20` 0.11.0, the
+   RustCrypto XSalsa20 it puts under every byte of a private connection. `salsa20` is pure Rust and stays below the `libp2p`
+   facade, so it needs no exception. `libp2p-pnet` draws the nonce of each connection from `rand` and is therefore in the
+   list of the parents of `rand` (ADR 0013 row 18). Cargo unifies features over the workspace, so a build of the whole
+   workspace compiles `pnet` below the other users of `libp2p` too; none of them can hold a network key, which only
+   `pigeon-node` opens.
 
 **Consequences.** Adding a native toolkit anywhere but under `pigeon-crypto` fails `just guards` until an
 amendment adds an entry, reviewed as a security change. The feature-unification effect on `Cargo.lock` and the
@@ -282,7 +435,9 @@ hand-written fixtures.
 
 | Topic | Decision |
 |---|---|
-| Crypto-library exceptions (section 6; 2026-10-23) | section 13.2 "only `crypto` depends on cryptographic libraries" has two recorded exceptions, nothing else: OpenSSL, vendored by `openssl-src` and linked by `openssl-sys`, below `rusqlite` with the feature `bundled-sqlcipher-vendored-openssl`, enabled by `pigeon-sqlcipher` alone (the `SQLCipher` backend of `pigeon-store`, section 14 item 1), for SQLCipher page encryption (no code of either crate calls OpenSSL directly; the SQLCipher and SQLite C sources come from the crate `sqlcipher-src` 420.0.0, which also carries libtomcrypt sources that the native build does not compile, and no new toolkit is linked; the `wasm32` SQLCipher route would compile libtomcrypt and is not built in v1); and the `libp2p` transport toolkits `ring` and `aws-lc-rs` / `aws-lc-sys`, accepted below the `libp2p` facade of `pigeon-node`, `pigeon-libp2p-client` and `pigeon-net`, which records what Noise and QUIC/TLS pull in under the existing facade rule (`ring` is not pure Rust; `aws-lc` is not removed: there is no ring-only TLS provider, and `aws-lc-rs` stays as the only `X25519MLKEM768` source). The guard (`just guards`) walks the dependency closure of every crate but `pigeon-crypto` for cryptographic toolkits (`openssl*`, `boring*`, `aws-lc*`, `ring`, `wolfssl*`, `mbedtls*`, `botan*`, `nettle*`, `gnutls*`, `bssl*`, `s2n-tls*`, `pqcrypto*`, `oqs*`, `secp256k1-sys`, `blst`, `native-tls`, `libsodium-sys*`, `sodiumoxide`) and allows only the entries of an explicit allow-list (`tools/guards/crypto-exceptions.txt`) |
+| The UI runtime of the desktop client (section 6 items 5 and 6, section 7; 2026-12-05; built; it runs on Linux and macOS) | No toolkit exception for `pigeon-client`. Dioxus 0.7.10 enters through `dioxus` (`default-features = false`; `macro`, `html`, `signals`, `hooks`) and `dioxus-desktop` (`default-features = false`; `tokio_runtime`), both pinned exactly; `dioxus-desktop` is the copy `vendor/dioxus-desktop`, because the crates.io release brings `native-tls`, `ring`, `aws-lc-rs` and the `image` codecs behind no Cargo feature and sends every change of the page over a WebSocket on a loopback TCP listener. The copy removes code (no `image`, `infer`, `rfd`, `tray-icon`, `global-hotkey`, `webbrowser`, `dioxus-devtools`), denies navigation outside the app by default, and sends the changes of the page over the app's own custom protocol, so the client process opens no socket for its UI (no `tungstenite`, `rand` 0.9 or `subtle`). Two more copies with one change each: `vendor/dioxus-interpreter-js` wipes the buffers of the edit channel on reset (`vendor/dioxus-interpreter-js/PIGEON-PATCH.md`), and `vendor/muda` builds the macOS menu icon without `png`, so no codec is in the closure and there is no codec exception. The copy goes away when a Dioxus release puts those dependencies behind Cargo features and offers an edit transport without a listener |
+| Crypto-library exceptions (section 6; 2026-10-23) | section 13.2 "only `crypto` depends on cryptographic libraries" has two recorded exceptions, nothing else: OpenSSL, vendored by `openssl-src` and linked by `openssl-sys`, below `rusqlite` with the feature `bundled-sqlcipher-vendored-openssl`, enabled by `pigeon-sqlcipher` alone (the `SQLCipher` backend of `pigeon-store`, section 14 item 1), for SQLCipher page encryption (no code of either crate calls OpenSSL directly; the SQLCipher and SQLite C sources come from the crate `sqlcipher-src` 420.0.0, which also carries libtomcrypt sources that the native build does not compile, and no new toolkit is linked; the `wasm32` SQLCipher route would compile libtomcrypt and is not built in v1); and the `libp2p` transport toolkits `ring` and `aws-lc-rs` / `aws-lc-sys`, accepted below the `libp2p` facade of `pigeon-node`, `pigeon-libp2p-client` and `pigeon-net`, which records what TLS over TCP and over QUIC pulls in under the existing facade rule (`ring` is not pure Rust; `aws-lc-rs` and `aws-lc-sys` stay as the only `X25519MLKEM768` provider and run on every handshake, section 6 item 8). The guard (`just guards`) walks the dependency closure of every crate but `pigeon-crypto` for cryptographic toolkits (`openssl*`, `boring*`, `aws-lc*`, `ring`, `wolfssl*`, `mbedtls*`, `botan*`, `nettle*`, `gnutls*`, `bssl*`, `s2n-tls*`, `pqcrypto*`, `oqs*`, `secp256k1-sys`, `blst`, `native-tls`, `libsodium-sys*`, `sodiumoxide`) and allows only the entries of an explicit allow-list (`tools/guards/crypto-exceptions.txt`) |
+| Apple Security framework bindings (section 6; 2026-12-17) | `core-foundation` 0.9.4 and `core-foundation-sys` 0.8.7, and an `extern "C"` block of Security framework functions declared in the macOS leaf `pigeon-macos` (section 15), bind an operating-system service: they hold no algorithm of their own (the Security framework and `securityd` do the work), the class of `windows-sys` in the Win32 leaf (section 11). They are not cryptographic libraries under this section, and no toolkit pattern names them. They are allowed only in the macOS leaf, under `cfg(target_os = "macos")`, with exact pins; the leaf declares only the keychain functions that the design of the macOS T1 store lists and the three that check the signature of the running program (section 15, item 10), so no other Security function can be called, and it never derives, encrypts, signs or draws randomness. `security-framework-sys` is not used. The wrapper crate `security-framework` is banned for this use: it frees the password buffers it returns without wiping them (ADR 0008 section 2.7 rule 1) and compiles its TLS, random and key wrappers with no feature gate; the Secure Enclave route B, if chosen, lifts the ban in its own design |
 
 ## 7. The image codec crate `pigeon-image`
 
@@ -296,6 +451,18 @@ section 14, which adds no I/O because `image` is pure computation. The reasons, 
 "The image codec crate". A second rule of the same script, `[transitive-codec]`, refuses the same
 packages anywhere in the closure of a member other than `pigeon-image` (a member's own dependencies are walked, never
 another member's), so a third-party crate cannot carry a codec into a crate that may not name one.
+
+**No codec below the UI runtime of the desktop client (decided 2026-12-05; amended 2026-12-07).** The rule exists so
+that no crate but `pigeon-image` decodes a picture that came from outside. The crates.io release of `dioxus-desktop`
+0.7.10 breaks it twice: it depends on `image` 0.25.10 with its default codecs (to decode a window icon), and on
+`muda` 0.17.2, the menu bar, which depends on `png` 0.17.16 on macOS behind no Cargo feature. The copy of section 6
+item 5 removes `image` and the icon code. `muda` stays: on macOS the Edit menu is what makes the paste shortcut reach
+a text field of the webview, and the client needs it for the recovery seed and the contact card. `muda` used `png` as
+an encoder only (`platform_impl/macos/icon.rs` turned the RGBA pixels of a menu icon into PNG bytes for `NSImage`),
+and the client gives the menu no icon. So `muda` is patched too (`vendor/muda`, through `[patch.crates-io]`; its
+`PIGEON-PATCH.md` lists the change and the condition under which the copy goes away): the macOS icon is an empty
+`NSImage` of the asked size, and `png` with its compression crates leaves `Cargo.lock`. `[transitive-codec]` keeps
+its rule unchanged and reports nothing below `pigeon-client`; there is no codec exception and no allow-list for one.
 
 ## 8. Adding a crate, and the clippy ban list every member carries
 
@@ -318,11 +485,12 @@ member's `clippy.toml` repeats the entries that reach it; `Rule::ClippyBans` com
   it; `DeviceAuthKey::sign` is callable only inside `pigeon-crypto`. A member without the right fails to compile, so
   no `clippy.toml` block repeats the rule.
 - **A crate that needs `unsafe` is not added by this list.** `unsafe_code` is `forbid` in every member and only
-  `pigeon-win32` may lower it (section 11).
+  the unsafe leaves `pigeon-win32` (section 11) and `pigeon-macos` (section 15) may lower it.
 
 The crates added by the list so far are `pigeon-image` (section 7), `pigeon-win32` (section 11), `pigeon-new-device` (section 12), `pigeon-libp2p-client` (section 14 item 3; it carries the file-ban block), `pigeon-test-support` (section 9; a dev-only leaf with no ban), `pigeon-crypto-base` (section 13.3, "The crypto base crate"), `pigeon-node-charter` (section 13.3, Graph rule 12), `pigeon-store-charter` (section 13.3, Graph rule 13), `pigeon-directory-charter` (section 13.3, Graph rule 15), `pigeon-directory` (section 13.3, Graph rule 16), `pigeon-keys` (section 13.3, "The key adapter crate"; its own rows are the four clock rows) and `pigeon-crypto-primitives` (section 13.3, "The seed-derive crate"; no row of its own) and `pigeon-key-protection` (section 13.3, "The key protection crate") and `pigeon-key-protection-charter` (section 13.3, Graph rule 17).
 `pigeon-fsio` (section 13.3, "The file and clock leaf crate") was added by the same list; its crate block bans the file calls it never makes.
 `pigeon-secret-bus` (section 13.3, "The Secret Service bus leaf crate") was added by the same list; its crate block bans the bus connection calls it never makes and the file calls of the durability block of `platform`.
+`pigeon-macos` (section 15) was added by the same list, as an unsafe leaf on the pattern of `pigeon-win32`; its crate block is the one of `pigeon-win32`.
 
 ## 9. Dev-only edges: the Argon2 group holder, the device signing key of `sdk` and the test helper crate
 
@@ -336,25 +504,28 @@ without the check is an escape. `pigeon-sdk`, `pigeon-store` and `pigeon-node` a
 the feature in their `[dev-dependencies]`, and so does `pigeon-libp2p-client`. These crates cannot:
 
 - `pigeon-cli` opens profiles (production Argon2id) in its tests through `sdk`, and section 13.2 gives it no `crypto`
-  edge. A feature of `sdk` that forwards `pigeon-crypto/test-support` is refused by the `crypto-test-support` rule,
-  so the feature cannot travel through `sdk`.
+  edge. The `test-support` feature of `sdk` forwards `pigeon-crypto/test-support`, but
+  `tools/dev/nextest-groups-check.py` asks every package for an entry of its own (section 13.3), so the holder never
+  depends on what `sdk` forwards.
 - `pigeon-client` reaches `crypto` through `sdk`: the desktop start-up runs the generator check of `sdk`, so every
   test build of the client links `crypto`, and the holder would be compiled out of `-p pigeon-client` the same way.
 - `pigeon-crypto` itself: its unit tests have `cfg(test)`, but its integration binaries (`tests/*.rs`) link the
   library without it.
 
-The self edge of `pigeon-sdk` is of another kind: it has no `crypto` feature to forward. Its self dev-dependency compiles
-`Profile::device_key_for_test`, the one way for the integration tests of `sdk` to reach the device signing key without a
-`SendPermit` (ADR 0027 section 2.4), and `ProfileEnvironment::test_cost` (ADR 0002 section 2.3), and no product build
-carries either.
+The self edge of `pigeon-sdk` is of another kind: `sdk` has its own dev entry on `pigeon-crypto`, so the holder does
+not need it. Its self dev-dependency compiles `Profile::device_key_for_test`, the one way for the integration tests of
+`sdk` to reach the device signing key without a `SendPermit` (ADR 0027 section 2.4), `ProfileEnvironment::test_cost`
+(ADR 0002 section 2.3), `ProfileEnvironment::without_key_store` and `ProfileEnvironment::with_real_key_store` (ADR 0008
+section 2.13) and the module `test_support`, and no product build carries any of them.
 
-The edge of `pigeon-libp2p-client` to `pigeon-store` carries no feature. The tests of `pigeon-libp2p-client` open the databases of test profiles, so they
-name `pigeon-store`; its library must not, because the store opens key files and holds mailbox keys. The edge of
-`pigeon-libp2p-client` to `pigeon-sdk` with `test-support` needs no row: the crate may depend on `sdk` (section 3), and
-the rule `sdk-test-support` refuses the feature outside `[dev-dependencies]`.
+The edge of `pigeon-libp2p-client` to `pigeon-store` carries no feature. The tests of `pigeon-libp2p-client` open the
+databases of test profiles, so they name `pigeon-store`; its library must not, because the store opens key files and
+holds mailbox keys. The edges of `pigeon-libp2p-client`, `pigeon-cli` and `pigeon-client` to `pigeon-sdk` with
+`test-support` need no row: these crates may depend on `sdk` (section 3), and the rule `sdk-test-support` refuses the
+feature outside `[dev-dependencies]`.
 
 The edges to `pigeon-test-support` are of one more kind: `pigeon-test-support` is a leaf with no dependency that holds the thin wrappers of the
-`std::fs` mutators and of `std::process::Command::new` that tests need. A member bans those calls in its `clippy.toml`,
+`std::fs` mutators and readers and of `std::process::Command::new` that tests need. A member bans those calls in its `clippy.toml`,
 because its product code must never make them; its tests call them through this crate, whose own `clippy.toml` has no
 such ban, so no test file of a member carries a lint suppression for them. Only the members that the table below lists may name it, each as a `[dev-dependencies]` entry with no feature. The crate names no
 member, no cryptographic library and no `cfg`, so a test helper that needs a seed, a signature or a call into a member
@@ -392,8 +563,10 @@ of its row (`none`: no feature):
 | `pigeon-sqlcipher` | `pigeon-platform` | `test-support` | The unit tests of the backend connect with a real database key of the password chain; its unlock environment takes the memory probe and the monotonic clock of `platform`, whose stepping test clock exists only under `test-support`. The library names no `platform` item. |
 | `pigeon-keys` | `pigeon-crypto-primitives` | none | The tests generate keys and sign through the aborting generator `AbortingRng` of the primitive layer, the one operating-system draw of the workspace; the library never names it. The primitive layer depends on the adapter, so this closes a dev-dependency cycle, which cargo accepts. |
 | `pigeon-libp2p-client` | `pigeon-store` | none | The integration tests open the databases of test profiles and plant mailbox rows; the library never names the store (ADR 0028 section 2.4). |
+| `pigeon-client` | `pigeon-proto` | none | The tests publish real accounts to a directory in memory, a test double of the transport port of `sdk`, whose requests and answers are types of `proto`; the client never names the wire. |
 | `pigeon-cli` | `pigeon-test-support` | none | The tests plant password files, snapshots and lock files in a temporary directory. |
-| `pigeon-crypto` | `pigeon-test-support` | none | The compile-fail harness reads the error-code rule of the trybuild cases from the shared helper `trybuild::refused_error_lines`. |
+| `pigeon-client` | `pigeon-test-support` | none | The tests read the client sources, the files a backend run leaves and the core-file limit of the process. |
+| `pigeon-crypto` | `pigeon-test-support` | none | The compile-fail harness reads the error-code rule of the trybuild cases from the shared helper `trybuild::refused_error_lines`; the self-test tests start a child process with the planted fault. |
 | `pigeon-directory` | `pigeon-test-support` | none | The compile-fail harness of the directory charter reads the same error-code rule from the shared helper. |
 | `pigeon-fsio` | `pigeon-test-support` | none | The tests plant files, directories and modes in a temporary directory to show what each file call leaves. |
 | `pigeon-key-protection` | `pigeon-test-support` | none | The tests plant, move and remove the files of a temporary profile. |
@@ -440,17 +613,19 @@ items 5 and 6 there, item 6 is item 7 there and item 7 is item 8 there. Item 8 i
    what each does are in section 13.3, "The Win32 leaf", item 4. The rename is three steps (flush the source, move with write-through, flush the
    moved file), so the new name never points at data that is still only in the cache; its flag set is the one of
    the power-loss rule.
-5. **`unsafe_code` stays `forbid` everywhere else, held by the compiler and one manifest rule.** `rustc` refuses an
-   `allow(unsafe_code)` under `forbid` (error E0453), so no source edit in another member can open an `unsafe`
-   block; the manifest rule closes the one gap, a member that does not inherit the workspace table. Flags from
+5. **`unsafe_code` stays `forbid` in every member but the unsafe leaves (`pigeon-win32`, `pigeon-macos`,
+   section 15), held by the compiler and one manifest rule.** `rustc` refuses an `allow(unsafe_code)` under
+   `forbid` (error E0453), so no source edit in another member can open an `unsafe` block; the manifest rule closes the one gap, a member that does not inherit the workspace table. Flags from
    outside the manifests were probed: only `--cap-lints` lifts the `forbid`, through every variable that carries
    rustc flags, so the build files that can carry the cap are gate paths and the compiler oracle refuses the cap
    in the environment of the build (rows 6 and 7 of ADR 0029). The levels, the variables, the tests and the
    holders are written once, in section 13.3, "The Win32 leaf", item 6.
-6. **A closed `windows-sys` feature list**, so the binding surface of the leaf cannot grow without a reviewed change
-   of the list, the manifest and this ADR.
-7. **Platform `cfg` in `win32`.** The Windows half exists only under `cfg(windows)`, so `Rule::PlatformCfg`
-   exempts `pigeon-win32` like `pigeon-platform` and scans every other member.
+6. **Every `windows-sys` function is an `unsafe` foreign call**, so the binding surface of the leaf is held by what
+   holds every `unsafe` block: the call compiles only inside the leaf, `clippy` forces one documented operation per
+   block, a security review reads every block in the change that adds it, and the leaf manifests are gate paths.
+7. **Platform `cfg` in the unsafe leaves.** The Windows half exists only under `cfg(windows)` (and the macOS half
+   of `pigeon-macos` only under `cfg(target_os = "macos")`), so `Rule::PlatformCfg` exempts both unsafe leaves
+   like `pigeon-platform` and scans every other member.
 8. **Recorded exception: two planted generators in test trees.** Section 13.3, "The Win32 leaf", item 5.
 
 **Consequences.**
@@ -570,8 +745,9 @@ crates/
   store      encrypted local storage behind the record backend trait (ADR 0028 section 2.1); the record tags and the record-set sum of ADR 0002 section 2.12 stay in `Database`, above the trait; SQLCipher is the one backend, a second backend is a crate of its own
   net        the libp2p codecs of the two node protocols and the byte budget (the wire layers are in proto)
   core       account, device, network and sync logic as pure rules over values: no I/O and no ports (ADR 0028 section 2.4)
-  platform   per-platform adapters: keystore, key files, data directory, clocks and timer, locked memory. With its leaves `win32`, `fsio` and `secret-bus`, the ONLY place with platform cfg
+  platform   per-platform adapters: keystore, key files, data directory, clocks and timer, locked memory. With its leaves `win32`, `macos`, `fsio` and `secret-bus`, the ONLY place with platform cfg
   win32      the one crate with Win32 `unsafe` calls, behind safe typed functions; a leaf, `platform` is its only dependent (section 11)
+  macos      the one crate with macOS `unsafe` calls (the Keychain of the T1 adapter, the check of the program's own signature, the extended ACLs, the preferred languages), behind safe typed functions; a leaf, `platform` is its only dependent (section 15)
   fsio       the raw file and clock calls of `platform` behind purpose-typed functions; a leaf, `platform` is its only dependent (section 13.3)
   secret-bus the checked D-Bus connection of the Secret Service adapter of `platform`, Linux only; a leaf, `platform` is its only dependent (section 13.3)
   image      pure-Rust image codec; built: the received simple-lossy-WebP check and decode, not built yet: PNG and JPEG decode and the encoders (ADR 0017 sections 2.2 and 2.3); depends on no internal crate
@@ -600,8 +776,8 @@ Not built yet, in this listing: the web adapter of `store` (the page-encrypted S
 OpenMLS part of `crypto` (the communities); the PNG and JPEG decoders and the encoders of `image`; the node discovery and selection (`net` holds the `libp2p` codecs of
 `/pigeon/directory/0` and `/pigeon/mailbox/1` and the byte budget; their wire layers are in `proto`); the swarms, the governance, the administration and the serving of
 the web client of `node` (it is the public-network mailbox node, and its manifest has no feature for the web); the
-`napi-rs` binding of `sdk-node` (an empty skeleton); the Dioxus UI of `client` (a placeholder that holds the start-up
-guards). Every crate and folder of the listing exists.
+`napi-rs` binding of `sdk-node` (an empty skeleton); the web build of `client` (its desktop UI is built, with the first-run
+set-up, the contacts and the chats). Every crate and folder of the listing exists.
 
 ### 13.2 Dependency rules (checked in CI)
 
@@ -616,7 +792,7 @@ guards). Every crate and folder of the listing exists.
 - `sdk` owns the ports of the node connections (ADR 0028 section 2.4). Their libp2p adapters live in `libp2p-client`, which depends on `sdk`, `core`, `crypto`, `proto`, `net` and `platform`; only a composition root (`cli`, and `client` and `sdk-node` when they wire a node) depends on it. `sdk` has no direct dependency on `libp2p` and no edge to `net`.
 - `new-device` holds the new-device side of device linking (section 12): `crypto` ← `core` ← `new-device` ← `sdk`. Its direct edges are `crypto`, `proto` (the wire types of both client-to-node protocols) and `core`, never `net`, `store` or `platform`, in any dependency kind, and only `sdk` depends on it. It reaches the disk only through ports that `sdk` implements: its clippy configuration bans the `std::fs`, `std::os::unix::fs` and `std::process::Command` surface and the file-system methods of `std::path::Path`, with no row that excuses a use. It also carries the clock rule block of `sdk`, so the wait of the new device is measured on the injected `MonotonicClock` only and never on `Instant` or a tokio timer (section 4 item 6).
 - `key-protection` holds the root key of a profile behind `RootKeyHandle` (section 13.3, "The key protection crate"). Its direct edges are `core`, `crypto`, `proto`, `platform`, `store` and the leaf `key-protection-charter` (Graph rule 17), and only `sdk` depends on it, in every dependency kind (`ALLOWED_EDGES` and the `[[bans.deny]]` row `pigeon-key-protection:*` of `deny.toml`).
-- `win32` is the one crate that holds Win32 `unsafe` calls (section 11): the Windows owner-only access check, console input into a caller-owned wiped buffer, crash-dump control, the memory probe and the durable rename. It exposes safe typed functions only, depends on no internal crate and on `windows-sys` with a closed feature list, and only `platform` depends on it. `unsafe_code` is `forbid` in the workspace lints and in every member but `win32`, where it is `deny`; `rustc` refuses an `allow(unsafe_code)` under `forbid` (error E0453), and the guard refuses a lints table of its own in any other member. Platform `cfg` may appear in `platform`, in `win32`, in `fsio` and in `secret-bus` only.
+- `win32` is the one crate that holds Win32 `unsafe` calls (section 11): the Windows owner-only access check, console input into a caller-owned wiped buffer, crash-dump control, the memory probe and the durable rename. It exposes safe typed functions only, depends on no internal crate, and only `platform` depends on it. `macos` is the one crate that holds macOS `unsafe` calls (section 15), on the same terms. `unsafe_code` is `forbid` in the workspace lints and in every member but `win32` and `macos`, where it is `deny`; `rustc` refuses an `allow(unsafe_code)` under `forbid` (error E0453), and the guard refuses a lints table of its own in any other member. Platform `cfg` may appear in `platform`, in `win32`, in `macos`, in `fsio` and in `secret-bus` only.
 - No crate outside `crypto`, `keys` and `crypto-primitives` may depend on cryptographic libraries (`libsignal-*`, `openmls*`, `aes*`, `ed25519*`, `x25519*`, `argon2`, `hkdf`, `sha2`, `ring`, etc.), only `keys` may depend on the libsignal packages (section 13.3, "The key adapter crate") and `crypto-primitives` names `hkdf`, `hmac` and `sha2` alone (section 13.3, "The seed-derive crate").
 - In `apps/client` no `#[cfg(target_arch…)]` or `#[cfg(target_os…)]` is allowed. Platform differences go in `platform`.
 - `sdk-node` and the UI only translate types. They contain no protocol logic.
@@ -629,8 +805,8 @@ The values and rules of this ADR follow; sections 1 to 12 hold the reasons. The 
 
 1. Every dependency kind counts (normal, build, dev). Any internal edge not in the table fails `just guards` (`[direction]`).
 2. The graph is acyclic (every crate's closure excludes itself), dev edges included.
-3. `proto` is a leaf. `platform` is a leaf of the product graph apart from its edges to `win32`, `fsio`, `secret-bus` and `key-protection-charter`, which are leaves. `crypto-base` has one edge, to `platform` (the locked-allocation port), and only `crypto`, `keys` and `crypto-primitives` have an edge to it. `crypto`, `crypto-base`, `keys`, `crypto-primitives`, `proto`, `platform`, `win32`, `image` and `net` reach neither `core` nor `sdk`; `store` reaches `core` only through rule 10 and never reaches `sdk`.
-4. `win32`, `fsio` and `secret-bus` are leaves and only `platform` has an edge to any of them. `crypto-base`, `keys`, `crypto`, `store`, `node`, `sdk`, `libp2p-client`, `client` and `cli` reach them through `platform` and cannot name them; `net` depends on `proto` only and does not reach them.
+3. `proto` is a leaf. `platform` is a leaf of the product graph apart from its edges to `win32`, `macos`, `fsio`, `secret-bus` and `key-protection-charter`, which are leaves. `crypto-base` has one edge, to `platform` (the locked-allocation port), and only `crypto`, `keys` and `crypto-primitives` have an edge to it. `crypto`, `crypto-base`, `keys`, `crypto-primitives`, `proto`, `platform`, `win32`, `macos`, `image` and `net` reach neither `core` nor `sdk`; `store` reaches `core` only through rule 10 and never reaches `sdk`.
+4. `win32`, `macos`, `fsio` and `secret-bus` are leaves and only `platform` has an edge to any of them. `crypto-base`, `keys`, `crypto`, `store`, `node`, `sdk`, `libp2p-client`, `client` and `cli` reach them through `platform` and cannot name them; `net` depends on `proto` only and does not reach them.
 5. `node`'s closure contains none of `core`, `sdk` and `new-device`.
 6. `core` has no direct edge to `store`, `net` or `platform`, and its closure contains neither `store` nor `net`. Its direct edges are `crypto` and `proto`, and `image` is the third (the picture check of `profile_record`); it reaches `platform` only through `crypto`, so it gets the clock through the `pigeon_crypto::clock::Clock` re-export. `core` does no I/O: the ports and their adapters are outside `core` (ADR 0028 section 2.4).
 7. `image` is a leaf and only `core` may have an edge to it; the edge exists, so the closure of every crate that reaches `core` contains it and no other closure does: `new-device`, `sdk` and the crates above `sdk` do, and so does `store`, through the edge of rule 10; `node`'s does not: a node carries no codec.
@@ -658,10 +834,10 @@ The values and rules of this ADR follow; sections 1 to 12 hold the reasons. The 
 
 1. The only cryptographic libraries allowed in the dependency closure of a crate other than `pigeon-crypto` are two groups:
    - OpenSSL, as built by `openssl-src` and linked by `openssl-sys`, below `rusqlite` with the feature `bundled-sqlcipher-vendored-openssl`, enabled by `pigeon-sqlcipher` alone; `pigeon-store` reaches it only through `pigeon-sqlcipher` and names no `SQLite` or OpenSSL item. It is SQLCipher page encryption of the database at rest (ADR 0001 section 2.7.2), not a protocol primitive of Pigeon Swarm.
-   - The `libp2p` transport toolkits, `ring` and `aws-lc-rs` / `aws-lc-sys`, below the `libp2p` facade of `pigeon-node`, `pigeon-libp2p-client` and `pigeon-net`. They reach `node`, `libp2p-client` and `net` only: `cli` gets them through `libp2p-client`, and the walk does not enter another member. `aws-lc-rs` stays in the tree: there is no ring-only TLS provider, and `aws-lc-rs` is the only `X25519MLKEM768` source.
+   - The `libp2p` transport toolkits, `ring` and `aws-lc-rs` / `aws-lc-sys`, below the `libp2p` facade of `pigeon-node`, `pigeon-libp2p-client` and `pigeon-net`. They reach `node`, `libp2p-client` and `net` only: `cli` gets them through `libp2p-client`, and the walk does not enter another member. `aws-lc-rs` stays in the tree: it is the only `X25519MLKEM768` provider of `rustls` and runs on every TCP and QUIC handshake (section 6 item 8).
 2. No crate named `openssl*` (or any other entry of `CRYPTO_PATTERNS`) is a direct dependency of `pigeon-sqlcipher`, of `pigeon-store` or of any crate but `pigeon-crypto` (`[crypto]`). The workspace lint `unsafe_code = "forbid"` blocks hand-written FFI to libcrypto. The database key reaches SQLCipher only through `pigeon-crypto` (`DatabaseKey::with_sqlcipher_key_statement`, ADR 0002 section 2.1.1), as a `PRAGMA key` statement.
-3. `[transitive-crypto]` walks the resolved graph of `Cargo.lock` from every workspace member except `pigeon-crypto` (never into another member, which is walked on its own) and refuses a package of `TRANSITIVE_CRYPTO_PATTERNS`, reporting the path that reaches it: `openssl*`, `boring*`, `aws-lc*`, `ring`, `wolfssl*`, `mbedtls*`, `botan*`, `nettle*`, `gnutls*`, `bssl*`, `s2n-tls*`, `pqcrypto*`, `oqs*`, `secp256k1-sys`, `blst`, `native-tls`, `libsodium-sys*`, `sodiumoxide`. Each is also in `CRYPTO_PATTERNS` (a test checks it). The RustCrypto crates and the Rust TLS and Noise stacks (`sha2`, `rustls`, `snow`, …) are not on the list: the facade rule accepts them and they are not a second native implementation.
-4. The allow-list is `tools/guards/crypto-exceptions.txt`, one line per member, gateway and feature: `pigeon-sqlcipher` / `rusqlite` / `bundled-sqlcipher-vendored-openssl` (`openssl-src`, `openssl-sys`), and `pigeon-node`, `pigeon-libp2p-client` and `pigeon-net` / `libp2p` / `noise` (`ring`) and `quic` (`aws-lc-rs`, `aws-lc-sys`). An entry excuses its packages only below its gateway, the crates.io package that the member's own lock entry names (a git or path package with the same name is not the gateway); the same packages reached any other way are reported. Several entries may share a gateway (two members on `libp2p`): a package is excused when any entry of a gateway on its path lists it.
+3. `[transitive-crypto]` walks the resolved graph of `Cargo.lock` from every workspace member except `pigeon-crypto` (never into another member, which is walked on its own) and refuses a package of `TRANSITIVE_CRYPTO_PATTERNS`, reporting the path that reaches it: `openssl*`, `boring*`, `aws-lc*`, `ring`, `wolfssl*`, `mbedtls*`, `botan*`, `nettle*`, `gnutls*`, `bssl*`, `s2n-tls*`, `pqcrypto*`, `oqs*`, `secp256k1-sys`, `blst`, `native-tls`, `libsodium-sys*`, `sodiumoxide`. Each is also in `CRYPTO_PATTERNS` (a test checks it). The RustCrypto crates and the Rust TLS stack (`sha2`, `rustls`, …) are not on the list: the facade rule accepts them and they are not a second native implementation.
+4. The allow-list is `tools/guards/crypto-exceptions.txt`, one line per member, gateway and feature: `pigeon-sqlcipher` / `rusqlite` / `bundled-sqlcipher-vendored-openssl` (`openssl-src`, `openssl-sys`), and `pigeon-node`, `pigeon-libp2p-client` and `pigeon-net` / `libp2p` / `tls` (`ring`, `aws-lc-rs`, `aws-lc-sys`) and `quic` (`aws-lc-rs`, `aws-lc-sys`). An entry excuses its packages only below its gateway, the crates.io package that the member's own lock entry names (a git or path package with the same name is not the gateway); the same packages reached any other way are reported. Several entries may share a gateway (two members on `libp2p`): a package is excused when any entry of a gateway on its path lists it.
 5. The lock is unified over the whole workspace, so it cannot say which crate enabled a feature. A second check closes that: a member with no entry of its own for a gateway and feature that enables the feature on the gateway, in a dependency entry or in its `[features]` table (`<key>/<feature>` and `<key>?/<feature>`), is a violation.
 6. A malformed entry, an entry for a crate, dependency, feature or package the workspace does not have, a feature the member enables only as a dev or build dependency, a gateway that is not a crates.io package, a package not reached below the gateway from the entry's own member (a stale entry) or a duplicate stops the guard with an error (exit 2), never a pass. A missing file is an empty list.
 7. Adding a native toolkit anywhere but under `pigeon-crypto` fails `just guards` until an amendment of this ADR adds an entry, reviewed as a security change.
@@ -679,11 +855,11 @@ The values and rules of this ADR follow; sections 1 to 12 hold the reasons. The 
 
 The identity keys `IdentityPrivateKey` and `IdentityPublicKey` stay in `crypto` (`crates/crypto/src/identity.rs`), as wrappers of the adapter's curve keys: a re-export would carry every public method of the adapter's keys. The `test-support` feature of the adapter holds the helpers that the tests of `crypto` need to compare with libsignal; only the dev-dependency of `crypto` turns it on (`crates/crypto/tests/it/history_padded.rs`). Its `clippy.toml` repeats the shared entries of its closure and carries, below the marker, the four clock rows of `crypto`; the libsignal entries of the clippy ban list are gone, since only the adapter can name libsignal. Controls: `tools/guards/tests/deny_dependency_policy.rs`, `tools/guards/tests/metadata_check.rs` (`the_key_adapter_keeps_the_workspace_lints_plus_the_api_forbids_and_no_doctest`, `a_public_libsignal_dependency_of_the_adapter_is_refused_in_every_table_and_spelling`), the closed-leaf row of `tools/guards/tests/support/metadata_check_units.py`, `tools/guards/tests/clippy_bans.rs` (`every_key_adapter_clock_row_fires_on_its_planted_use`), the host rows `just public-api-keys` and `just public-api-keys-plants` (`tools/refactor/public-api.sh --keys`, a host step of the gate job: the `cargo public-api` listings and the messages of `exported_private_dependencies` on host and wasm32 against the reviewed files of `crates/keys/tests/public-api/`, each planted exposure red), whose files `crates/keys/tests/public_api.rs` holds to the rule, `crates/keys/tests/it/keys_digest.rs` (every file rustc reads for the library, from its dep-info files, lies in the crate and matches the reviewed digest) and `crates/crypto/tests/doctest_boundary.rs` (a doctest of `crypto` that names a libsignal item does not compile, E0433).
 
-**The primitive layer crate (ADR 0004 section 3).** `pigeon-crypto-primitives` (`crates/crypto-primitives`) holds the HKDF of the seed (ADR 0001 section 2.3) behind one function per purpose in its one public module `seed`: `identity_key`, `identity_pq` and `history_root_v1`, each taking `&[u8; 64]` and returning a type of its own (`IdentityKeySeed`, `IdentityPqSeed`, `HistoryRoot`) that holds a `Secret<[u8; 32]>`; the two identity seeds leave it through `into_secret(self)`, by value, consumed in one expression of `crypto`, and `HistoryRoot` has no byte exit: `HistoryRoot::object_key(&[u8; 35])` expands the object key of a parsed header (ADR 0019 section 2.3) from the locked block straight into the `ObjectKey` of the adapter. The labels, the absent salt and the length are private constants of the crate, so a second caller can only recompute the same value: no public function takes a label, a salt rule, a cost or a length, and no public item names a hash, MAC or KDF type. Beyond the seed derive it holds six more modules. `password`: `pw_key(&[u8], &[u8; 16], Cost)` is the one Argon2id call of the product (ADR 0002 section 2.4); a `Cost` is made only by `Cost::product`, which checks the window of section 2.3, so no function takes a cost number; the result is a `PwKey` with no byte exit. `unlock`: `password_and_factor`, `factor_only` and `password_only` take the `PwKey` and the `Factor` and return the `WrapKey` of the key adapter; the three labels and the expander are private. `factor`: `derive` takes the sealed `FactorSource`, the `KeyLocator` and the typed `HardwareInput`, refuses an input of another shape than the kind's before the adapter is asked, checks the raw output and makes the `Factor` with HKDF; `of_t1_value` does the same for a drawn T1 value. `local_protection`: `record_keys(&[u8; 32])` expands the tag key and the record-set key of a database key (ADR 0002 section 2.12) into `RecordKeys`, whose `tag`, `verify`, `add` and `remove` make and check the tag of a record and fold it into the sum; the element of a tag never leaves the module, and the keys have no byte exit. `random`: the aborting draw path `fill`, the health check of the generator and the hedged derivation `hedge` of ADR 0013 sections 3.2, 3.6 and 3.7; the operating-system generator is named in two bodies of that module and nowhere else of the workspace, and no public function takes `R`, a domain label or an output length that the domain does not fix. `node_keys`: `OperatorKey`, `NodeSecret` and `NodeHedgeKey`, each a locked block with no byte exit; the operator key seals and opens the 60-byte body of a sealed node key file under AES-256-GCM (its AES key and its hedge key are made inside each call and never returned), and a new node secret or identity seed leaves the module only sealed, under a nonce hedged over its plaintext and the AAD (ADR 0013 rows 37 to 40); the slot, the file header and the AAD are built in `crypto`, whose `node_keys` functions all take the `NodeCharter` first. The `test-support` feature adds `Cost::test`, `Factor::from_test_bytes`, `Factor::test_bytes` and `HistoryRoot::test_bytes` and the group check `argon2_group` (section 9). Its internal edges are `crypto-base` (for `Secret`), `keys` (for `WrapKey` and `ObjectKey`) and `platform` (for the factor port); `crypto` is its only dependant, in every dependency kind, and `keys` its only other, as a dev-dependency for the aborting test generator (`[direction]`, the `[[bans.deny]]` row `pigeon-crypto-primitives:*` of `deny.toml` whose wrappers are `pigeon-crypto`, `pigeon-keys` and the crate itself, and the closed row of `metadata_check_units.py`); of the cryptographic libraries it names `argon2`, `hkdf`, `hmac` (for the `zeroize` feature of the inner HMAC state, ADR 0001 rule 10), `sha2` and `subtle` alone, and `rand` (as `rand09`) for the operating-system draw `random::fill` and the generator traits (the `rand` row of `deny.toml` lists it beside `crypto` and `keys`); it names no `rand_core` or `getrandom` itself (`API_LEAVES` of `metadata_check.py`; the `argon2` row of `deny.toml` lists it as the one member parent), and its lints table is the one of the key adapter (the workspace table plus the API forbids and `clippy::pub_use`). Its surface equals `crates/crypto-primitives/public_items.txt`, read by the inventory of `crypto` (`crates/crypto/tests/it/primitives_surface.rs`): every function parameter is one of a closed set of shapes, each allowed in the named functions only (the receiver, the 64 seed bytes, the 35 header bytes, the 32 database key bytes, the name, sequence number, value, tag and sum of a record, the password bytes, the 16-byte salt, a `Cost`, a `PwKey`, a `Factor` and the factor port types), and no public path of `crypto` resolves into this crate or into `hkdf`, `hmac`, `sha2`, `digest`, `argon2`, `password_hash` or `blake2`. The compile-fail cases `seed_*` of `crates/crypto/tests/ui/boundary/` hold the purpose types (no label, one input length, no crossed outputs, no field, byte getter, `Clone`, `Debug`, `Default` or struct expression), with their twins in `tests/ui/pass/seed_purpose_twins.rs`; the cases `argon2_*`, `password_key_*`, `cost_*`, `unlock_*` and `factor_*` hold the password key, the wrap keys and the factor the same way, with their twins in `tests/ui/pass/password_chain_purpose_twins.rs`; the cases `history_*` and `record_keys_*` hold the object key and the record keys the same way, with their twins in `tests/ui/pass/storage_keys_purpose_twins.rs`. A second `Hkdf` site in the crate changes a gate path (`.forgejo/gate-paths.txt`), so it is a reviewed diff.
+**The primitive layer crate (ADR 0004 section 3).** `pigeon-crypto-primitives` (`crates/crypto-primitives`) holds the HKDF of the seed (ADR 0001 section 2.3) behind one function per purpose in its one public module `seed`: `identity_key`, `identity_pq` and `history_root_v1`, each taking `&[u8; 64]` and returning a type of its own (`IdentityKeySeed`, `IdentityPqSeed`, `HistoryRoot`) that holds a `Secret<[u8; 32]>`; the two identity seeds leave it through `into_secret(self)`, by value, consumed in one expression of `crypto`, and `HistoryRoot` has no byte exit: `HistoryRoot::object_key(&[u8; 35])` expands the object key of a parsed header (ADR 0019 section 2.3) from the locked block straight into the `ObjectKey` of the adapter. The labels, the absent salt and the length are private constants of the crate, so a second caller can only recompute the same value: no public function takes a label, a salt rule, a cost or a length, and no public item names a hash, MAC or KDF type. Beyond the seed derive it holds six more modules. `password`: `pw_key(&[u8], &[u8; 16], Cost)` is the one Argon2id call of the product that sees a password (ADR 0002 section 2.4), and `known_answer()` takes no argument and gives the fixed output of the start-up self-test (ADR 0001 section 2.15); a `Cost` is made only by `Cost::product`, which checks the window of section 2.3, so no function takes a cost number; the result is a `PwKey` with no byte exit. `unlock`: `password_and_factor`, `factor_only` and `password_only` take the `PwKey` and the `Factor` and return the `WrapKey` of the key adapter; the three labels and the expander are private. `factor`: `derive` takes the sealed `FactorSource`, the `KeyLocator` and the typed `HardwareInput`, refuses an input of another shape than the kind's before the adapter is asked, checks the raw output and makes the `Factor` with HKDF; `of_t1_value` does the same for a drawn T1 value. `local_protection`: `record_keys(&[u8; 32])` expands the tag key and the record-set key of a database key (ADR 0002 section 2.12) into `RecordKeys`, whose `tag`, `verify`, `add` and `remove` make and check the tag of a record and fold it into the sum; the element of a tag never leaves the module, and the keys have no byte exit. `random`: the aborting draw path `fill`, the health check of the generator and the hedged derivation `hedge` of ADR 0013 sections 3.2, 3.6 and 3.7; the operating-system generator is named in two bodies of that module and nowhere else of the workspace, and no public function takes `R`, a domain label or an output length that the domain does not fix. `node_keys`: `OperatorKey`, `NodeSecret` and `NodeHedgeKey`, each a locked block with no byte exit; the operator key seals and opens the 60-byte body of a sealed node key file under AES-256-GCM (its AES key and its hedge key are made inside each call and never returned), and a new node secret or identity seed leaves the module only sealed, under a nonce hedged over its plaintext and the AAD (ADR 0013 rows 37 to 40); the slot, the file header and the AAD are built in `crypto`, whose `node_keys` functions all take the `NodeCharter` first. The `test-support` feature adds `Cost::test`, `Factor::from_test_bytes`, `Factor::test_bytes` and `HistoryRoot::test_bytes` and the group check `argon2_group` (section 9). Its internal edges are `crypto-base` (for `Secret`), `keys` (for `WrapKey` and `ObjectKey`) and `platform` (for the factor port); `crypto` is its only dependant, in every dependency kind, and `keys` its only other, as a dev-dependency for the aborting test generator (`[direction]`, the `[[bans.deny]]` row `pigeon-crypto-primitives:*` of `deny.toml` whose wrappers are `pigeon-crypto`, `pigeon-keys` and the crate itself, and the closed row of `metadata_check_units.py`); of the cryptographic libraries it names `argon2`, `hkdf`, `hmac` (for the `zeroize` feature of the inner HMAC state, ADR 0001 rule 10), `sha2` and `subtle` alone, and `rand` (as `rand09`) for the operating-system draw `random::fill` and the generator traits (the `rand` row of `deny.toml` lists it beside `crypto` and `keys`); it names no `rand_core` or `getrandom` itself (`API_LEAVES` of `metadata_check.py`; the `argon2` row of `deny.toml` lists it as the one member parent), and its lints table is the one of the key adapter (the workspace table plus the API forbids and `clippy::pub_use`). Its surface equals `crates/crypto-primitives/public_items.txt`, read by the inventory of `crypto` (`crates/crypto/tests/it/primitives_surface.rs`): every function parameter is one of a closed set of shapes, each allowed in the named functions only (the receiver, the 64 seed bytes, the 35 header bytes, the 32 database key bytes, the name, sequence number, value, tag and sum of a record, the password bytes, the 16-byte salt, a `Cost`, a `PwKey`, a `Factor` and the factor port types), and no public path of `crypto` resolves into this crate or into `hkdf`, `hmac`, `sha2`, `digest`, `argon2`, `password_hash` or `blake2`. The compile-fail cases `seed_*` of `crates/crypto/tests/ui/boundary/` hold the purpose types (no label, one input length, no crossed outputs, no field, byte getter, `Clone`, `Debug`, `Default` or struct expression), with their twins in `tests/ui/pass/seed_purpose_twins.rs`; the cases `argon2_*`, `password_key_*`, `cost_*`, `unlock_*` and `factor_*` hold the password key, the wrap keys and the factor the same way, with their twins in `tests/ui/pass/password_chain_purpose_twins.rs`; the cases `history_*` and `record_keys_*` hold the object key and the record keys the same way, with their twins in `tests/ui/pass/storage_keys_purpose_twins.rs`. A second `Hkdf` site in the crate changes a gate path (`.forgejo/gate-paths.txt`), so it is a reviewed diff.
 
 **The key protection crate (ADR 0004 section 3, ADR 0028 sections 2.5.5 and 2.5.8).** `pigeon-key-protection` (`crates/key-protection`) holds the code that decides how the root key of a profile is protected and the only holder of the root key itself: the set-up, unlock, change, clean-up and removal of the key files, the creation and the open of a profile up to its database, the held single-open lock (`HeldLock`) and the keys of the draft of a new device. The root key lives behind `RootKeyHandle`, which has no `Clone`, `Debug`, `Display`, `Serialize`, accessor or public constructor and zeroizes on drop; its operations seal and open the records that the root key protects (private prekeys, received write grants, own mailboxes, the device state and the stored seed) and never return or lend the key. `pigeon-sdk` is its only dependent, so no `sdk` module can obtain or hold a `RootKey`: the compile-fail tests of both crates hold it, and `crates/key-protection/public_items.txt` lists every public item, none of which names the root key. The crate re-exports no item of a lower crate, and its `test-support` feature (the T1 store doubles and the lock held by nobody) is enabled from `[dev-dependencies]` only.
 
-**The file and clock leaf crate (ADR 0004 section 3).** `pigeon-fsio` (`crates/fsio`) holds the raw file and clock calls of `platform` behind functions whose argument types carry the policy, so no member needs a lint suppression for them: `clock::system_time` (the one read of the system clock; `Date.now()` on `wasm32`), `owner_only` (the exclusive create with mode `0600`, which mints the `NewFile` that alone may remove that file or become a `SyncedTemporary`; the restriction of a file to `0600` and of a directory to `0700`; no mode argument but the test-only `set_mode_for_a_test`; `NewFile::write_sync_and_keep` sets mode `0600` on the new file by `restrict_to_owner`, writes, syncs the file and its directory and keeps the file at its own name, and removes it on any failure (the operator key file, ADR 0031 section 5.1 rule 3)), `barrier` (the four commits of the durability barrier of ADR 0008 section 2.10, `replace` and `link_new` taking a `SyncedTemporary` by value; every single step is crate-private), `lock` (the sidecar `<db>.lock`, and the sidecar `node.lock` inside the data directory, opened without following a link and not inherited by a child process (ADR 0031 section 5.3 rule 1); both owner-only and never truncated, and a `LockSidecar` locks once into a `HeldSidecar`), `key_file` (the read-only open of a node key file with `O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC`, whose `OpenedKeyFile` reads its `KeyFileFacts` from `fstat` of that descriptor and reads into a caller's buffer or up to a caller's cap; `KeyFileFacts` is a plain value, not a token) and, on Linux, `data_dir` (the create with mode `0700`, the open without following a link, and the mode set again only through the `CreatedDir` of the create, which holds the descriptor that the create opened right after it, so the mode is set on no descriptor a caller opened; a swap of the path between the create and that open is excluded by the parent that `platform` checked before, which only root and the node's user can change). Off unix every file function answers `Unsupported` before any call, and so do `key_file` and the data directory sidecar off Linux. Every token has private fields and no `Clone`, `Copy`, `Default`, `Serialize` or `Display`, and its `Debug` shows no path. The rules that bind a call to the profile lock stay in `platform` (`KeyFileTarget`, `StagingPromotion`), whose crate-private paths reach this crate. Its only dependent is `platform`, in every dependency kind (`ALLOWED_EDGES`, held by the `Graph` control `test_each_closed_crate_has_exactly_its_listed_edges_and_dependants` of `tools/guards/tests/support/metadata_check_units.py`, and the `[[bans.deny]]` row of `deny.toml` whose one wrapper is `pigeon-platform`), which re-exports none of its items; its public API is recorded in `crates/fsio/public-api.txt`, which the review of the gate path compares with the output of `tools/refactor/public-api.sh pigeon-fsio`, and the whole crate is a gate path (`.forgejo/gate-paths.txt`). It may carry platform `cfg` and target-specific dependencies (`rustix` with `fs` on Linux, `js-sys` on `wasm32`), names no member and no cryptographic library, and its `test-support` feature is turned on only by the `test-support` feature of `platform` and by the dev-dependency of `platform` for its own tests (rule `platform-test-support` of `tools/guards`, and `just product`). Its `clippy.toml` bans every file call of the durability block of `platform` that it does not make, but `std::os::unix::fs::symlink`, which only its test-support `test_files::symlink` makes; it carries no `SystemTime::now` row (section 4 item 2). Its `test-support` feature adds `test_files`, the link and the raw open that the tests of `platform` call, so no test file of another crate needs a lint suppression. The compile-fail cases of the tokens are `crates/fsio/tests/purpose_types_ui.rs`.
+**The file and clock leaf crate (ADR 0004 section 3).** `pigeon-fsio` (`crates/fsio`) holds the raw file and clock calls of `platform` behind functions whose argument types carry the policy, so no member needs a lint suppression for them: `clock::system_time` (the one read of the system clock; `Date.now()` on `wasm32`), `owner_only` (the exclusive create with mode `0600`, which mints the `NewFile` that alone may remove that file or become a `SyncedTemporary`; the restriction of a file to `0600` and of a directory to `0700`; no mode argument but the test-only `set_mode_for_a_test`; `NewFile::write_sync_and_keep` sets mode `0600` on the new file by `restrict_to_owner`, writes, syncs the file and its directory and keeps the file at its own name, and removes it on any failure (the operator key file, ADR 0031 section 5.1 rule 3)), `barrier` (the four commits of a file of the durability barrier of ADR 0008 section 2.10, `replace` and `link_new` taking a `SyncedTemporary` by value, and two commits of a new folder: `name_folder` syncs every file of a complete folder and the folder, renames it and syncs the directory that holds it, and `keep_folder` syncs the directory that holds a folder that was just made; the node reaches the two only as `name_complete_folder` and `keep_new_folder` of `pigeon_platform::data_dir`, for the stores of a private network; every single step is crate-private), `lock` (the sidecar `<db>.lock`, and the sidecar `node.lock` inside the data directory, opened without following a link and not inherited by a child process (ADR 0031 section 5.3 rule 1); both owner-only and never truncated, and a `LockSidecar` locks once into a `HeldSidecar`), `key_file` (the read-only open of a node key file with `O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC`, whose `OpenedKeyFile` reads its `KeyFileFacts` from `fstat` of that descriptor and reads into a caller's buffer or up to a caller's cap; `KeyFileFacts` is a plain value, not a token) and, on unix, `data_dir` (the create with mode `0700`, the open without following a link, and the mode set again only through the `CreatedDir` of the create, which holds the descriptor that the create opened right after it, so the mode is set on no descriptor a caller opened; a swap of the path between the create and that open is excluded by the parent that `platform` checked before, which only root and the node's user can change). On Linux and Android there is also `core_filter`: `exclude_own_memory()` writes 0 to `/proc/self/coredump_filter`, with the path and the value fixed in the module and no argument, so no caller can write another file of `/proc` or widen the filter (ADR 0001 section 2.12); on other targets the module does not exist. Off unix every file function answers `Unsupported` before any call, `key_file` and the data directory sidecar included. Every token has private fields and no `Clone`, `Copy`, `Default`, `Serialize` or `Display`, and its `Debug` shows no path. The rules that bind a call to the profile lock stay in `platform` (`KeyFileTarget`, `StagingPromotion`), whose crate-private paths reach this crate. Its only dependent is `platform`, in every dependency kind (`ALLOWED_EDGES`, held by the `Graph` control `test_each_closed_crate_has_exactly_its_listed_edges_and_dependants` of `tools/guards/tests/support/metadata_check_units.py`, and the `[[bans.deny]]` row of `deny.toml` whose one wrapper is `pigeon-platform`), which re-exports none of its items; its public API is recorded in `crates/fsio/public-api.txt`, which the review of the gate path compares with the output of `tools/refactor/public-api.sh pigeon-fsio`, and the whole crate is a gate path (`.forgejo/gate-paths.txt`). It may carry platform `cfg` and target-specific dependencies (`rustix` with `fs` on unix, `js-sys` on `wasm32`), names no member and no cryptographic library, and its `test-support` feature is turned on only by the `test-support` feature of `platform` and by the dev-dependency of `platform` for its own tests (rule `platform-test-support` of `tools/guards`, and `just product`). Its `clippy.toml` bans every file call of the durability block of `platform` that it does not make, but `std::os::unix::fs::symlink`, which only its test-support `test_files::symlink` makes; it carries no `SystemTime::now` row (section 4 item 2). Its `test-support` feature adds `test_files`, the link and the raw open that the tests of `platform` call, so no test file of another crate needs a lint suppression. The compile-fail cases of the tokens are `crates/fsio/tests/purpose_types_ui.rs`.
 
 **The Secret Service bus leaf crate (ADR 0004 section 3).** `pigeon-secret-bus` (`crates/secret-bus`) holds the bus layer of the Secret Service adapter of `platform` (ADR 0008 section 2.7, "The bus"), so no member needs a lint suppression to open a D-Bus connection or to send on it: the bus address (`BusEnvironment`: every entry a local socket, else none is opened), the peer check (`open_checked_stream` reads the effective uid and the overflow uid itself and mints a `CheckedBusStream` only after the uid of the peer is checked, before any byte is sent), the one opener `run_on_bus` (it spends the `CheckedBusStream` by value, runs the operation on a scoped worker with `OPERATION_DEADLINE`, and builds the connection with the call bound `CALL_BOUND` in a private function, so a `Bus` exists only there), the owner pin of `Bus::call` (no destination parameter: the first reply pins its sender) and the first call with its race repeat (`call_first`, `FirstCall`). `BusError` holds a D-Bus error name, never its description or body; `platform` turns it into its own failure table with one `From` that lists every variant. The public API names no zbus item that opens, holds or sends on a connection and no socket item, and re-exports nothing of `zbus`, `nix` or `rustix`; `zbus::Message` is the reply of a call. `CheckedBusStream` has a private field and no `Clone`, `Copy`, `Default`, `Serialize`, `Display`, conversion to or from a socket or descriptor access; the compile-fail cases are `crates/secret-bus/tests/checked_stream_ui.rs`. The whole crate is `cfg(target_os = "linux")`, so it is empty on every other target; it may carry platform `cfg` and target-specific dependencies (`zbus`, `nix`, `rustix` with `net`, `serde`, on Linux), names no member and no cryptographic library, and its `test-support` feature (the call seam of the daemon tests, `PAC_MARKERS` entry `call_seam`) is turned on only by its own dev-dependency and by the dev-dependency of `platform`. Its only dependent is `platform`, in every dependency kind (`ALLOWED_EDGES`, held by the `Graph` control `test_each_closed_crate_has_exactly_its_listed_edges_and_dependants` of `tools/guards/tests/support/metadata_check_units.py`, and the `[[bans.deny]]` row of `deny.toml` whose one wrapper is `pigeon-platform`), which re-exports none of its items, and the whole crate is a gate path (`.forgejo/gate-paths.txt`). Its `clippy.toml` bans every bus connection call of the Secret Service block of `platform` but the two it makes (`zbus::connection::Builder::unix_stream`, `zbus::connection::Connection::call_method`), the five peer-credential calls that build a pid (it reads the peer uid through `nix` `getsockopt` of `PeerCredentials`), and the file calls of the durability block of `platform`, with no suppression site; `platform` bans all of them, those two included, with no suppression site.
 
@@ -701,7 +877,7 @@ The identity keys `IdentityPrivateKey` and `IdentityPublicKey` stay in `crypto` 
 **Dev-only `test-support` edges (ADR 0004 section 9).**
 
 1. Each edge of the table of section 9 is allowed only as a `[dev-dependencies]` entry with exactly the features of its row; the table and `DEV_ONLY_EDGES` are the only list of them, and the sync test fails when only one side changes. `pigeon-test-support` is a leaf: it is in `ALLOWED_EDGES` with no edge, and in no allowed list, so any normal, build or target-specific edge to it fails `[direction]` or `[platform-cfg]`, and it names no cryptographic library. They are not product edges: they are not in the section 3 table and not in `ALLOWED_EDGES`. `just product` proves that no product artifact carries `test-support` code.
-2. `[direction]` accepts an edge of `DEV_ONLY_EDGES` only as a `[dev-dependencies]` entry with exactly the features of its row: the same edge under `[dependencies]` or `[build-dependencies]`, or with other features, fails (fixtures `pass-dev-only-crypto-edges/` and `bad-dev-only-crypto-edges/`; `pass/crates/libp2p-client` holds the row without a feature). `cli` source still names only `sdk`, `libp2p-client` and `platform` types, and `client` source only `sdk` and `platform` types: Rust code could name `pigeon_crypto` in a test, which is the price of the edge, and it stays test code.
+2. `[direction]` accepts an edge of `DEV_ONLY_EDGES` only as a `[dev-dependencies]` entry with exactly the features of its row: the same edge under `[dependencies]` or `[build-dependencies]`, or with other features, fails (fixtures `pass-dev-only-crypto-edges/` and `bad-dev-only-crypto-edges/`; `pass/crates/libp2p-client` holds the row without a feature). `cli` source still names only `sdk`, `libp2p-client` and `platform` types, and `client` source only `sdk` and `platform` types, and `Libp2pConnector` of `libp2p-client` in `src/backend/connector.rs` alone (held by the `source_rules` test of the client): Rust code could name `pigeon_crypto` in a test, which is the price of the edge, and it stays test code.
 3. `tools/dev/nextest-groups-check.py` (run by `just test` and `just ci-crate`) fails when a workspace package whose dependency graph reaches `pigeon-crypto` does not enable `test-support` in its own `[dev-dependencies]`, so a new crate cannot add tests that derive outside the `argon2-heavy` nextest group (ADR 0002 section 2.4.1).
 4. Changing the dev-only table needs the same review as the section 3 table, and the sync test fails when only one side changes.
 5. The Argon2 group check (`crates/crypto-primitives/src/argon2_group.rs`) is compiled only under `cfg(test)` or the `test-support` feature of `pigeon-crypto-primitives`, and `tools/dev/product-artifact-check.sh` (marker `argon2_group`) proves that no product artifact carries it. The test-cost policy (the test tuple of ADR 0002 section 2.3.1, `kdf::cost::test_cost`, 16 MiB) is a second Argon2id entry, gated by the same feature and reached only through the hook-free `argon2id_core`, so a test at the test cost runs outside the group; the marker `test_cost` in `PAC_MARKERS` keeps it out of every product artifact.
@@ -717,23 +893,24 @@ The identity keys `IdentityPrivateKey` and `IdentityPublicKey` stay in `crypto` 
    - `console::ConsoleInput`: raw mode without echo, line editing or `Ctrl-C` processing for its life, restored on drop (also on unwind); `Ctrl-C` arrives as a unit so the caller ends the read with the mode put back.
    - `dump::disable_crash_dumps`: the error mode (`SetErrorMode` with the three "no dialog" bits, read back), an unhandled-exception filter that ends the process without the default filter (which is what starts WER and its dump), and `WerSetFlags` (no heap, no UI), reported per control. A fail-fast (`abort`) bypasses the filter and goes to WER, so a `LocalDumps` policy still gets a dump there: that residual is the caller's to state.
    - `memory::read_memory_status`: `GlobalMemoryStatusEx`, `available` never above `total`.
-5. `unsafe_code` is `forbid` in the root `[workspace.lints.rust]` and every member inherits it with `[lints] workspace = true`, except the leaf. Under `forbid`, `rustc` refuses an `allow(unsafe_code)` anywhere in the crate (error E0453), including one behind `cfg_attr`; the test `tools/guards/tests/unsafe_leaf.rs` runs `rustc` on a probe member with each spelling and requires E0453. That holds only for a member that inherits the table, so `[unsafe-leaf]` fails on a member other than the leaf without `[lints] workspace = true` or with any other key under `lints` (a `[lints.rust]` table, a dotted or inline spelling, a `[workspace]` table with `lints`), and on a root table whose `unsafe_code` is not `"forbid"`. The rule reads each manifest as TOML, as Cargo does, so text inside a multi-line string cannot pass for `[lints]` or `workspace = true` (fixtures `bad-unsafe-leaf-fake-{inheritance,forbid,entry}`). The leaf has a lints table of its own, because Cargo does not merge `workspace = true` with other keys: the guard requires it to be the workspace table with `unsafe_code = "deny"` (each module with `unsafe` opts in with `#[allow(unsafe_code)]` on its own `mod`, so the portable half cannot hold one) and `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block` added at `deny`, and nothing else. Recorded exception: two planted generators in test trees. `crates/cli/tests/generator_check/planted_generator.rs` and `crates/node/tests/generator_check/planted_generator.rs` hold raw `unsafe` (a shadow of the C library's `getrandom` that the test loads with `LD_PRELOAD` into the real binary). They are not cargo targets: the tests compile them with plain `rustc` at test time, so the workspace `forbid` does not reach them, and no safe form exists, because a preloaded shadow of a C symbol is an `extern "C"` definition. What holds them is review of those two paths: a diff that touches either file is read in review as `unsafe` code, and no guard scans them. Nothing else in a test tree is built that way: the seccomp filter of the `pigeon-cli` core-limit test and of the `pigeon-client` generator test comes from the `seccompiler` crate behind the `test-support` feature of `pigeon-platform`, so that test holds no `unsafe` and compiles nothing. A third such file is an edit of this item, read in review as `unsafe` code; no check counts the files. The compiler bounds the exception: the `forbid` covers every target that cargo builds for a member (library, binary, test, bench, example and build script), so a planted file that is pulled into one with `mod`, `#[path]` or `include!` does not compile (item 6 names the one way to lift the `forbid`), and no product artifact can hold it.
+5. `unsafe_code` is `forbid` in the root `[workspace.lints.rust]` and every member inherits it with `[lints] workspace = true`, except the unsafe leaves (`pigeon-win32` and `pigeon-macos`, the `UNSAFE_LEAVES` of `tools/guards/metadata_check.py`). Under `forbid`, `rustc` refuses an `allow(unsafe_code)` anywhere in the crate (error E0453), including one behind `cfg_attr`; the test `tools/guards/tests/unsafe_leaf.rs` runs `rustc` on a probe member with each spelling and requires E0453. That holds only for a member that inherits the table, so `[unsafe-leaf]` fails on a member other than the unsafe leaves without `[lints] workspace = true` or with any other key under `lints` (a `[lints.rust]` table, a dotted or inline spelling, a `[workspace]` table with `lints`), and on a root table whose `unsafe_code` is not `"forbid"`. The rule reads each manifest as TOML, as Cargo does, so text inside a multi-line string cannot pass for `[lints]` or `workspace = true` (fixtures `bad-unsafe-leaf-fake-{inheritance,forbid,entry}`). The leaf has a lints table of its own, because Cargo does not merge `workspace = true` with other keys: the guard requires it to be the workspace table with `unsafe_code = "deny"` (each module with `unsafe` opts in with `#[allow(unsafe_code)]` on its own `mod`, so the portable half cannot hold one) and `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block` added at `deny`, and nothing else. Recorded exception: two planted generators in test trees. `crates/cli/tests/generator_check/planted_generator.rs` and `crates/node/tests/generator_check/planted_generator.rs` hold raw `unsafe` (a shadow of the C library's `getrandom` that the test loads with `LD_PRELOAD` into the real binary). They are not cargo targets: the tests compile them with plain `rustc` at test time, so the workspace `forbid` does not reach them, and no safe form exists, because a preloaded shadow of a C symbol is an `extern "C"` definition. What holds them is review of those two paths: a diff that touches either file is read in review as `unsafe` code, and no guard scans them. Nothing else in a test tree is built that way: the seccomp filter of the `pigeon-cli` core-limit test and of the `pigeon-client` generator test comes from the `seccompiler` crate behind the `test-support` feature of `pigeon-platform`, so that test holds no `unsafe` and compiles nothing. A third such file is an edit of this item, read in review as `unsafe` code; no check counts the files. The compiler bounds the exception: the `forbid` covers every target that cargo builds for a member (library, binary, test, bench, example and build script), so a planted file that is pulled into one with `mod`, `#[path]` or `include!` does not compile (item 6 names the one way to lift the `forbid`), and no product artifact can hold it.
 6. Flags from outside the manifests: `-A unsafe_code`, `-A warnings`, `-W unsafe_code`, `-D unsafe_code` and `--force-warn unsafe_code` in `RUSTFLAGS` do not lift the `forbid`; only the cap does. `--cap-lints allow` and `--cap-lints warn` let even a bare `unsafe` block compile, `--cap-lints deny` removes the E0453 refusal of a source `allow(unsafe_code)`, so that source's `unsafe` block compiles while a bare block stays refused, and `--cap-lints forbid` is refused with E0453, so `forbid` is the only harmless level. The cap does so through every variable that carries rustc flags (`RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS` with the separator `0x1f`, `CARGO_BUILD_RUSTFLAGS`, `CARGO_TARGET_<host>_RUSTFLAGS`), so one cap in the environment of the build lifts the `forbid` for every member, the leaf rule of item 5 included. The test `only_the_lint_cap_lifts_the_forbid_from_outside_the_manifests` sets each of the four variables on a probe and pins that `allow` and `warn` lift the `forbid` for a bare block, and `the_cap_level_deny_lifts_a_source_allow_and_forbid_still_refuses_it` pins that `deny` lifts it for a source `allow` and not for a bare block and that `forbid` is refused with E0453, so a `rustc` change is seen; the lint flags and the levels `deny` and `forbid` are probed in `RUSTFLAGS` only. The `rows_probe_case` of `tools/dev/clippy-rows-selftest.sh` plants the source `allow` and an `unsafe` block under the inherited `forbid` and requires E0453 on every clippy row but `win32`. The build files that can carry the cap are gate paths (row 6 of ADR 0029: an edit of a gate file needs its own approval), a cargo configuration file is refused anywhere by `Rule::ClippyCfg` and the root one must decode empty (`decoded_keys` in `tools/guards/src/clippycfg/cargoconfig.rs`, run by the test `the_real_repository_decodes_an_empty_cargo_config`), and the compiler oracle refuses the cap in the environment of the build and in the root `.cargo` (row 7; the script `tools/dev/lint-oracle.sh`).
-7. The leaf's one binding dependency is `windows-sys` 0.61.2, `default-features = false`, with exactly the features of `WIN32_SYS_FEATURES` of `metadata_check.py`, one per Win32 module the crate calls: `Win32_Foundation`, `Win32_Security`, `Win32_Security_Authorization`, `Win32_Storage_FileSystem`, `Win32_System_Console`, `Win32_System_Diagnostics_Debug`, `Win32_System_ErrorReporting`, `Win32_System_Kernel`, `Win32_System_SystemInformation`, `Win32_System_Threading`. `[unsafe-leaf]` requires the manifest to carry exactly this list (a stale entry fails too) and refuses a feature of the leaf that forwards to a `windows-sys` feature. It does not check default features (`windows-sys` 0.61.2 has `default = []`) or a rename (the rule matches the real package name). Adding a feature is a change of the list, the manifest and this section in one reviewed change.
-8. The Windows half exists only under `cfg(windows)`, in the source and in the manifest (`[target.'cfg(windows)'.dependencies]`). `Rule::PlatformCfg` therefore exempts `pigeon-win32` like `pigeon-platform` (`rules::may_have_platform_cfg`); every other member is scanned (fixtures `bad-platform-cfg`, `bad-win32-edges`).
+7. The leaf's one binding dependency is `windows-sys` 0.61.2, `default-features = false`, with one feature per Win32 module the crate calls. Every function of `windows-sys` is an `unsafe` foreign call, so a call to a new one, whatever feature brings it, is an `unsafe` block: it compiles only inside the leaf (item 5), `clippy` forces one operation and a `// SAFETY:` comment on it (item 10), a security review reads it (item 9), and the leaf manifests are gate paths (`.forgejo/gate-paths.txt`), so a new feature is a reviewed gate change. No list of the features is kept beside the manifest.
+8. The Windows half exists only under `cfg(windows)`, in the source and in the manifest (`[target.'cfg(windows)'.dependencies]`). `Rule::PlatformCfg` therefore exempts the unsafe leaves (`pigeon-win32`, and `pigeon-macos` for its macOS half, section 15) like `pigeon-platform` (`rules::may_have_platform_cfg`); every other member is scanned (fixtures `bad-platform-cfg`, `bad-win32-edges`).
 9. Review holds what no guard reads: that every `unsafe` block has one operation and a true `// SAFETY:` comment (the two clippy lints check that the comment exists and the operation count, not that the comment is right), that a public function is never `unsafe` or raw-pointer typed, and that a new `allow` or `expect` stays inside the leaf. A security review reads every `unsafe` block of this crate in the change that adds it. Review of the two planted generators is item 5.
-10. The two `unsafe` lints must fire on the Windows half, which no host `clippy` run compiles. `tools/guards/tests/unsafe_leaf_lints.rs` runs `clippy` for `x86_64-pc-windows-msvc` on a probe with the leaf's real lints tables: an undocumented block and a two-operation block each fire once, a documented one-operation block does not, and the same probe is clean for the host target. The `clippy` recipe of the `justfile` lints `pigeon-win32` itself for that target (`cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings`), which also proves the closed feature list, because `-p` alone has no feature unification from other members. A dependency of `windows-sys` that is not in the lock fails the license and ban check (`deny`); the crate adds none.
+10. The two `unsafe` lints must fire on the Windows half, which no host `clippy` run compiles. `tools/guards/tests/unsafe_leaf_lints.rs` runs `clippy` for `x86_64-pc-windows-msvc` on a probe with the leaf's real lints tables: an undocumented block and a two-operation block each fire once, a documented one-operation block does not, and the same probe is clean for the host target. The `clippy` recipe of the `justfile` lints `pigeon-win32` itself for that target (`cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings`), with no feature unification from other members, because `-p` alone builds the leaf. A dependency of `windows-sys` that is not in the lock fails the license and ban check (`deny`); the crate adds none.
 
 ### 13.4 The `sdk` and `cli` crates
 
 - `sdk` is the public API. It exposes asynchronous operations (create identity, connect to a node, link, revoke, manage networks, administer the node) and a stream of typed events.
-- Its contract is stable and versioned with semver. Secret types are not serializable (ADR 0001 section 2.7.2). Not built yet: the contract is not stable (the workspace version is 0.0.0), and the SDK has no managing of networks, no administering of the node and no general stream of typed events (only the device-change event streams `OwnDeviceEvents` and `ContactDeviceEvents`).
+- Its contract is stable and versioned with semver. Secret types are not serializable (ADR 0001 section 2.7.2). Not built yet: the contract is not stable (the workspace version is 0.0.0), and the SDK has no managing of networks, no administering of the node and no general stream of typed events (only the stream of the own-device notices, `OwnDeviceEvents`).
 - `cli` is a headless client on top of `sdk`: it serves for scripts, for the e2e harness and as a bot runner.
 
 ### 13.5 Decision rows about the crate graph
 
-The decision rows about the crate graph. The web sentence of the `Platforms` decision is in ADR 0005 section 2.6. The desktop UI of the `Platforms` row is not built yet; the native targets that exist are the
-Linux CLI and the node, and every other native target refuses to start (the last row).
+The decision rows about the crate graph. The web sentence of the `Platforms` decision is in ADR 0005 section 2.6. The desktop UI of the `Platforms` row is built (`pigeon-client`, section 6 item 5); the native targets that start
+today are Linux and macOS (macOS as a local ad-hoc build, not a release), and every other native target refuses to start
+(the last row).
 
 | Topic | Decision |
 |---|---|
@@ -744,7 +921,7 @@ Linux CLI and the node, and every other native target refuses to start (the last
 | Internal crate graph (amendment 2026-10-22; ADR 0004) | `node` may also depend on `platform` (process hardening); `crypto` may depend on `platform` (the `Clock` trait lives in `pigeon_platform::clock` and `crypto` re-exports it; the locked-memory port of ADR 0001 section 2.7.1 rule 11 is in `platform` and reaches `crypto` through `crypto-base`); `platform` is a leaf of the product graph apart from its leaves `win32`, `fsio` and `secret-bus` (section 13.2); a twelfth crate, the leaf `image` (image codec), may have one edge in, from `core` (ADR 0017 section 2.8, section 7; built: `core` depends on it for the picture check of a `Profile`); a thirteenth crate, the leaf `win32` (Win32 `unsafe` calls), has one edge in, from `platform` (section 11); a fourteenth crate, `new-device` (the new-device side of device linking), takes `crypto`, `proto` and `core`, has one edge in, from `sdk`, and no edge to `net`, `store` or `platform` in any dependency kind (section 12); decided 2026-11-25 (ADR 0028 sections 2.4 and 2.6): `store` may depend on `core` and does (ADR 0028 section 2.6; built, section 14 item 2), and a fifteenth crate, `libp2p-client`, holds the libp2p adapters of `sdk` and has one edge in, from each composition root; seven more crates have the edges of their section 3 rows: the dev-only leaf `test-support` (section 9), `crypto-base` below `crypto`, with one edge to `platform`, the seed-derive leaf `crypto-primitives` above `crypto-base` and below `crypto`, the leaves `fsio` and `secret-bus` below `platform`, the leaf `node-charter` below `crypto` and `node` (section 13.3), and `sqlcipher`, the `SQLCipher` backend below `store` (section 14) |
 | Where rules and ports live (decision of 2026-11-25; ADR 0028) | The store is a trait over the record key-value (`RecordBackend` in `store`, 13 operations; the record tags and the record-set sum of ADR 0002 section 2.12 stay in `Database`, above the trait), so the storage backend is swappable; `SQLCipher` is the only implementation now, and a second backend ships only with the amendment of the claims that name `SQLCipher` (ADR 0028 sections 2.1 and 3). `store` depends on `core` and takes verdict tokens that only `core` makes (`TrustVerdict`, applied by `correspondents::trust`; ADR 0028 section 2.6). The ports stay in `sdk`; the libp2p adapters are in a fifteenth crate, `libp2p-client` (ADR 0028 section 2.4): `sdk` takes `PeerId` and `Multiaddr` from `libp2p-identity` and `multiaddr`, its tests drive scripted nodes, the tests of the real adapters are in the new crate, and the intro proofs are signed through the sealed `IntroSigner`. `Profile` gets capability handles (ADR 0028 section 2.5): `Vault` is built, the other waves are not. The device-list rules stay in `crypto` (ADR 0028 section 2.3). |
 | Key adapter crate | The key adapter is the crate `pigeon-keys`, the only crate with an edge to libsignal; `crypto` reaches libsignal only through it, a libsignal path elsewhere does not resolve, and `deny.toml` refuses the edge for every other member (section 13.3, "The key adapter crate"). |
-| native targets other than Linux refuse; Windows lifts in MPLAT, macOS in MMAC (decision of 2026-11-21) | Every native target other than Linux fails closed until its lift is built (Windows in the platform milestone MPLAT; macOS in the macOS client milestone MMAC, as a local ad-hoc build and not a release): `pigeon_platform` answers every owner-only check, owner-only restriction and directory barrier with `io::ErrorKind::Unsupported` off unix until the platform's own implementation replaces it, and refuses in `harden_process` and in `ProfileLock::acquire` on every native target it does not admit, so `pigeon-cli`, `pigeon-node` and every SDK or Node-binding call that opens a profile return a typed refusal before any key file, password file, lock or database is created or read. No test switch, environment variable, feature or configuration value admits a target; only a code change of the admitted list does. The refusal is compiled natively under `cfg(test)` and tested on Linux, and the cross clippy rows type-check it for Windows and macOS. No product binary or Node-binding prebuild for a target other than Linux is built for release or published before Gate MPLAT. wasm32 is outside this rule; the web keeps F24 and its own gate in M4. |
+| native targets other than Linux and macOS refuse; Windows lifts in MPLAT (decision of 2026-11-21) | Linux and macOS are admitted (macOS since its own owner-only files, directory barrier and crash-dump control are built, as a local ad-hoc build and not a release); every other native target fails closed until its lift is built (Windows in the platform milestone MPLAT): `pigeon_platform` answers every owner-only check, owner-only restriction and directory barrier with `io::ErrorKind::Unsupported` off unix until the platform's own implementation replaces it, and refuses in `harden_process` and in `ProfileLock::acquire` on every native target it does not admit, so `pigeon-cli`, `pigeon-node` and every SDK or Node-binding call that opens a profile return a typed refusal before any key file, password file, lock or database is created or read. No test switch, environment variable, feature or configuration value admits a target; only a code change of the admitted list does. The refusal is compiled natively under `cfg(test)` and tested on Linux, and the cross clippy rows type-check it for Windows and macOS. No product binary or Node-binding prebuild for a target other than Linux is built for release or published before Gate MPLAT. wasm32 is outside this rule; the web keeps F24 and its own gate in M4. |
 
 ### 13.6 Module notes: the data directory, the key log and the target gate of `crates/platform`
 
@@ -778,6 +955,8 @@ file, or a status file that makes `health` report a healthy node. So
 
 `prepare_locked` and `check_locked` take, between the directory (2) and its entries (3), the exclusive lock of the data directory on `node.lock` inside it (ADR 0031 section 5.3 rule 1): taken once, never waiting, not inherited by a child process, and held by the `DataDirLock` for its holder's life. Under the lock they remove the temporaries that a crash of a node key write left, names rebuilt from the closed grammar `<sealed file>.tmp-<digits>` and `node-proof.public.v1.tmp` and never read, so a crash between the link and the unlink of a create does not fail the entries check.
 
+`prepare_held` (`data_dir/profile_folder.rs`) is `prepare` for the profile folder of a program that runs on it, the desktop client. Between the directory (2) and its entries (3) it judges, by the rule of the entries, the files that its two locks open, takes the lock `<holder>.lock` of the program and gives it to the caller. When the key file of the profile has a second name it also takes the lock of the profile, removes each numbered temporary that is the key file itself (ADR 0008 section 2.10, "The temporaries") and holds that lock until the entries are judged. A lock of the profile that is not free removes nothing and refuses nothing by itself: the entries are judged as they are.
+
 A missing directory is created by `prepare` with mode `0700` (never
 below a missing parent, and never inside an unsafe one); an existing
 directory is never changed with `chmod`. Root, `CAP_DAC_OVERRIDE` and code
@@ -785,15 +964,20 @@ of the node's own user are outside the class "another local user" (threat
 model sections 2.3 and 2.4), and file systems whose mode comes from mount
 options (`vfat`, CIFS) are trusted as the kernel reports them.
 
-The check runs on Linux only. Extended ACLs of macOS and BSD and the DACLs of
-Windows are not in `st_mode`, and the node ships as one Linux image (the node guide), so every other target gets `DataDirError::Unsupported`
-instead of a check that silently does nothing.
+The check is one unix body for Linux and macOS (`data_dir/unix.rs`). On
+macOS it also refuses an extended ACL allow entry on the directory, an
+ancestor or an entry (section 15 item 8), since macOS checks such an entry
+before the mode bits.
+The node ships as one Linux image (the node guide) and its locked data
+directory and key files stay Linux only; every other target gets
+`DataDirError::Unsupported` instead of a check that silently does nothing (the
+DACLs of Windows are not in `st_mode`).
 
 **Module notes: `crates/platform/src/key_log.rs`.**
 
 Start-up refusal of `SSLKEYLOGFILE`.
 
-`rustls` (used by libp2p QUIC and by every TLS connection) writes the TLS
+`rustls` (used by libp2p over TCP and over QUIC) writes the TLS
 session secrets of each handshake to the file named by `SSLKEYLOGFILE`
 when a `KeyLogFile` is configured. Anyone who reads that file can decrypt
 the recorded transport traffic. No Pigeon process configures a key log on
@@ -801,13 +985,14 @@ purpose, but a dependency or a future change could; refusing to start while
 the variable is present closes that path for every binary through one
 implementation (this module), before any transport exists.
 
-The dependency is not hypothetical: `libp2p-tls` (0.7.0) always sets `crypto.key_log = Arc::new(rustls::KeyLogFile::new())`
+The dependency is not hypothetical: the release of `libp2p-tls` (0.7.0) always sets `crypto.key_log = Arc::new(rustls::KeyLogFile::new())`
 in both its client and server configuration builders, with no option to
-turn it off. So every libp2p TLS or QUIC handshake would write its secrets
-to `SSLKEYLOGFILE` if the variable were set; this guard exists because of
-that. The test `libp2p_tls_is_the_reviewed_version` fails when the locked
-`libp2p-tls` version changes, so that an upgrade forces a re-read of its
-key log use (and of this guard) before the expected version is updated.
+turn it off. The copy that Pigeon builds, `vendor/libp2p-tls`, sets no key
+log (section 6 item 8); the refusal stays as the second lock. The test
+`libp2p_tls_is_the_reviewed_version` fails when the locked `libp2p-tls`
+version changes, and when its `Cargo.lock` entry has a `source`, which means
+that the build took a release and not the copy. An upgrade therefore forces
+a re-read of its key log use (and of this guard).
 
 The variable counts as present when it is set at all, even to an empty
 string. Its value is never read into a message: it is a file path and is
@@ -817,18 +1002,19 @@ treated as sensitive.
 
 Which native targets may create or open a profile.
 
-Linux is the one admitted native target. Every other native target fails
-closed until its own implementation of the owner-only files, the directory
-barrier and the crash-dump control lands: off unix nothing proves a key file
-owner-only, and the other unix kernels are not tested. `wasm32` (the web
+Linux and macOS are the admitted native targets: both run the unix
+owner-only files, directory barrier and crash-dump control. Every other
+native target fails closed until its own implementation of those lands: off
+unix nothing proves a key file owner-only, and the other unix kernels are not
+tested. `wasm32` (the web
 client) is outside the rule; the browser keeps its own storage port and its
 own gate.
 
 The rule is one pure predicate, `target_verdict`, over the values of
 `std::env::consts::OS` and `std::env::consts::FAMILY`. It carries no `cfg`
 and takes no other input: no test switch, environment variable, feature or
-configuration value admits a target, only a change of the admitted name
-below does. `clear_this_build` is the one reader of the constants, and its
+configuration value admits a target, only a change of the admitted names
+does. `clear_this_build` is the one reader of the constants, and its
 `ClearedTarget` is the only way past a choke point: `harden_process` at
 process start, `ProfileLock::acquire` before any profile file, and the SDK's
 lock-free first-run check. Each choke point asks for the clearance as its
@@ -908,3 +1094,72 @@ reason fails the control):
 
 **Review.** Every row, test and exception line above is a gate hunk: a security review reads it, and the
 table change gets its own graph review (section 13.3: changing a table needs an amendment of this ADR and that review).
+
+## 15. The macOS leaf `pigeon-macos`
+
+**Context.** The T1 tier on macOS stores the 32-byte value of a profile in the Keychain (ADR 0008 section 2.7). No
+safe wrapper fits: the wrapper crate `security-framework` frees the password buffer it returns without wiping it,
+copies the value into a `CFData` it frees unwiped, cannot build an access list or read the keychain status, and
+compiles TLS, random and key wrappers with no feature gate. The Keychain calls take raw pointers, and the workspace
+sets `unsafe_code = "forbid"`. The decision is a second unsafe leaf, on the pattern of the Win32 leaf (section 11).
+
+**Decision.**
+
+1. **One crate, `pigeon-macos`, in `crates/macos`.** A leaf with one dependent, `pigeon-platform`, under
+   `[target.'cfg(target_os = "macos")'.dependencies]`; the two rows of the section 3 table carry the edge, so a second
+   dependent fails `[direction]`. On every other target it is an empty library.
+2. **Dependencies.** `core-foundation` =0.9.4, `core-foundation-sys` =0.8.7 and `libc`, under
+   `cfg(target_os = "macos")`, and `zeroize`; all were already in the lockfile, so the leaf adds no package.
+   `security-framework` and `security-framework-sys` are banned outright by `deny.toml`.
+3. **Its own `extern "C"` block** (`src/sys/security.rs`), linked to the Security framework, with exactly fifteen
+   functions, twelve of the keychain and the three of item 10: `SecKeychainOpen`, `SecKeychainGetStatus`, `SecKeychainGetUserInteractionAllowed`,
+   `SecKeychainSetUserInteractionAllowed`, `SecItemCopyMatching`, `SecKeychainFindGenericPassword`,
+   `SecKeychainItemFreeContent`, `SecKeychainItemCreateFromContent`, `SecKeychainItemDelete`, `SecAccessCreate`,
+   `SecAccessCopyMatchingACLList` and `SecACLSetContents`, and the `kSec` constants its queries name. A Security
+   function that is not declared there cannot be called, so no ban list is kept. A search asks for attributes only,
+   never `kSecReturnData`.
+4. **Safe typed functions only.** No public function is `unsafe` or takes or returns a raw pointer or a Core
+   Foundation reference. Each module has a portable half, compiled and unit-tested on every target, and a macOS half
+   under `cfg(target_os = "macos")` in `src/sys` that only translates between the typed values and the system call.
+   The macOS half is type-checked and linted for `aarch64-apple-darwin` by the macOS row of the `clippy` recipe, its
+   test code included; its tests run only on a Mac.
+5. **The one secret-bearing call** is `Keychain::read_value`: the length of the framework's buffer is compared with
+   the expected one before any copy, the value is copied once into a `Zeroizing<Vec<u8>>`, and the buffer is wiped
+   before `SecKeychainItemFreeContent` frees it (`take_value`). `Keychain::create` passes the caller's buffer by
+   pointer and makes no `CFData` of it. `StoredValue` has no `Debug`, `Display` or `Clone`. Nothing in the crate is a
+   cryptographic primitive.
+6. **The lints and the `unsafe` rules are the ones of the Win32 leaf** (section 13.3, "The Win32 leaf", items 5, 6, 9
+   and 10): the same lints table, checked by `[unsafe-leaf]` for every name of `UNSAFE_LEAVES` in
+   `metadata_check.py`; `#[allow(unsafe_code)]` on the `mod sys` line only; one operation and a `// SAFETY:` comment
+   per `unsafe` block; a security review reads every block in the change that adds it; the leaf manifests are gate
+   paths (the folder `crates/macos/`).
+7. **Platform `cfg` in `macos`.** The macOS half exists only under `cfg(target_os = "macos")`, so `Rule::PlatformCfg`
+   exempts `pigeon-macos` like `pigeon-win32` (`rules::may_have_platform_cfg`).
+8. **The extended ACL calls** (`src/sys/acl.rs`, module `acl`). macOS checks an extended ACL allow entry before the
+   mode bits, so the owner-only judges of `pigeon-platform` read it. A second `extern "C"` block, of the C library
+   every program links, declares exactly seven functions of `sys/acl.h`: `acl_get_fd_np`, `acl_get_link_np`,
+   `acl_get_entry`, `acl_get_tag_type`, `acl_init`, `acl_set_fd_np` and `acl_free`; no binding crate and no ACL item
+   of `libc` is used. `acl_get_file` (it follows a link) and every permission, qualifier, flag or membership call are
+   not declared: the safe answer, per open descriptor or per path that is never followed, is a kind
+   (`NoExtendedAcl`, `DenyOnly` or `GrantsAccess`) folded from the entry tags alone, at most 128 entries
+   (`ACL_MAX_ENTRIES`), and an unknown tag, a failed entry read or a longer list is an error. The clear sets an empty
+   ACL on a descriptor. Every ACL the system returns is freed once, on every path. `pigeon-platform` decides what
+   passes (`owner_only`: any allow entry and every error are refused, deny entries pass).
+9. **The preferred languages** (`src/sys/language.rs`, module `language`). `CFLocaleCopyPreferredLanguages` of
+   `core-foundation-sys` gives the languages of the user for the first start of the desktop client. At most the first
+   8 names are read, each copied into a buffer of 64 bytes; a longer name and an entry that is no text are left out.
+   No name is logged or kept. `pigeon-platform` hands the list out (`preferred_ui_languages`); the client maps it.
+10. **The signature of the running program** (`src/sys/signature.rs`, module `signature`). One safe call,
+    `check_own_signature`, over `SecCodeCopySelf`, `SecRequirementCreateWithString` and `SecCodeCheckValidity`: is the
+    code of this process valid, and is its signature an Apple-issued one (ADR 0008 section 2.3 rule 3)? The fixed
+    requirement names the classes for which macOS records the team of the signer: App Store, Developer ID, Mac
+    development and Mac distribution. An Apple root alone is not enough, and TestFlight, which has a team too, is
+    left out on purpose: such a build gets T2, not a lock-out. It takes no argument, reads no file, variable or setting, reaches no keychain and
+    returns the status as it came. `pigeon-platform` has the table: only a success lets the T1 adapter set up a
+    Keychain key (ADR 0008 section 2.3 rule 3). It is no authorization of another program and nothing else reads it.
+
+**Consequences.** A Linux run proves the portable half; the macOS row of the `clippy` recipe type-checks and lints the
+macOS half, tests included, without running it. The real-keychain tests run on a Mac.
+
+**Source.** The macOS SDK headers `SecKeychain.h`, `SecKeychainItem.h`, `SecItem.h`, `SecAccess.h`, `SecACL.h`,
+`SecCode.h`, `SecRequirement.h`, `CSCommon.h`, `SecBase.h`, `CFLocale.h`, `CFArray.h`, `CFString.h` and `sys/acl.h`; the declarations of `core-foundation` 0.9.4, `core-foundation-sys` 0.8.7 and `libc` 0.2.191.

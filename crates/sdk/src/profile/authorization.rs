@@ -24,7 +24,7 @@ use pigeon_crypto::{
 };
 use pigeon_key_protection::confirm::confirm_password;
 
-use super::{Environment, Profile, ProfileError};
+use super::{Profile, ProfileError};
 use crate::error::{CryptoCause, from_lower};
 
 /// How the user proved to be present. Only the password exists in this build;
@@ -148,7 +148,7 @@ impl UserAuthorization {
             account.account_id().expect("the test account has an id"),
             account.device_id(),
             AuthorizationMethod::Password,
-            crate::test_signing::listing_grant(account),
+            crate::test_support::signing::listing_grant(account),
         )
     }
 }
@@ -164,7 +164,7 @@ impl Profile {
     pub fn authorize(&self, password: &[u8]) -> Result<UserAuthorization, ProfileError> {
         // At the cost the profile was opened at, like every other read of its
         // key files (the profile keeps the cost of its environment).
-        let environment = Environment::without_raise().with_kdf_cost(self.kdf_cost);
+        let environment = self.confirmation_environment();
         let (account_id, grant) = confirm_password(
             &self.database_path,
             &self.database,

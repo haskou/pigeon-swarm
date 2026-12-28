@@ -77,7 +77,7 @@ pub(in crate::records) fn checkpoint_list(
         account.identity(),
         account.identity_pq(),
         DEVICE_LIST_DOMAIN,
-        &message[DEVICE_LIST_DOMAIN.len()..],
+        &message[DEVICE_LIST_DOMAIN.as_bytes().len()..],
     )
     .unwrap();
     Signed {

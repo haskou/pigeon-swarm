@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The rules of the durable outbox of sealed copies, as pure values: the
 //! validated settings ([`settings`]), the delivery state table ([`state`]),
-//! the attempt a copy is ([`attempt`]), the time rules ([`timing`]), the
-//! verdict on a text kept until its keys arrive ([`pending`]) and the verdict
-//! on a copy that no acknowledgement answered ([`reseal`]). No store,
-//! clock, network or randomness of its own: the caller injects the time and
-//! the draw, and the rows live in `pigeon-store`.
+//! the attempt a copy is ([`attempt`]), the time rules ([`timing`]), what is left
+//! of an account's outbox ([`left`]), the
+//! verdict on a text kept until its keys arrive ([`pending`]), the verdict
+//! on a copy that no acknowledgement answered ([`reseal`]) and the read of the
+//! own mailbox that must come before that verdict ends or seals a copy
+//! ([`inbox_read`]). No store, clock, network or randomness of its own: the
+//! caller injects the time and the draw, and the rows live in `pigeon-store`.
 //!
 //! A copy is queued in the transaction that seals it and leaves the queue once.
 //! A control copy ends as one terminal state; a message copy waits for its
@@ -13,10 +15,15 @@
 //! least once: a crash after a node took the copy and before the state is
 //! stored sends it again, and the receiver drops the replay.
 
-use pigeon_crypto::random::message_id::message_id_bytes;
-use pigeon_proto::{challenge::MAX_NODE_PEER_ID_BYTES, mailbox_v1::limits::MAX_BLOB_BYTES};
+use pigeon_crypto::{random::message_id::message_id_bytes, session::seen_base_key::BASE_KEY_BYTES};
+use pigeon_proto::{
+    challenge::MAX_NODE_PEER_ID_BYTES, identity_records::MAX_NETWORK_ID_BYTES,
+    mailbox_v1::limits::MAX_BLOB_BYTES,
+};
 
 pub mod attempt;
+pub mod inbox_read;
+pub mod left;
 pub mod pending;
 pub mod reseal;
 pub mod settings;
@@ -25,12 +32,22 @@ pub mod timing;
 
 pub use pigeon_crypto::random::message_id::MESSAGE_ID_LEN;
 
-/// The fixed part of a stored queued copy, in bytes, with the longest node
+/// The fixed part of a stored queued copy, in bytes, with the longest network id and node
 /// peer id: format byte, message id, sequence, enqueue time, route byte,
-/// the length byte and up to 255 bytes of custodian peer id (intro) or network
-/// id (`Put`), the attempt byte, the history index, blob length.
-pub const MAX_QUEUED_HEADER_BYTES: usize =
-    1 + MESSAGE_ID_LEN + 8 + 8 + 1 + 1 + MAX_NODE_PEER_ID_BYTES + 1 + 8 + 4;
+/// the length byte and up to 255 bytes of network id, the length byte and up to 255 bytes of
+/// custodian peer id (intro only), the attempt byte, the history index, the base key of the
+/// session state of a text copy, blob length.
+pub const MAX_QUEUED_HEADER_BYTES: usize = 1
+    + MESSAGE_ID_LEN
+    + 8
+    + 8
+    + 1
+    + (1 + MAX_NETWORK_ID_BYTES)
+    + (1 + MAX_NODE_PEER_ID_BYTES)
+    + 1
+    + 8
+    + BASE_KEY_BYTES
+    + 4;
 
 /// The longest stored queued copy: the fixed part and the largest blob a node
 /// takes. A value above it is refused before any field is read.
@@ -71,17 +88,17 @@ impl MessageId {
 mod tests {
     use super::*;
 
-    /// 1 format byte, 16 id, 8 sequence, 8 time, route byte, custodian length
-    /// byte, up to 255 custodian bytes, the attempt byte, the 8 byte history
-    /// index and the 4 byte blob length: written out as a number.
+    /// 1 format byte, 16 id, 8 sequence, 8 time, route byte, network length byte, up to 255 network
+    /// bytes, custodian length byte, up to 255 custodian bytes, the attempt byte, the 8 byte
+    /// history index, the 33 byte base key and the 4 byte blob length: written out as a number.
     #[test]
-    fn the_largest_stored_header_is_303_bytes() {
-        assert_eq!(MAX_QUEUED_HEADER_BYTES, 303);
+    fn the_largest_stored_header_is_592_bytes() {
+        assert_eq!(MAX_QUEUED_HEADER_BYTES, 592);
     }
 
     #[test]
     fn the_largest_stored_copy_is_the_header_and_the_largest_blob() {
-        assert_eq!(MAX_QUEUED_VALUE_BYTES, 262_447);
+        assert_eq!(MAX_QUEUED_VALUE_BYTES, 262_736);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `pigeon-node`: runs a node of the public network.
+//! `pigeon-node`: runs a node of the public network and of the private networks
+//! its owner lists.
 //!
 //! Prints one `LISTEN <multiaddr>` line on stdout per active listen address
 //! (the harness and the tests read them); everything else goes to the log on
@@ -8,6 +9,8 @@
 //! `pigeon-node operator-key create` makes the operator key file on the host (ADR 0031
 //! section 5.1) and runs no node; `pigeon-node admission-token` issues, lists and
 //! revokes the admission tokens of the node on a data directory and runs no node;
+//! `pigeon-node network-member` adds, removes and lists the accounts of a private
+//! network, also beside the running node;
 //! `pigeon-node invitation create` makes the public invitation of a stopped node.
 //!
 //! `pigeon-node health` does not run a node: it exits 0 only if the node on the
@@ -41,14 +44,18 @@ use pigeon_node::{
     intro::sweep::run_expiry_sweep,
     invitation_cli::{self, InvitationRequest},
     invitation_input::refuse_invitation_in_input,
-    invitation_intake, logging, mailbox_v1,
+    invitation_intake, logging,
+    mailbox_v1::wiring::{NodeShared, build_public},
+    network_member_cli::{self, MemberCommand},
+    networks::open_networks,
     node::{Node, NodeEvent},
     nonce_source::{NonceSource, SystemNonceSource},
     peer_cache::{self, PeerCache},
+    private_network::{PrivateInstance, RunningNetworks, open_private_networks},
     status::unix_now,
     status_file::remove_status,
     status_publisher::StatusPublisher,
-    store::SqliteMailboxStore,
+    store::{MAILBOX_DB_FILE, SqliteMailboxStore},
 };
 use pigeon_node_charter::NodeCharter;
 use pigeon_platform::{
@@ -59,12 +66,11 @@ use pigeon_platform::{
     secure_process,
     terminal::UnbufferedStdout,
 };
+use pigeon_proto::identity_records::NetworkId;
 use tokio::{
     signal::unix::{SignalKind, signal},
     sync::mpsc,
 };
-
-const DB_FILE: &str = "mailboxes.db";
 
 /// The status file of a previous run could not be removed.
 #[derive(Debug, thiserror::Error)]
@@ -74,7 +80,10 @@ struct StaleStatusError(#[source] std::io::Error);
 /// Not `#[tokio::main]`: the process guards run before the runtime starts its
 /// worker threads (see [`secure_process`]).
 fn main() -> ExitCode {
-    let hardening = match secure_process(pigeon_crypto::random::check_generator) {
+    let hardening = match secure_process(
+        pigeon_crypto::random::check_generator,
+        pigeon_crypto::self_test::run,
+    ) {
         Ok(hardening) => hardening,
         Err(err) => {
             eprintln!("pigeon-node: {}", chain_text(&err));
@@ -91,7 +100,10 @@ fn main() -> ExitCode {
     match &config.command {
         // Quiet on purpose: a healthcheck runs every few seconds.
         Some(Command::Health) => return run_health(&config),
-        Some(Command::AdmissionToken(command)) => return run_admission_token(&config, command),
+        Some(Command::AdmissionToken { network, command }) => {
+            return run_admission_token(&config, network.as_ref(), command);
+        }
+        Some(Command::NetworkMember(command)) => return run_network_member(&config, command),
         Some(Command::InvitationCreate(request)) => return run_invitation_create(&config, request),
         Some(Command::OperatorKeyCreate) => return run_operator_key_create(&config),
         None => {}
@@ -149,7 +161,11 @@ fn secret_output(command: &str) -> Result<UnbufferedStdout, ExitCode> {
 
 /// `pigeon-node admission-token`: the answer on stdout, the reason on stderr.
 /// It never starts the node, never creates the registry and never makes a key.
-fn run_admission_token(config: &Config, command: &AdmissionCommand) -> ExitCode {
+fn run_admission_token(
+    config: &Config,
+    network: Option<&NetworkId>,
+    command: &AdmissionCommand,
+) -> ExitCode {
     if let Err(err) = config.validate() {
         eprintln!("pigeon-node admission-token: {err}");
         return ExitCode::FAILURE;
@@ -158,11 +174,34 @@ fn run_admission_token(config: &Config, command: &AdmissionCommand) -> ExitCode 
         Ok(out) => out,
         Err(code) => return code,
     };
-    let outcome = admission_cli::run(command, config, DB_FILE, &SystemClock, &mut out);
+    let outcome = admission_cli::run(
+        command,
+        config,
+        network,
+        MAILBOX_DB_FILE,
+        &SystemClock,
+        &mut out,
+    );
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("pigeon-node admission-token: {}", chain_text(&err));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `pigeon-node network-member`: the answer on stdout, the reason on stderr. It never
+/// starts the node and makes no file.
+fn run_network_member(config: &Config, command: &MemberCommand) -> ExitCode {
+    if let Err(err) = config.validate() {
+        eprintln!("pigeon-node network-member: {err}");
+        return ExitCode::FAILURE;
+    }
+    match network_member_cli::run(command, config, &mut std::io::stdout().lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("pigeon-node network-member: {}", chain_text(&err));
             ExitCode::FAILURE
         }
     }
@@ -180,7 +219,7 @@ fn run_invitation_create(config: &Config, request: &InvitationRequest) -> ExitCo
         Ok(out) => out,
         Err(code) => return code,
     };
-    let outcome = invitation_cli::run(request, config, DB_FILE, &SystemClock, &mut out);
+    let outcome = invitation_cli::run(request, config, MAILBOX_DB_FILE, &SystemClock, &mut out);
     match outcome {
         Ok(made) => {
             eprintln!("expires_at_ms {}", made.expires_at_ms);
@@ -269,6 +308,22 @@ fn read_invitation(config: &Config) -> Result<Vec<libp2p::Multiaddr>, Box<dyn st
     Ok(entries)
 }
 
+/// The limits that no flag gives as they are, for the operator to read in the log.
+fn log_derived_limits(config: &Config, store: &SqliteMailboxStore) {
+    // The share of one mailbox follows from the total, the mailboxes held and
+    // `--max-mailboxes` (spec section 4.5): the reason of a Put refused for it.
+    tracing::info!(
+        mailbox_byte_cap = store.mailbox_byte_cap(),
+        "bytes one mailbox may hold at most"
+    );
+    if let Some(intro_budget_bytes) = config.raised_intro_budget() {
+        tracing::info!(
+            intro_budget_bytes,
+            "the default intro budget is raised for the private networks"
+        );
+    }
+}
+
 async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     config.validate()?;
     // Before anything is created: a refused invitation makes no data directory.
@@ -290,16 +345,16 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // any store: the stores bind data to this node's peer id (ADR 0014 section
     // 2.6), and the first start stores its files, mailboxes.db included, only
     // after the identity exists. A refused file leaves no store behind.
-    let identity = open_identity(
-        &mut KeyFiles {
-            charter: &charter,
-            operator_key: &operator_key,
-            lock: &mut data_dir_lock,
-            directory: &config.data_dir,
-            clock: &SystemClock,
-        },
-        &NodeInstance::Public,
-    )?;
+    let mut key_files = KeyFiles {
+        charter: &charter,
+        operator_key: &operator_key,
+        lock: &mut data_dir_lock,
+        directory: &config.data_dir,
+        clock: &SystemClock,
+    };
+    let identity = open_identity(&mut key_files, &NodeInstance::Public)?;
+    // The networks with a key file; one that does not open stops the node here.
+    let mut private_networks = open_private_networks(&mut key_files, &config.private_networks()?)?;
     // The operator key is held only while the files are opened or sealed.
     drop(operator_key);
     // The node hedge key of the network is derived once, here, from its node
@@ -328,16 +383,10 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         "the proof of work of the node key is ready"
     );
     let store: Arc<SqliteMailboxStore> = Arc::new(SqliteMailboxStore::open(
-        &config.data_dir.join(DB_FILE),
+        &config.data_dir.join(MAILBOX_DB_FILE),
         config.store_limits(),
     )?);
-    // The share of one mailbox follows from the total, the mailboxes held and
-    // `--max-mailboxes` (spec section 4.5); an operator who sees a Put refused
-    // for it can read the figure here.
-    tracing::info!(
-        mailbox_byte_cap = store.mailbox_byte_cap(),
-        "bytes one mailbox may hold at most"
-    );
+    log_derived_limits(&config, &store);
     let publisher = StatusPublisher::new(
         config.data_dir.clone(),
         store.clone(),
@@ -350,26 +399,30 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // or an unusable database file stops the node here.
     let node_peer_id = identity.peer_id();
     let directory = DirectoryStores::open_for(&config, &node_peer_id)?;
-    let mailbox_v1 = mailbox_v1::wiring::build(
-        &config,
-        &store,
-        &directory,
-        &node_peer_id,
-        &clock,
-        nonce_source,
-    )?;
+    let shared = NodeShared::new(&config, &node_peer_id, &clock, nonce_source)?;
+    let mailbox_v1 = build_public(&config, &shared, &store, &directory)?;
+    // The stores of the other networks. One whose files cannot be trusted is left
+    // out here, so neither its instance nor its clients are served.
+    let networks: Vec<_> = private_networks
+        .iter()
+        .map(|opened| &opened.network)
+        .collect();
+    let networks = open_networks(&config, &shared, &directory, &networks)?;
+    private_networks.retain(|opened| networks.served(opened.network.id()).is_some());
     let cache_file = config.data_dir.join(peer_cache::FILE_NAME);
     let cache = PeerCache::load(&cache_file, config.peer_cache_cap()?, config.dial_policy());
+    let sweep_interval = config.intro_expiry_sweep_interval()?.get();
+    let sweeping_networks = tokio::spawn(networks.expiry_sweeps(sweep_interval));
+    let looking_for_members = tokio::spawn(networks.member_looks());
     let node = Node::with_identity(&config, &identity, &own_proof)?
         .starting_from(cache, cache_file, invitation_entries)
         .serving_directory(directory.service())
-        .serving_mailbox_v1(mailbox_v1.service);
+        .serving_mailbox_v1(mailbox_v1.service)
+        .serving_networks(networks);
+    let private_instances = PrivateInstance::build_all(&config, private_networks)?;
     // Frees the budget of expired intro blobs in queues nobody writes to or
     // reads; an expired blob is never served whether or not this ran.
-    let sweeping = tokio::spawn(run_expiry_sweep(
-        mailbox_v1.intro,
-        config.intro_expiry_sweep_interval()?.get(),
-    ));
+    let sweeping = tokio::spawn(run_expiry_sweep(mailbox_v1.intro, sweep_interval));
 
     let (events, report) = mpsc::unbounded_channel();
     let publishing = tokio::spawn(publisher.run(report, |event| {
@@ -379,17 +432,26 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     }));
 
     let mut terminate = signal(SignalKind::terminate())?;
+    let mut private_networks = RunningNetworks::start(private_instances);
+    tracing::info!(
+        networks = private_networks.networks().len(),
+        "private networks running"
+    );
+    let mut failed = None;
     let shutdown = async {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {}
             _ = terminate.recv() => {}
+            ended = private_networks.ended() => failed = Some(ended),
         }
     };
     node.run(shutdown, events).await;
     sweeping.abort();
+    sweeping_networks.abort();
+    looking_for_members.abort();
     // The node dropped its sender: the publisher removes the status file and ends.
     publishing.await?;
-    Ok(())
+    failed.map_or(Ok(()), |ended| Err(ended.into()))
 }
 
 #[cfg(test)]

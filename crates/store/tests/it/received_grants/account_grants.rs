@@ -3,11 +3,15 @@
 //! device or of another network counts, an account whose hex shares a prefix does not, a name that
 //! is not canonical is an error and never "no grant", and no value is read.
 
-use super::support::{fresh_mailbox_id, record_name, sender};
+use std::collections::BTreeSet;
+
+use super::support::{fresh_mailbox_id, record_name, sender, store, store_in};
 use crate::mailbox_common::{error_of, network, new_database, real_keys, received_grant};
+use pigeon_crypto::mothers;
 use pigeon_store::error::{MailboxError, StoreError};
 use pigeon_store::received_grants::{
-    SenderAccountId, SenderDeviceAddress, holds_any_of_account, store,
+    SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash, holds_any_of_account,
+    holds_any_of_account_in, plant_row_for_a_test, remove_row_for_a_test, sender_key_hashes_of,
 };
 
 fn account_of(address: &SenderDeviceAddress) -> SenderAccountId {
@@ -101,7 +105,7 @@ fn a_name_in_the_range_that_is_not_a_grant_name_is_an_error_and_never_no_grant()
         // Upper-case digits are another spelling.
         format!("grant.v1.{}.{}.70", "a".repeat(64), "B".repeat(64)),
     ] {
-        database.put(&planted, b"x").unwrap();
+        plant_row_for_a_test(&database, &planted, b"x").unwrap();
 
         let error = error_of(holds_any_of_account(&database, &account));
 
@@ -110,7 +114,7 @@ fn a_name_in_the_range_that_is_not_a_grant_name_is_an_error_and_never_no_grant()
             StoreError::Mailbox(MailboxError::ReceivedGrantMalformed),
             "{planted}"
         );
-        database.delete(&planted).unwrap();
+        assert!(remove_row_for_a_test(&database, &planted).unwrap());
     }
     // The positive control: the same account with a real grant answers.
     store(
@@ -124,6 +128,28 @@ fn a_name_in_the_range_that_is_not_a_grant_name_is_an_error_and_never_no_grant()
 }
 
 #[test]
+fn a_transaction_sees_the_grant_it_stores() {
+    let (root_key, database_key, _) = real_keys("received grants password");
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let from = sender('a', 'b');
+    let grant = received_grant(&network(b"public"), fresh_mailbox_id(&root_key), 1);
+
+    let (before, after) = database
+        .transaction(|transaction| {
+            let before = holds_any_of_account_in(transaction, &account_of(&from))?;
+            store_in(transaction, &root_key, &from, &grant)?;
+            Ok::<_, StoreError>((
+                before,
+                holds_any_of_account_in(transaction, &account_of(&from))?,
+            ))
+        })
+        .unwrap();
+
+    assert_eq!((before, after), (false, true));
+}
+
+#[test]
 fn the_read_opens_no_key_and_reads_no_value() {
     let (_, database_key, _) = real_keys("received grants password");
     let directory = tempfile::tempdir().unwrap();
@@ -131,9 +157,49 @@ fn the_read_opens_no_key_and_reads_no_value() {
     let from = sender('a', 'b');
     // A canonical name whose value is not a grant at all: only the name is read, so the answer
     // does not depend on any root key or on the record.
-    database
-        .put(&record_name(&from, b"public"), b"not a grant record")
-        .unwrap();
+    plant_row_for_a_test(
+        &database,
+        &record_name(&from, b"public"),
+        b"not a grant record",
+    )
+    .unwrap();
 
     assert!(holds_any_of_account(&database, &account_of(&from)).unwrap());
+}
+
+#[test]
+fn the_devices_that_gave_a_grant_are_named_once_each_and_none_of_another_account() {
+    let (_, database_key, _) = real_keys("received grants password");
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let account = *mothers::account_keys_a().unwrap().account_id();
+    let device = |account: [u8; 32], hash: u8| {
+        SenderDeviceAddress::from_parts(SenderAccountId(account), SenderDeviceKeyHash([hash; 32]))
+    };
+    assert_eq!(
+        sender_key_hashes_of(&database, &account),
+        Ok(BTreeSet::new())
+    );
+    let own = *account.as_bytes();
+    let mut other = own;
+    other[31] ^= 1;
+    for (from, in_network) in [
+        (device(own, 1), b"public".as_slice()),
+        (device(own, 1), b"private"),
+        (device(own, 2), b"public"),
+        (device(other, 3), b"public"),
+    ] {
+        plant_row_for_a_test(
+            &database,
+            &record_name(&from, in_network),
+            b"not a grant record",
+        )
+        .unwrap();
+    }
+
+    assert_eq!(
+        sender_key_hashes_of(&database, &account),
+        Ok(BTreeSet::from([[1; 32], [2; 32]])),
+        "from the names alone"
+    );
 }

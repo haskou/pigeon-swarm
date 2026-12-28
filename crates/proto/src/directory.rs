@@ -15,6 +15,7 @@
 //! cryptography (ADR 0004) and no policy here: `pigeon-crypto` and
 //! `pigeon-node` do those. Notes: ADR 0014 section 2.6.3, `directory.rs`.
 
+mod access;
 mod bundle;
 mod caps;
 mod error;
@@ -41,6 +42,7 @@ pub mod wire {
     include!(concat!(env!("OUT_DIR"), "/pigeon.directory.v0.rs"));
 }
 
+pub use access::{MAX_ACCESS_NETWORKS, ProveAccess};
 pub use bundle::{DeviceBundle, KyberPrekey, SignedPrekey};
 pub use caps::{request_cap, response_cap};
 pub use error::{DirectoryEncodingError, DirectoryField};
@@ -62,13 +64,16 @@ pub const PROTOCOL_NAME: &str = "/pigeon/directory/0";
 pub const PROTOCOL_VERSION: u32 = 0;
 
 use crate::identity_records::MAX_DEVICE_ID;
+use crate::signing_domain::{DeviceAuth, SigningDomain};
 
 /// Signing domain of the static part of a device bundle, signed by the device
 /// authentication key (ADR 0014 §2.6, §2.12; ADR 0001 §2.3 \[A14\]).
-pub const DEVICE_BUNDLE_DOMAIN: &[u8] = b"pigeon.device-bundle.v1";
+pub const DEVICE_BUNDLE_DOMAIN: SigningDomain<DeviceAuth> =
+    SigningDomain::new(b"pigeon.device-bundle.v1");
 /// Signing domain of a batch of one-time prekeys, signed by the device
 /// authentication key (ADR 0014 §2.6 rule 3, §2.12; ADR 0001 §2.3 \[A14\]).
-pub const PREKEY_BATCH_DOMAIN: &[u8] = b"pigeon.prekey-batch.v1";
+pub const PREKEY_BATCH_DOMAIN: SigningDomain<DeviceAuth> =
+    SigningDomain::new(b"pigeon.prekey-batch.v1");
 
 /// A device id as received, a `uint32`, checked against 1 to 127 before it is
 /// narrowed (ADR 0014 §2.5 step 2).

@@ -10,7 +10,9 @@ use super::{
     search_reply, search_with, service_exchanges,
 };
 use crate::breach::Breach;
-use crate::closed_list::{STORE_MARK_CAP, created_without_prompt, every_mark_search, name_search};
+use crate::closed_list::{
+    STORE_MARKS_READ, created_without_prompt, every_mark_search, name_search,
+};
 use crate::reply_types;
 use crate::script::Operation;
 use crate::transcript::{Call, Transcript};
@@ -37,13 +39,17 @@ pub(super) fn check_prepare(exec: &Exec<'_>) -> Result<(), Breach> {
             )
         })
         .count();
-    let refused = listing.as_ref().is_none_or(|(unlocked, locked)| {
-        unlocked.len() + locked > STORE_MARK_CAP || (unlocked.is_empty() && *locked > 0)
-    });
-    if refused && reads > 0 {
+    // An undecodable listing and one of locked marks only refuse the name.
+    let refused = listing
+        .as_ref()
+        .is_none_or(|(unlocked, locked)| unlocked.is_empty() && *locked > 0);
+    let readable = listing
+        .as_ref()
+        .map_or(0, |(unlocked, _)| marks_read_of(unlocked));
+    if reads > readable {
         return high(
             "O7",
-            format!("{reads} mark reads after a listing the cap or the locks refuse"),
+            format!("{reads} mark reads after a listing that allows {readable}"),
         );
     }
     let Outcome::Prepared(Ok(locator)) = exec.outcome else {
@@ -60,7 +66,7 @@ pub(super) fn check_prepare(exec: &Exec<'_>) -> Result<(), Breach> {
     }
     let tag = &digits[BOOT_TAG_LENGTH..BOOT_TAG_LENGTH + STORE_TAG_LENGTH];
     if refused {
-        return high("O7", "Ok after a mark listing the cap or the locks refuse");
+        return high("O7", "Ok after a mark listing that refuses the name");
     }
     let proven = proven_store_tag(transcript, listing.as_ref()).map_err(|missing| {
         Breach::high("O7", format!("Ok without a proven store tag: {missing}"))
@@ -72,8 +78,13 @@ pub(super) fn check_prepare(exec: &Exec<'_>) -> Result<(), Breach> {
     }
 }
 
-/// The store tag the replies prove: the smallest tag of the listed marks, or the tag of the mark this
-/// exec created after an empty listing.
+/// How many of the `unlocked` marks a prepare reads: all of them, up to [`STORE_MARKS_READ`].
+fn marks_read_of(unlocked: &[String]) -> usize {
+    unlocked.len().min(STORE_MARKS_READ)
+}
+
+/// The store tag the replies prove: the smallest tag of the marks read (all that a prepare reads,
+/// [`marks_read_of`]), or the tag of the mark this exec created after an empty listing.
 fn proven_store_tag(
     transcript: &Transcript,
     listing: Option<&(Vec<String>, usize)>,
@@ -111,8 +122,8 @@ fn proven_store_tag(
         .filter_map(|attributes| attributes.get("store").cloned())
         .filter(|tag| tag.len() == STORE_TAG_LENGTH && is_lowercase_hex(tag.as_bytes()))
         .collect();
-    if tags.len() != unlocked.len() {
-        return Err("a listed mark without a canonical tag");
+    if tags.len() != marks_read_of(unlocked) {
+        return Err("a mark to read without a canonical tag");
     }
     tags.into_iter().min().ok_or("no tag")
 }

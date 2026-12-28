@@ -114,7 +114,7 @@ card_crypto_ui := "(package(pigeon-crypto) & binary(secret_types_ui))"
 # Card tier, owner mode: fmt and clippy of the named packages and all their reverse dependents (clippy on that
 # set covers the `cargo check` of the workspace), a standalone `cargo check` of each of those crates (`members`),
 # the tests of the NAMED packages plus the always-on ones, doc, then the cheap global stages (guards,
-# reuse, flows); `product`, `wasm` and `secret-service` when a package they cover is in that set (the table is
+# reuse, flows); `product` (or `notices-check`), `wasm` and `secret-service` when a package they cover is in that set (the table is
 # in `_card-tier`). Keeps going after a red stage and exits non-zero when any was red. The tests of the
 # dependents are the reviewer's run, `ci-crate-review`. The full `just ci` is the milestone gate. Example:
 # `./dev just ci-crate pigeon-sdk`. With crypto or platform in the set run it as `DEV_WASM=1 ./dev just ci-crate ...`
@@ -146,7 +146,7 @@ ci-crate-review-crypto-ui +packages: (_card-tier "review-crypto-ui" packages)
 # packages are checked against the workspace members and their closure is read from `cargo tree` before any stage
 # starts: no package, an unknown name or a failing `cargo tree` exits 2 with no stage started, never with fewer
 # stages. The stages come from the closure and never from an argument: `product` when crypto, platform, node or cli
-# is in it, `wasm` for crypto or platform, `secret-service` for crypto, platform, sdk or cli.
+# is in it, else `notices-check` (a line of `product`) when the client is, `wasm` for crypto or platform, `secret-service` for crypto, platform, sdk or cli.
 # Each stage runs as a fresh `just` under `env -i` with only the names of the list below (values from this process,
 # an unset name stays unset), so no `JUST_` variable, `RUSTFLAGS` or `BASH_ENV` of the outer process reaches a stage
 # (ADR 0029, row 6; the same list as the `ci` recipe). Stages keep going after a red one and keep their
@@ -198,7 +198,7 @@ _card-tier mode packages:
         if [[ $mode != group ]]; then stages+=(test); fi
         stages+=(doc)
         if [[ $mode != group ]]; then stages+=(guards reuse flows); fi
-        if has_any pigeon-crypto pigeon-platform pigeon-node pigeon-cli; then stages+=(product); fi
+        if has_any pigeon-crypto pigeon-platform pigeon-node pigeon-cli; then stages+=(product); elif has_any pigeon-client; then stages+=(notices-check); fi
         if has_any pigeon-crypto pigeon-platform; then stages+=(wasm); fi
         if [[ $mode != group ]] && has_any pigeon-crypto pigeon-platform pigeon-sdk pigeon-cli; then stages+=(secret-service); fi
     fi
@@ -212,7 +212,7 @@ _card-tier mode packages:
             test) if [[ $mode == review ]]; then cmd=(card-test "$review_tests" "${given[@]}"); else cmd=(card-test package "${given[@]}"); fi ;;
             doc) cmd=(card-doc "${closure[@]}") ;;
             guards) cmd=(guards-card) ;;
-            reuse | flows | product | wasm | secret-service) cmd=("$1") ;;
+            reuse | flows | product | notices-check | wasm | secret-service) cmd=("$1") ;;
             *) fail "unknown stage $1" ;;
         esac
     }
@@ -315,7 +315,7 @@ card-doc +crates:
 
 # Test temp dirs: `./dev` mounts a tmpfs at /tmp-tests and the card-tier
 # nextest runs with TMPDIR there (fsync on the disk was most of the test time: 83.6 s -> 22.1 s for 730 tests).
-# Only these two recipes use it: mutant copies, target dirs and the milestone gate (`just test`) stay on disk.
+# The pass `ci` of `just test` and the mutant passes use it too. Target dirs and the nested-cargo pass stay on disk.
 # The heavy-test group check and the prebuilt node come first, like `just test`; then nextest on `kind(<package>)`
 # for each package plus the always-on union. `kind` is `package` (owner: the named crates only), `rdeps` (review:
 # their dependents too, with --no-fail-fast and --no-tests=fail: one red test must not hide the rest and a filter
@@ -332,6 +332,10 @@ _card-test-rows kind: (_filter-rows-check (card_always_on_rows + if kind == "rde
 # listing of every row as stages of their own (docs/dev.md "Order, gates and the mutants"), and this is its test pass.
 # `--no-tests=pass` is for the `package` kind only (owner mode of `ci-crate`): a card may name a package that has no test. Every other kind
 # fails on an empty selection.
+# With `pigeon-client` among the packages (a change of the client, or of `vendor/`, which selects every member) the unit tests of the
+# patched copy `vendor/dioxus-desktop` run first: the copy is no workspace member, so `--workspace` never holds it. `--lib` leaves out
+# the headless tests of its authors. A copy that does not build (any code but 100, nextest's code for a failed test) ends the recipe
+# before the workspace run: without a test line in the log a red stage counts for every card of the run.
 _card-test-run kind +packages:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -339,7 +343,13 @@ _card-test-run kind +packages:
     # The test threads are the one default of the table tools/dev/nextest-threads.conf.
     threads=$(bash tools/dev/nextest-threads.sh default)
     echo "card-test: nextest --test-threads $threads (tools/dev/nextest-threads.conf)"
-    cargo nextest run --locked --test-threads "$threads" --workspace {{ if kind == "package" { "--no-tests=pass" } else { "--no-fail-fast --no-tests=fail" } }} -E {{ quote(replace(replace_regex(packages, '([^ ]+)', trim_end_match(kind, "-crypto-ui") + "($1)"), " ", " | ") + " | " + card_always_on + if kind == "rdeps-crypto-ui" { " | " + card_crypto_ui } else { "" }) }}
+    code=0
+    if [[ " "{{ quote(packages) }}" " == *" pigeon-client "* ]]; then
+        cargo nextest run --locked --test-threads "$threads" --no-fail-fast --no-tests=fail -p dioxus-desktop --lib || code=$?
+        [[ $code -eq 0 || $code -eq 100 ]] || exit "$code"
+    fi
+    cargo nextest run --locked --test-threads "$threads" --workspace {{ if kind == "package" { "--no-tests=pass" } else { "--no-fail-fast --no-tests=fail" } }} -E {{ quote(replace(replace_regex(packages, '([^ ]+)', trim_end_match(kind, "-crypto-ui") + "($1)"), " ", " | ") + " | " + card_always_on + if kind == "rdeps-crypto-ui" { " | " + card_crypto_ui } else { "" }) }} || code=$?
+    exit "$code"
 
 # The always-on union alone (`card_always_on`), for a group whose diff touches no crate and is not documents only (a `tools/` or
 # `fuzz/` group). Used by `just group-run`; same flags as the review mode, every row listed first.
@@ -463,13 +473,10 @@ ci-crate-clean-only target prebuilt="":
         echo "ci-crate-clean-only: $target/prebuilt removed"
     fi
 
-# Group-run mutants, generated rows (docs/dev.md, "Group-run mutants"): cargo-mutants 27.1.0 is the tool; the only own code is the small
-# join of tools/dev/mutants-scope.sh (git diff, cargo tree and the config check). The scope is computed, never chosen: `mutants-scopes`
-# lists the packages that own a changed `.rs` file of the diff against `branch.<branch>.pigeonBase`, each with its test package (the
-# package itself: a mutant is tested by the tests of the mutated package only); `mutants-diff <package>` writes the diff of that package; `mutants <package> <mode>` runs
-# cargo-mutants on it with no nextest filter. They run through ./dev on the group volume, from the group worktree:
+# Group-run mutants, generated rows (docs/dev.md, "Group-run mutants"): cargo-mutants 27.1.0 is the tool; the only own code is the small join of tools/dev/mutants-scope.sh. The scope is computed, never chosen:
+# `mutants-scopes` lists the packages that own a changed `.rs` file of the diff against `branch.<branch>.pigeonBase` (never an argument: a later base would shrink the diff in silence), `mutants-diff <package>` writes
+# the diff of one package and `mutants <package> <mode>` runs cargo-mutants on it without the compile-fail tests, through ./dev on the group volume, from the group worktree:
 #   DEV_SCCACHE=0 DEV_DOCKER_ARGS='--network none' DEV_VOL_TARGET=pigeon-target-psNNN ./dev just mutants-scopes
-# The base is `branch.<branch>.pigeonBase` and never an argument: a later base would shrink the diff in silence.
 
 # `<package> <test package>,<test package>...` per line, sorted; nothing when no changed `.rs` file belongs to a workspace member.
 # The one test package is the package itself: a mutant is tested by the tests of the mutated package only (`mutants` below), so the second field
@@ -532,52 +539,29 @@ mutants-diff package:
     echo "mutants-diff: base $base"
     echo "mutants-diff: $out sha256 $(sha256sum <"$out" | cut -d' ' -f1)"
 
-# Runs cargo-mutants on that diff, in copy mode (the host tree is only read; `--in-place` is forbidden), with the target directory of the
-# volume (`--copy-target=false`), the exclusions of tools/dev/mutants.toml (checked first by `ms_config_check`, passed as `--config`; the recipe never passes
-# `--no-config` or any flag that overrides the config or narrows the scope: `--exclude`, `--exclude-re`, `--file`, `--re`, `--timeout`), nextest and `MUTANTS_JOBS` jobs (1 to 6, default 1).
-# `--package` is the mutated package and no `--test-package` is passed (the cargo-mutants default): a mutant is tested by the tests of the mutated package only, never by
-# those of its dependents, with no nextest filter, and a MISSED or TIMEOUT row is red (exit 2 or 3), with `--fail-fast`: a row stops at its first killing test.
-# A row that only a dependent's test kills is MISSED: the fix is a test in the package, never an `exclude_re` entry. The tests of the modules of the mutated files
-# run first, then the integration tests that the diff changes, the rest of the package, the heavy tests, and the tests that drive the node last (nextest priority
-# overrides, the node set from tools/dev/mutants-node-tests.txt, `ms_node_priority`, `ms_mutated_modules`, `ms_changed_tests`), so a kill by a fast test of the mutated module comes before
-# a test that aborts, or a slow or hanging one, starts.
-# The one unmutated baseline is the one of cargo-mutants, in its copy of the tree: it runs the same tests with the same arguments (after the `--`: `--no-tests=fail`, the
-# node-set filter, the priority file) as every mutant, so a copy that does not build, a test that fails only in the copy or no selected test is exit 4 before a mutant runs.
-# The test timeout is the one of cargo-mutants: the greater of 20 s and 5 times the seconds of that baseline; no timeout flag is passed. The copy does not take `.git`
-# (`--copy-vcs=false`) and a set `CARGO_MUTANTS_*` variable is refused (exit 2). With /tmp-tests (every ./dev container: a tmpfs of root, mode 1777, refused with exit 2 and no
-# cargo-mutants call when it is not) `TMPDIR` is /tmp-tests itself, for the tests and for the copy of cargo-mutants (one job); its contents are emptied before and after cargo-mutants,
-# the folder stays. A folder of the recipe user in it would be an ancestor that the data-directory test of pigeon-platform refuses (it trusts only root or the node user). Bytes that
-# stay after cargo-mutants and were not there before it are exit 28 when cargo-mutants itself returned 0 (docs/dev.md, "Group-run mutants").
-# `mode` is the pass: `default` (every non-ignored test) or `daemon`
-# (`MUTANTS_RUN_IGNORED=only` is then required and `--run-ignored only` with the daemon filter of `ms_daemon_filter` is the test set: only the
-# tests of the Secret Service stage). A gate run runs both passes of a daemon card on the same diff and joins them per mutant (`ms_join`).
-# Verdicts are the files of /target/mut/<package>/<mode>/mutants.out (caught.txt, missed.txt, timeout.txt, unviable.txt,
-# outcomes.json, log/*); the exit code of cargo-mutants passes through (0 all caught, 2 missed, 3 timeout, 4 baseline failed); 28 test files kept after a green
-# cargo-mutants, a mutant build ended by a signal (`ms_signal_deaths`), or a cgroup `oom_kill` counter (`ms_oom_kills`) that cannot be read or rose over the pass, and 1 outcomes
-# that cannot be read after a finished one. It refuses a compiler wrapper (exit 2) and a scope with 0 mutants (exit 65). The binary is off PATH: this absolute path is its only caller.
-# The prebuilt node: kept (built from the swept tree, its sha256 checked after the node step and after cargo-mutants) only for a scope
-# outside the node closure at one job, removed otherwise; exit 66 the decision could not be made, 67 the kept node changed
-# (tools/dev/prebuilt-node.sh, docs/dev.md "Group-run mutants").
-# `MUTANTS_JOBS` (empty or an integer 1-6, else exit 2) is the cargo-mutants `-j`; the test threads and the target runner are environment
-# (docs/dev.md, "Group-run mutants"). The output folder is one per package and pass: copy `mutants.out` out after each pass.
-# `MUTANTS_TMP_SHARED=1` (empty or 1, else exit 2) is set by the gate run for scopes that run beside each other: they share /tmp-tests, so this call neither empties it nor counts its bytes.
-# The third argument is empty, `list` or `iterate` (else exit 2).
-# `iterate` adds `--iterate` to the one cargo-mutants call: it skips the
-# mutants that the earlier mutants.out of this package and pass (the output
-# folder below) caught or found unviable. Before that call the recipe reads
-# that folder with the kill rule (tools/dev/mutants-evidence.py,
-# `ms_signal_deaths`): a missing or unreadable folder, a disk-full mark, a log
-# with no Compiling line, a caught row with no FAIL line or with a TIMEOUT line,
-# or an unviable row whose build a signal ended is exit 2, run the full scope,
-# because cargo-mutants would skip a mutant that no test killed. It is the owner's second round of
-# the pre-check after the tests for the survivors, and never evidence:
-# `group-run` never passes it (the recipe self-test refuses a group-run line
-# that does). The list and the count stay the full scope.
-# Every pass builds with CARGO_INCREMENTAL=1: rustc keeps its incremental cache in the target directory of the pass and reuses it from one mutant to the next.
-# The recipe sets it itself, the environment never decides (docs/dev.md, "Group-run mutants", says why the verdicts stay sound).
-# `list` as the third argument lists the mutants of the scope and stops: no baseline, no build, no
-# test-set environment (the list reads no test set, in either mode), `/target/mut/<package>.list` written, the count and its sha256 printed. A count of 0 is a plain line there (the `fast-list-<package>`
-# stage of the gate run drops such a package: its diff has no mutable code); a run with 0 mutants is exit 65.
+# Runs cargo-mutants on that diff, in copy mode (`--in-place` is forbidden), with the target directory of the volume (`--copy-target=false`), the exclusions of tools/dev/mutants.toml
+# (checked first by `ms_config_check`; the recipe never passes `--no-config`, `--exclude`, `--exclude-re`, `--file`, `--re` or `--timeout`), nextest and one job (`-j 1`: jobs that share a target directory overwrite each other's test binaries).
+# `--package` is the mutated package and no `--test-package` is passed: a mutant is tested by the tests of its own package only, all but the compile-fail ones (`compile_fail`), and a MISSED or TIMEOUT row is red
+# (exit 2 or 3), with `--fail-fast`; a row that only a dependent's test kills is MISSED, the fix is a test in the package. The tests run in this order (nextest priority overrides, `ms_node_priority`):
+# directly in the modules of the changed files, below those modules, the integration tests that the diff changes, the rest of the package, the heavy tests (those of a changed module too), the tests that
+# drive the node. The one baseline is the one of
+# cargo-mutants, in its copy, with the arguments of every mutant run (exit 4 when it fails); the test timeout is its own (the greater of 20 s and 5 times the baseline), no timeout flag is passed.
+# With /tmp-tests (the tmpfs of every ./dev container, refused unless root 1777) `TMPDIR` is /tmp-tests, emptied before and after cargo-mutants; bytes left after a green one are exit 28.
+# `mode` is the pass: `default` (every other non-ignored test) or `daemon` (`MUTANTS_RUN_IGNORED=only` and `--run-ignored only` with the filter of `ms_daemon_filter`); a gate run joins the passes per mutant (`ms_join`).
+# Verdicts are the files of /target/mut/<package>/<mode>/mutants.out; with `MUTANTS_RUN_ID` and in the daemon mode the exit code of cargo-mutants passes through (0 all caught, 2 missed, 3 timeout, 4 baseline
+# failed). A default call without a run id is the owner's check and ends with the verdict of the gate on its new folder: also 2 for a caught row that the kill rule refuses (printed), 28 for a disk-full mark, 1 when
+# the folder cannot be read or, for the full call, does not match the list. In every call: 28 test files kept, a mutant
+# build ended by a signal (`ms_signal_deaths`) or an `oom_kill` rise (`ms_oom_kills`); 1 outcomes that cannot be read; 65 a scope with 0 mutants; 66 and 67 the prebuilt node (tools/dev/prebuilt-node.sh).
+# A compiler wrapper or a set `CARGO_MUTANTS_*` variable is exit 2. The binary is off PATH: this absolute path is its only caller. Every pass builds with CARGO_INCREMENTAL=1, set here.
+# `MUTANTS_TMP_SHARED=1` is set by the gate run for scopes that run beside each other: they share /tmp-tests, so this call neither empties it nor counts its bytes. Every rule: docs/dev.md, "Group-run mutants".
+# `MUTANTS_SHARD=<k>/<n>` is set by the gate run for part k of a split scope (docs/dev.md, "Parts of a long scope"): it reaches the run call only, never the array `scope` that the list call shares, or a part would
+# be checked against itself. The part reads the full list that the gate run wrote, writes the folder `default.<k>of<n>` and names itself in its stamp.
+# The third argument is empty, `list`, `iterate` or `survivors` (else exit 2). `list` lists the mutants into `/target/mut/<package>.list`, prints the count and its sha256 and stops: no baseline, no build,
+# no test-set environment (a count of 0 is a plain line, the gate run drops such a package; a run with 0 mutants is exit 65). `iterate` and `survivors` add `--iterate` to the one cargo-mutants call.
+# `iterate` skips the mutants that the earlier mutants.out of this package and pass caught or found unviable, after the kill rule has read that folder (`mutants-evidence.py`,
+# `ms_signal_deaths`; any row it does not count is exit 2, run the full scope); the kill rule reads the new folder at the end too. It is the owner's second round of the pre-check, never evidence: `group-run` never passes it.
+# `survivors` is the daemon pass of `group-run` only (`MUTANTS_RUN_ID` set): it tests the mutants that `MS_SURVIVORS=1 ms_join` finds in the default pass of the same run on the same diff
+# (the `stamp` file of that pass holds the run and the diff sha256; anything else is exit 2) and none when it finds none (`skipped` file, exit 0). The list and the count stay the full scope.
 mutants package mode option='':
     #!/usr/bin/env bash
     set -euo pipefail
@@ -586,24 +570,50 @@ mutants package mode option='':
     source tools/dev/mutants-scope.sh
     [[ $package =~ ^pigeon-[a-z0-9-]+$ ]] || fail "the package must be pigeon-<dir>"
     [[ $mode == default || $mode == daemon ]] || fail "the mode is default or daemon"
-    [[ -z $option || $option == list || $option == iterate ]] || fail "the third argument is empty, 'list' or 'iterate'"
+    [[ -z $option || $option == list || $option == iterate || $option == survivors ]] || fail "the third argument is empty, 'list', 'iterate' or 'survivors'"
     [[ -z ${RUSTC_WRAPPER:-} && -z ${CARGO_BUILD_RUSTC_WRAPPER:-} ]] || fail "a compiler wrapper is set: run with DEV_SCCACHE=0"
     [[ -z $(compgen -e | grep -E '^CARGO_MUTANTS_' || true) ]] || fail "a CARGO_MUTANTS_* variable is set: cargo-mutants reads its flags from it, and the recipe passes every flag itself"
     [[ -s /target/mut/$package.diff ]] || fail "/target/mut/$package.diff is missing or empty: run mutants-diff first"
-    [[ -z ${MUTANTS_JOBS:-} || $MUTANTS_JOBS =~ ^[1-6]$ ]] || fail "MUTANTS_JOBS is empty or an integer from 1 to 6"
     [[ -z ${MUTANTS_TMP_SHARED:-} || $MUTANTS_TMP_SHARED == 1 ]] || fail "MUTANTS_TMP_SHARED is empty or 1"
+    pass=$mode shard=()
+    if [[ -n ${MUTANTS_SHARD:-} ]]; then
+        [[ $MUTANTS_SHARD =~ ^([0-2])/([1-3])$ && BASH_REMATCH[1] -lt BASH_REMATCH[2] && $mode == default && -z $option && -n ${MUTANTS_RUN_ID:-} && ${MUTANTS_TMP_SHARED:-} == 1 ]] || fail "MUTANTS_SHARD is k/n with 0 <= k < n <= 3, for the default pass of a gate run with no third argument, MUTANTS_RUN_ID and MUTANTS_TMP_SHARED=1"
+        [[ -s /target/mut/$package.list ]] || fail "/target/mut/$package.list is missing or empty: the gate run writes the full list before the first part"
+        shard=(--shard "$MUTANTS_SHARD")
+        pass=default.${MUTANTS_SHARD/\//of}
+    fi
     ms_config_check tools/dev/mutants.toml || fail "tools/dev/mutants.toml is refused"
+    diff_sha=$(sha256sum <"/target/mut/$package.diff" | cut -d' ' -f1)
+    # What the kill rule says of a mutants.out folder: 0 every row counts, 2 a row that no kill rule counts (the lines of mutants-evidence.py are printed), 28 a disk-full mark, 1 it cannot be read.
+    kill_rule_read() {
+        local evidence status=0
+        evidence=$(python3 -I -B tools/dev/mutants-evidence.py "$1") || status=$?
+        [[ $status -eq 0 ]] || return $((status == 28 ? 28 : 1))
+        [[ $evidence == "logs without a Compiling line: "$'\ncaught logs with no FAIL line, then logs with a TIMEOUT line:\n  no FAIL: []\n  TIMEOUT: []\n'* ]] || { printf '%s\n' "$evidence" >&2; return 2; }
+    }
+    iterate=()
+    if [[ $option == survivors ]]; then
+        first=/target/mut/$package/default daemon_dir=/target/mut/$package/daemon
+        [[ $mode == daemon && -n ${MUTANTS_RUN_ID:-} ]] || fail "survivors is the daemon pass of a gate run: the mode is daemon and MUTANTS_RUN_ID is set"
+        [[ -f $first/stamp && $(<"$first/stamp") == "$MUTANTS_RUN_ID $diff_sha" ]] || fail "$first was not written by this run on this diff: run the default pass of this run first"
+        dead=$(ms_signal_deaths "$first/mutants.out") || fail "cannot read $first/mutants.out or it holds an unviable row that a signal ended (${dead//$'\n'/ })"
+        status=0; survivors=$(MS_SURVIVORS=1 ms_join "/target/mut/$package.list" "$first/mutants.out") || status=$?
+        [[ $status -le 1 ]] || fail "cannot read the outcomes of $first/mutants.out"
+        rm -rf "$daemon_dir"; mkdir -p "$daemon_dir/mutants.out"
+        if [[ $status -eq 0 ]]; then : >"$daemon_dir/skipped"; echo "mutants: daemon pass skipped: the default pass of this run killed every mutant of the scope"; exit 0; fi
+        { grep -vxFf <(printf '%s\n' "$survivors") "/target/mut/$package.list" || [[ $? -eq 1 ]]; } >"$daemon_dir/mutants.out/caught.txt"
+        iterate=(--iterate); echo "mutants: daemon pass: $(grep -c . <<<"$survivors") survivors of the default pass of this run, the others are skipped"
+    fi
     if [[ $option == iterate ]]; then
         previous=/target/mut/$package/$mode/mutants.out
-        evidence=$(python3 -I -B tools/dev/mutants-evidence.py "$previous") || fail "cannot read $previous or it holds a disk-full mark: run the full scope"
-        [[ $evidence == "logs without a Compiling line: "$'\ncaught logs with no FAIL line, then logs with a TIMEOUT line:\n  no FAIL: []\n  TIMEOUT: []\n'* ]] || fail "$previous holds a row that no kill rule counts: run the full scope"
+        kill_rule_read "$previous" || fail "$previous holds a row that no kill rule counts or a disk-full mark, or it cannot be read: run the full scope"
         dead=$(ms_signal_deaths "$previous") || fail "$previous holds an unviable row that a signal ended, or cannot be read: run the full scope (${dead//$'\n'/ })"
     fi
     export CARGO_INCREMENTAL=1
     cargo_mutants=/opt/cargo-mutants/bin/cargo-mutants
     # Each mutant, and the baseline of cargo-mutants in its copy, runs the tests of the mutated package only (the cargo-mutants default: no `--test-package`).
     packages=(--package "$package")
-    scope=(--config tools/dev/mutants.toml --in-diff "/target/mut/$package.diff" "${packages[@]}" --test-tool nextest -j "${MUTANTS_JOBS:-1}" --copy-target=false --copy-vcs=false)
+    scope=(--config tools/dev/mutants.toml --in-diff "/target/mut/$package.diff" "${packages[@]}" --test-tool nextest -j 1 --copy-target=false --copy-vcs=false)
     # The one list command: the list-only mode below and the run of this recipe read the same bytes.
     list_mutants() { "$cargo_mutants" mutants "${scope[@]}" --list --output "/target/mut/$package-list" | tee "/target/mut/$package.list" | wc -l; }
     # The list reads no test set, so it comes before the checks of the test-set environment: the list of the daemon mode needs none.
@@ -615,13 +625,12 @@ mutants package mode option='':
     # A test that the OOM killer ended fails like a killer and no mutant caused it: the oom_kill counter of the cgroup (the container's) must not rise over the pass,
     # and a counter that cannot be read refuses the pass.
     oom_before=$(ms_oom_kills /sys/fs/cgroup/memory.events) || { echo "mutants: the OOM-kill counter of the cgroup cannot be read: no pass without it" >&2; exit 28; }
-    # The daemon mode is the Secret Service stage's test set, one job (docs/dev.md, "Group-run mutants"); the default mode has no filter.
-    extra=() filter_args=()
+    # The daemon mode is the Secret Service stage's test set, one job (docs/dev.md, "Group-run mutants"); the default mode is every other test.
+    extra=() filter=""
     if [[ $mode == daemon ]]; then
         [[ ${MUTANTS_RUN_IGNORED:-} == only ]] || fail "the daemon mode needs MUTANTS_RUN_IGNORED=only (the daemon settings of the gate run)"
-        [[ ${MUTANTS_JOBS:-1} -eq 1 ]] || fail "MUTANTS_JOBS above 1 is refused in the daemon mode: daemon tests run one at a time per container"
         filter=$(ms_daemon_filter) || fail "cannot read the daemon filter"
-        extra=(--run-ignored only) filter_args=(-E "$filter")
+        extra=(--run-ignored only)
     else
         [[ -z ${MUTANTS_RUN_IGNORED:-} ]] || fail "MUTANTS_RUN_IGNORED is set in the default mode"
     fi
@@ -637,33 +646,34 @@ mutants package mode option='':
     cargo tree --locked --offline -p pigeon-node -e normal,build --all-features --target all --prefix none --format '{p}' >"$tree_file" || tree_status=$?
     build_node() { {{ quote(just_executable()) }} --justfile {{ quote(justfile()) }} node-prebuild; }
     node_kept=0 decision=0 node_set=""
-    pn_decide "$package" "${MUTANTS_JOBS:-1}" "$tree_status" "$tree_file" "/target/mut/$package.diff" "$target_dir/debug/pigeon-node.d" "$workspace" build_node || decision=$?
+    pn_decide "$package" "$tree_status" "$tree_file" "/target/mut/$package.diff" "$target_dir/debug/pigeon-node.d" "$workspace" build_node || decision=$?
     case $decision in
         0) node_sha=$(pn_node_hash "$prebuilt_dir") || exit 66; node_kept=1; echo "prebuilt node kept: sha256 $node_sha" ;;
         1) rm -rfv "$prebuilt_dir"; node_set=$(ms_node_filter tools/dev/mutants-node-tests.txt) || fail "cannot read the node-driving tests of tools/dev/mutants-node-tests.txt" ;;
         *) exit "$decision" ;;
     esac
-    # The tests of the modules of the mutated files run first, then the changed integration tests, then those of the mutated package, and the node-driving tests last in
-    # every mutant pass, never excluded by this: overrides, as a tool configuration file. Both sets come from the changed files of the diff (the package's src and tests).
+    # The order of the tests in every mutant pass (`ms_node_priority`), never a test excluded by it: overrides, as a tool configuration file. The modules and the integration
+    # tests that start first come from the changed files of the diff (the package's src and tests).
     workspace_tree=$(cargo tree --locked --offline --workspace --depth 0 --prefix none --format '{p}') || fail "cargo tree failed"
     package_dir=$(ms_package_dir <(ms_members "$(pwd -P)" <<<"$workspace_tree") "$package") || fail "cannot find the directory of $package"
     mutated_modules=$(ms_mutated_modules "/target/mut/$package.diff" "$package_dir") || fail "cannot read the modules of the changed files of /target/mut/$package.diff"
     changed_tests=$(ms_changed_tests "/target/mut/$package.diff" "$package_dir") || fail "cannot read the changed tests of /target/mut/$package.diff"
-    mkdir -p "/target/mut/$package/$mode"
-    priority_file=/target/mut/$package/$mode/priority.toml
+    mkdir -p "/target/mut/$package/$pass"
+    printf '%s %s%s\n' "${MUTANTS_RUN_ID:-}" "$diff_sha" "${MUTANTS_SHARD:+ $MUTANTS_SHARD}" >"/target/mut/$package/$pass/stamp"
+    priority_file=/target/mut/$package/$pass/priority.toml
     ms_node_priority tools/dev/mutants-node-tests.txt "$package" "$mutated_modules" "$changed_tests" >"$priority_file" || fail "cannot write the node-test priority of tools/dev/mutants-node-tests.txt"
     order_args=(--tool-config-file "pigeon-mutants:$priority_file")
     # The node is removed: no test that drives it can run (against an unmutated node it would fail on a version skew and count as a false kill),
     # so the baseline and the mutant run of this pass leave them out, through the one set of tools/dev/mutants-node-tests.txt.
-    if [[ -n $node_set ]]; then
-        if [[ $mode == daemon ]]; then filter_args=(-E "($filter) & not ($node_set)"); else filter_args=(-E "not ($node_set)"); fi
-    fi
+    # The compile-fail tests (the binaries `*_ui`, trybuild) are left out of every pass, and only those: they see signatures and visibility, not what a function
+    # does, and `card-review` has run them before the mutants. This is the one place of that pattern; it never gets wider (docs/dev.md, "Group-run mutants").
+    compile_fail='binary(/_ui$/)'
+    filter_args=(-E "${filter:+($filter) & }not ($compile_fail${node_set:+ | $node_set})")
+    echo "mutants: compile-fail tests left out: $(cat "$package_dir"/tests/*_ui{.rs,/*.rs} 2>/dev/null | grep -c '^ *#\[test\]' || true) of $package (its *_ui test binaries)"
     # The one baseline is the one of cargo-mutants: it runs the tests of the mutated package, unmutated, in its copy of the tree, with the arguments of every
     # mutant run (after the `--`), so a copy that does not build or a test that fails only in the copy ends it with exit 4 before a mutant runs. The test files go
-    # to the tmpfs of ./dev (fsync on the container disk was most of the test time of a pass) and the copy of cargo-mutants with them, so a second job is refused
-    # (each job of more builds its own target under TMPDIR).
+    # to the tmpfs of ./dev (fsync on the container disk was most of the test time of a pass) and the copy of cargo-mutants with them.
     if [[ -d /tmp-tests ]]; then
-        [[ ${MUTANTS_JOBS:-1} -eq 1 ]] || fail "MUTANTS_JOBS above 1 is refused while the copy of cargo-mutants sits on /tmp-tests"
         ms_tmp_mount_check /tmp-tests || fail "/tmp-tests is not the tmpfs mount of ./dev (tmpfs, owned by root, mode 1777)"
         if [[ ${MUTANTS_TMP_SHARED:-} == 1 ]]; then
             # Scopes that run beside each other share the mount: `group-run` empties it before them and checks it after them, this call neither empties nor counts.
@@ -682,17 +692,14 @@ mutants package mode option='':
     [[ $node_kept -eq 0 ]] || pn_check_unchanged "$node_sha" "$prebuilt_dir" "the node step" || exit $?
     tmp_report "before cargo-mutants"
     tmp_before=$tmp_used
-    count=$(list_mutants)
+    if [[ -n ${MUTANTS_SHARD:-} ]]; then count=$(wc -l <"/target/mut/$package.list"); else count=$(list_mutants); fi
     [[ $count -gt 0 ]] || { echo "mutants: NO-MUTANTS: the scope of $package lists 0 mutants" >&2; exit 65; }
     echo "mutants: fail-fast: on"
-    iterate=(); [[ $option != iterate ]] || { iterate=(--iterate); echo "mutants: iterate: on (owner pre-check only, never evidence)"; }
-    echo "mutants: $count mutants in scope; the diff read has sha256 $(sha256sum <"/target/mut/$package.diff" | cut -d' ' -f1)"
-    # One job builds in the shared /target; with more jobs each copy builds in its own `target` folder (docs/dev.md,
-    # "Group-run mutants": jobs that share /target overwrite each other's mutant binaries and the verdicts are wrong).
-    isolate=(); [[ ${MUTANTS_JOBS:-1} == 1 ]] || isolate=(env -u CARGO_TARGET_DIR)
+    [[ $option != iterate ]] || { iterate=(--iterate); echo "mutants: iterate: on (owner pre-check only, never evidence)"; }
+    echo "mutants: $count mutants in scope${MUTANTS_SHARD:+, this pass runs part $MUTANTS_SHARD of them}; the diff read has sha256 $diff_sha"
     # No `exec`: the node is checked after the run, and 67 beats any cargo-mutants status, so no evidence is written for it.
     mutants_status=0
-    "${isolate[@]}" "$cargo_mutants" mutants "${scope[@]}" "${iterate[@]}" --output "/target/mut/$package/$mode" -- "${filter_args[@]}" "${order_args[@]}" --no-tests=fail --fail-fast "${extra[@]}" || mutants_status=$?
+    "$cargo_mutants" mutants "${scope[@]}" "${iterate[@]}" "${shard[@]}" --output "/target/mut/$package/$pass" -- "${filter_args[@]}" "${order_args[@]}" --no-tests=fail --fail-fast "${extra[@]}" || mutants_status=$?
     [[ $node_kept -eq 0 ]] || pn_check_unchanged "$node_sha" "$prebuilt_dir" "cargo-mutants" || exit $?
     tmp_report "after cargo-mutants"
     if [[ $tmp_used -gt $tmp_before ]]; then
@@ -707,22 +714,31 @@ mutants package mode option='':
     # lists the mutant as Unviable and the join drops it as no row: the pass has no verdict, the same exit 28 as a disk-full mark (mutants-evidence.py: run again after a cleanup, never a kill or an unviable mutant).
     if [[ $mutants_status -eq 0 || $mutants_status -eq 2 || $mutants_status -eq 3 ]]; then
         signal_status=0
-        signal_logs=$(ms_signal_deaths "/target/mut/$package/$mode/mutants.out") || signal_status=$?
+        signal_logs=$(ms_signal_deaths "/target/mut/$package/$pass/mutants.out") || signal_status=$?
         case $signal_status in
             0) ;;
             1) echo "mutants: SIGNAL-DEATH: the build of a mutant ended by a signal (out of memory?) or crashed the compiler (internal compiler error): no verdict; run again. Logs of mutants.out:" >&2; sed 's/^/  /' <<<"$signal_logs" >&2; exit 28 ;;
-            *) echo "mutants: cannot read the outcomes of /target/mut/$package/$mode/mutants.out" >&2; exit 1 ;;
+            *) echo "mutants: cannot read the outcomes of /target/mut/$package/$pass/mutants.out" >&2; exit 1 ;;
         esac
+        # The owner's own call (no run id) ends with the verdict of the gate, so a row that the gate refuses is seen here first. An `iterate` folder holds fewer mutants than
+        # the list, so only the kill rule reads it; a full pass is joined like the pass of a gate run.
+        if [[ -z ${MUTANTS_RUN_ID:-} && $mode == default ]]; then
+            rule=0
+            kill_rule_read "/target/mut/$package/$mode/mutants.out" || rule=$?
+            [[ $rule -ne 28 ]] || { echo "mutants: DISK-FULL: a log holds a disk-full mark: no verdict; run again after a cleanup" >&2; exit 28; }
+            [[ $rule -ne 1 ]] || { echo "mutants: cannot read the logs of /target/mut/$package/$mode/mutants.out" >&2; exit 1; }
+            if [[ $option != iterate ]]; then
+                rule=0; ms_join "/target/mut/$package.list" "/target/mut/$package/$mode/mutants.out" || rule=$?
+                [[ $rule -ne 2 ]] || exit 1
+            fi
+            [[ $rule -eq 0 || $mutants_status -ne 0 ]] || mutants_status=2
+        fi
     fi
     exit "$mutants_status"
 
 # ---------------------------------------------------------------------------------------------
-# Gate run (docs/dev.md "Group run"): the one test run of a group, as ONE recipe in place of a
-# hand-written script per run. It runs through one fixed `./dev` call (network none, wasm and key-type-lint image,
-# compiler cache off), because there is no `just` on the host. Standard tools only: the stages are the recipes above,
-# `just mutants-diff` and `just mutants`; this recipe adds the order, the gates, the
-# evidence and the refusals, never a verdict of its own (no new check). What a card brings is its own folder
-# `<scratch>/mutants/<card>/` (docs/dev.md "Per-card input").
+# Gate run (docs/dev.md "Group run"): the one test run of a group, as ONE recipe, through one fixed `./dev` call (network none, wasm and key-type-lint image, compiler cache off). The stages
+# are the recipes above; this recipe adds the order, the gates, the evidence and the refusals, never a verdict of its own. What a card brings is its own folder `<scratch>/mutants/<card>/`.
 # ---------------------------------------------------------------------------------------------
 
 # The acceptance rows of a card (an `accept` row of its `card.list`): nextest only, as a gate stage. For what the
@@ -745,24 +761,10 @@ _group-accept pkgs filter mode: node-prebuild
     esac
     exec cargo nextest run --locked "${flags[@]}" -E "$filter" --no-fail-fast --no-tests=fail
 
-# One gate run of PS-<number> cards, keep-going (but a red fast stage stops it: no heavy stage starts), exit non-zero on any red, skipped or pending stage. Call it only through
-# the fixed `./dev` line of docs/dev.md: the recipe refuses a container with a network, a compiler wrapper, a missing
-# `DEV_MIN_FREE_GB`, no `/runs` or an existing run directory, before any stage. Order (docs/dev.md "Stage order and
-# the group volume"): tree hash; preflight of the per-card input; the selection, which refuses a tree whose diff against
-# `pigeonBase` is untrusted or leaves the cards' `paths.list`; the sweep; the fast stage (`deny`, the mutant inputs `mutants-diff` and
-# `mutants ... list`, `card-fmt`, `card-clippy`, and `guards-self-tests` when the full `guards` runs: the first red one halts the run); the gates: the chain
-# of the stages that build in `/target` (the card tier of the crates the diff touches, `ci-crate-group`, then the extras its paths select,
-# the acceptance rows, the node build, the one test build `card-rows` and the one test pass `card-review`) and, beside it, the lanes
-# (`shellcheck`, `groups-check`, `reuse`, `flows`, the selector's self-test, the guards in `/target/guards-lane`, the Secret Service
-# tests; for a diff of documents only, `reuse`, `flows` and `card-doc-readers`); the scope check, one gate
-# stage per generated scope, last of the gates so that it reuses the build of `card-review`; then,
-# only when every gate is green and the disk holds the floor, the
-# generated scopes, a sweep before each (a stage that ends red with no verdict stops the later scopes); the closing sweep; tree hash. A diff that selects every member
-# also runs `just clippy` (the nine rows). Every stage runs as a fresh
-# process under `env -i` with only the names of the list below (the same list as `ci`, without the compiler-cache names), so
-# no `TRYBUILD`, `GIT_*` (but the `safe.directory` pair), `JUST_*` or wrapper variable reaches a stage. Mutant stages never
-# run beside another stage: they share `/target` with the build of `/w`, and the sweep before each purges the last one. The generated scopes of
-# a diff that have no daemon pass run beside each other, each in its own copy of `/target/debug` (`/target/mut-<package>`, docs/dev.md "Group-run mutants").
+# One gate run of PS-<number> cards, keep-going (a red fast stage stops it: no heavy stage starts), exit non-zero on any red, skipped or pending stage. Call it only through the fixed `./dev` line of
+# docs/dev.md: the recipe refuses a container with a network, a compiler wrapper, a missing `DEV_MIN_FREE_GB`, no `/runs` or an existing run directory, before any stage. The order of the stages, the gates, the
+# lanes and the mutant scopes is the one of docs/dev.md ("Order, gates and the mutants", "Stage order and the group volume"). Every stage runs as a fresh process under `env -i` with only the names of the list
+# below, so no `TRYBUILD`, `GIT_*` (but the `safe.directory` pair), `JUST_*` or wrapper variable reaches a stage. Mutant stages never run beside another stage: they share `/target` with the build of `/w`.
 group-run +cards: (_group-body cards)
 
 _group-body +cards:
@@ -780,7 +782,7 @@ _group-body +cards:
     # The scope of the mutants (packages of the diff, the config check, the daemon filter, the join of the passes, the skip count) is tools/dev/mutants-scope.sh.
     # shellcheck source=tools/dev/mutants-scope.sh
     source tools/dev/mutants-scope.sh || refuse "cannot read tools/dev/mutants-scope.sh"
-    for function in ms_config_check ms_daemon_filter ms_join ms_signal_deaths ms_tmp_mount_check ms_diff_skips ms_node_filter ms_mutated_modules ms_changed_tests ms_node_priority; do
+    for function in ms_config_check ms_daemon_filter ms_parts ms_join ms_signal_deaths ms_tmp_mount_check ms_diff_skips ms_node_filter ms_mutated_modules ms_changed_tests ms_node_priority; do
         declare -F "$function" >/dev/null || refuse "tools/dev/mutants-scope.sh does not define $function"
     done
     ms_config_check tools/dev/mutants.toml || refuse "tools/dev/mutants.toml is refused"
@@ -792,7 +794,7 @@ _group-body +cards:
     # outside variable reaches them (`clean` keeps no NEXTEST_TEST_THREADS) and the recipe holds no thread number.
     threads_of() { bash tools/dev/nextest-threads.sh "$1"; } # <default|daemon>
     threads_of check || refuse "tools/dev/nextest-threads.conf is not a valid table"
-    for function in gs_group_changed_set gs_group_select gs_e2e_parse_tree gs_group_verdict gs_group_run_name; do
+    for function in gs_group_changed_set gs_group_select gs_e2e_parse_tree gs_e2e_parse_client_tree gs_e2e_client_only gs_group_verdict gs_group_run_name; do
         declare -F "$function" >/dev/null || refuse "tools/dev/guards-select.sh does not define $function"
     done
     # --- refusals before the first stage ---
@@ -804,12 +806,11 @@ _group-body +cards:
     [[ $target == /target ]] || refuse "CARGO_TARGET_DIR must be /target (the group volume)"
     [[ ${DEV_MIN_FREE_GB:-} =~ ^[0-9]+$ ]] || refuse "DEV_MIN_FREE_GB must be a whole number: pass -e DEV_MIN_FREE_GB in DEV_DOCKER_ARGS"
     [[ -z ${RUSTC_WRAPPER:-} && -z ${CARGO_BUILD_RUSTC_WRAPPER:-} ]] || refuse "a compiler wrapper is set: run with DEV_SCCACHE=0"
-    [[ -z ${MUTANTS_JOBS:-} || $MUTANTS_JOBS =~ ^[1-6]$ ]] || refuse "MUTANTS_JOBS is empty or an integer from 1 to 6"
     mapfile -t interfaces < <(ls /sys/class/net)
     [[ ${#interfaces[@]} -eq 1 && ${interfaces[0]} == lo ]] || refuse "the container has a network (${interfaces[*]}): run with DEV_DOCKER_ARGS containing --network none"
     [[ -d $runs && -w $runs ]] || refuse "$runs is not a writable folder: mount the run folder with -v <scratch>/group-runs:/runs"
     [[ -n $(command -v node) && -n $(command -v dbus-run-session) ]] || refuse "the wasm image is missing: run with DEV_WASM=1"
-    kept=(); for name in PATH HOME CARGO_HOME RUSTUP_HOME CARGO_TARGET_DIR RUSTUP_AUTO_INSTALL CARGO_INCREMENTAL CARGO_TERM_COLOR CARGO_BUILD_JOBS CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_TEST_DEBUG GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 RUST_BACKTRACE RUST_LOG MUTANTS_JOBS; do
+    kept=(); for name in PATH HOME CARGO_HOME RUSTUP_HOME CARGO_TARGET_DIR RUSTUP_AUTO_INSTALL CARGO_INCREMENTAL CARGO_TERM_COLOR CARGO_BUILD_JOBS CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_TEST_DEBUG GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 RUST_BACKTRACE RUST_LOG; do
         if [[ -v $name ]]; then kept+=("$name=${!name}"); fi
     done
     clean() { "$env_bin" -i "${kept[@]}" "$@"; }
@@ -903,12 +904,9 @@ _group-body +cards:
     say "input: ${#daemon_cards[@]} daemon cards, ${#plan_accepts[@]} acceptance rows"
     if [[ $preflight_bad -ne 0 ]]; then record gate preflight 1 0; halted="preflight refused"; else record gate preflight 0 0; fi
     # --- what the diff selects (docs/dev.md "What the diff selects") ---
-    # The changed set, the card base, the card paths and the path table are those of tools/dev/guards-select.sh, sourced here
-    # (`gs_group_changed_set`, `gs_group_select`; the host-step list is its signed `gs_cross_ns_for_path`, sourced at the top): one list, no drift.
-    # The tree is refused, never widened: any doubt about the changed set against pigeonBase (an empty set included), a refused
-    # paths.list or a changed path outside the card paths is a red select stage that halts the run before the sweep, so the
-    # tree tested is always the base plus the cards' own diff.
-    packages=() select_all=0 guards_full=0 shell_check=0 fuzz_check=0 crypto_ui=0 crypto_ui_path="" cross_ns=0 dockerfile_card=0 docs_only=0 e2e=0 e2e_path="" e2e_members=0 select_failed=""
+    # The changed set, the card base, the card paths and the path table are those of tools/dev/guards-select.sh, sourced here (`gs_group_changed_set`, `gs_group_select`; the host-step list is its
+    # signed `gs_cross_ns_for_path`): one list, no drift. The tree is refused, never widened: any doubt about the changed set, a refused paths.list or a path outside the card paths halts the run before the sweep.
+    packages=() select_all=0 guards_full=0 shell_check=0 fuzz_check=0 crypto_ui=0 crypto_ui_path="" cross_ns=0 dockerfile_card=0 docs_only=0 e2e=0 e2e_path="" e2e_runners=all e2e_members=0 select_failed=""
     path_lists=(); for card in "${cards[@]}"; do path_lists+=("$run/input/$card/paths.list"); done
     GS_ROOT=$(pwd -P) GS_WORK=$(mktemp -d) || die "cannot create the folder of the changed set"
     gs_group_changed_set "${path_lists[@]}"
@@ -919,14 +917,19 @@ _group-body +cards:
     else
         printf '%s\0' "${GS_PATHS[@]}" >"$run/changed.z"
         say "select: ${#GS_PATHS[@]} paths differ from the base $GS_BASE, all inside the card paths (${#GS_ADMITTED[@]} entries)"
-        # The closure of the Docker flows, from `cargo tree` on this run (no typed crate list, `gs_e2e_parse_tree`): a failing or
-        # empty `cargo tree` leaves it unknown, which selects the e2e host step (never a select failure: the run stays complete).
-        GS_E2E_CLOSURE=() GS_E2E_CLOSURE_KNOWN=0
+        # The closures of the Docker flows, from `cargo tree` on this run (no typed crate list, `gs_e2e_parse_tree`): the shipped roots, then
+        # `pigeon-client` alone. A failing or empty `cargo tree` leaves its closure unknown, which selects every e2e runner (never a select
+        # failure: the run stays complete).
+        GS_E2E_CLOSURE=() GS_E2E_CLOSURE_KNOWN=0 GS_E2E_CLIENT=()
         if closure_out=$(clean cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-libp2p-client -e normal,build,dev --target all --prefix none --format '{p}'); then
             gs_e2e_parse_tree <<<"$closure_out"
         else say "select: cargo tree of the e2e closure failed: the closure is unknown"; fi
+        if closure_out=$(clean cargo tree --locked --offline -p pigeon-client -e normal,build,dev --target all --prefix none --format '{p}'); then
+            gs_e2e_parse_client_tree <<<"$closure_out"
+        else say "select: cargo tree of the client closure failed: the closure is unknown"; fi
         gs_group_select
-        e2e=$GS_GROUP_E2E e2e_path=$GS_GROUP_E2E_PATH e2e_members=$GS_GROUP_E2E_MEMBERS
+        gs_e2e_client_only
+        e2e=$GS_GROUP_E2E e2e_path=$GS_GROUP_E2E_PATH e2e_runners=$GS_GROUP_E2E_RUNNERS e2e_members=$GS_GROUP_E2E_MEMBERS
         select_all=$GS_GROUP_EVERY guards_full=$GS_GROUP_GUARDS shell_check=$GS_GROUP_SHELL fuzz_check=$GS_GROUP_FUZZ
         crypto_ui=$GS_GROUP_CRYPTO_UI crypto_ui_path=$GS_GROUP_CRYPTO_UI_PATH
         cross_ns=$GS_GROUP_CROSS_NS dockerfile_card=$GS_GROUP_DOCKERFILE docs_only=$GS_GROUP_DOCS_ONLY
@@ -978,19 +981,15 @@ _group-body +cards:
             if [[ ${#daemon_cards[@]} -gt 0 && -z $select_failed ]]; then daemon_filter=$(ms_daemon_filter) || select_failed="cannot read the daemon filter of tools/dev/secret-service/run.sh"; fi
         else select_failed="mutants-scopes failed: $(tr '\n' ' ' <"$run/logs/mutants-scopes.err")"; fi
     fi
-    say "select: packages: ${packages[*]:-none}; docs-only=$docs_only guards+ci-selftest=$guards_full shellcheck=$shell_check fuzz-check=$fuzz_check crypto-ui=$crypto_ui${crypto_ui_path:+ ($crypto_ui_path)} clippy=$select_all cross-ns=$cross_ns dockerfile-card=$dockerfile_card e2e=$e2e${e2e_path:+ ($e2e_path)} closure-members=$e2e_members"
-    if [[ $e2e -eq 1 ]]; then say "select: the e2e host step is required: start it now, beside this run, on the tree of hash $hash_start (docs/dev.md \"Group run\", host steps)"; fi
+    say "select: packages: ${packages[*]:-none}; docs-only=$docs_only guards+ci-selftest=$guards_full shellcheck=$shell_check fuzz-check=$fuzz_check crypto-ui=$crypto_ui${crypto_ui_path:+ ($crypto_ui_path)} clippy=$select_all cross-ns=$cross_ns dockerfile-card=$dockerfile_card e2e=$e2e${e2e_path:+ ($e2e_path)} runners=$e2e_runners closure-members=$e2e_members"
+    if [[ $e2e -eq 1 ]]; then say "select: the e2e host step is required (runners=$e2e_runners): start it now, beside this run, on the tree of hash $hash_start (docs/dev.md \"Group run\", host steps)"; fi
     if [[ -n $select_failed ]]; then say "select: $select_failed"; record gate select 1 0; halted="the selection failed"; else record gate select 0 0; fi
     # --- the sweep: a forced rebuild before any test evidence. A red sweep or preflight stops every stage after it. ---
     run_stage gate sweep -- "${just_cmd[@]}" ci-crate-clean-only "$target"
     [[ $last_code == 0 || -n $halted ]] || halted="the sweep is not green"
-    # --- the fast stage (docs/dev.md "Order, gates and the mutants" item 2): the cheap checks, run before any heavy stage, in the same mode
-    # of every run. The card-package steps add no check: each is a recipe that a later stage runs again (`mutants-diff` and `mutants ... list`
-    # as in the mutant stages `diff-` and `mutants-`, `card-fmt` and `card-clippy` as in the card tier, `guards-self-tests` as in `guards`),
-    # and their lines are never approve evidence; the `deny` step below is the gate stage itself. The first red
-    # step sets `halted`, the existing stop of the preflight and the sweep: every later stage is SKIPPED
-    # and red, the mutants are blocked, the closing sweep and the tree hash still run. It starts
-    # after the sweep, so no step reads a build older than the sweep; the outputs of the card in /target/mut are removed around each pair.
+    # --- the fast stage (docs/dev.md "Order, gates and the mutants" item 2): the cheap checks, before any heavy stage. Its card-package steps add no check, each is a recipe that a later stage runs again, and
+    # their lines are never approve evidence; the `deny` step is the gate stage itself. The first red step sets `halted`: every later stage is SKIPPED and red, the mutants are blocked, the closing sweep and
+    # the tree hash still run. It starts after the sweep; the outputs of the card in /target/mut are removed around each pair.
     fast_mut_clear() { rm -rf "/target/mut/$1" "/target/mut/$1.list" "/target/mut/$1-list" "/target/mut/$1.diff"; } # <card>
     fast_stop() { # <stage>: the step that just ran (or was skipped) ended red => the run stops here
         [[ $last_code == 0 || -n $halted ]] && return 0
@@ -1018,7 +1017,7 @@ _group-body +cards:
     # A package whose changed `.rs` files hold no mutable code (only tests, `cfg(test)` modules, deletions) lists 0 mutants: it has no mutant stage
     # and the summary says so, unless its diff adds a `mutants::skip` line (a card that skips what it changed is a red row, never a quiet drop). A
     # package whose list was not read (the stage did not run) stays: its red stage is already in the ledger.
-    live_scopes=()
+    live_scopes=(); declare -A mutant_count=()
     for scope in "${plan_scopes[@]}"; do
         read -r package testpkgs <<<"$scope"
         listed="" list_log=$run/logs/fast-list-$package.log
@@ -1026,7 +1025,7 @@ _group-body +cards:
         if [[ $listed == 0 ]]; then
             if [[ ${diff_skips[$package]:-unread} == 0 ]]; then say "scope: $package lists 0 mutants: its diff holds no mutable code, no mutant stage"
             else say "scope: $package lists 0 mutants and its diff adds ${diff_skips[$package]:-unread} mutants::skip line(s): red"; record gate "$package:skip-attribute" 1 0; fi
-        else live_scopes+=("$scope"); fi
+        else live_scopes+=("$scope") mutant_count[$package]=$listed; fi
     done
     plan_scopes=("${live_scopes[@]+"${live_scopes[@]}"}")
     if [[ ${#packages[@]} -gt 0 ]]; then
@@ -1034,10 +1033,6 @@ _group-body +cards:
         fast_stop fast-fmt
         run_stage gate fast-clippy -- "${just_cmd[@]}" card-clippy "${packages[@]}"
         fast_stop fast-clippy
-    fi
-    if [[ $guards_full -eq 1 ]]; then
-        run_stage gate fast-guards-self-tests -- "${just_cmd[@]}" guards-self-tests
-        fast_stop fast-guards-self-tests
     fi
     # The chain is every stage that builds in /target, one after the other; the lanes run beside it, each a ledger stage of its own (docs/dev.md
     # "Order, gates and the mutants" item 3). The guards lane builds in its own folder, so its `cargo clean -p pigeon-guards` reaches no test binary.
@@ -1122,20 +1117,17 @@ _group-body +cards:
         fi
         say "review: the failing tests implicate: $review_implicated"
     fi
-    # A scope that removes the prebuilt node (its package inside the node closure, or more than one job: the decision of `just mutants`, tools/dev/prebuilt-node.sh)
+    # A scope that removes the prebuilt node (its package inside the node closure: the decision of `just mutants`, tools/dev/prebuilt-node.sh)
     # leaves the node-driving tests out of its baseline and passes (tools/dev/mutants-node-tests.txt); its scope check lists the same tests. A closure that cannot
     # be read counts every scope as removing the node: fewer tests, never more.
     node_closure=" " closure_failed=0
     if closure_tree=$(clean cargo tree --locked --offline -p pigeon-node -e normal,build --all-features --target all --prefix none --format '{p}'); then
         node_closure=" $(pn_closure_names <(printf '%s\n' "$closure_tree") | tr '\n' ' ')"
     else closure_failed=1; say "scope: cargo tree of the node closure failed: every scope is checked without the node-driving tests"; fi
-    removes_node() { [[ $closure_failed -eq 1 || ${MUTANTS_JOBS:-1} != 1 || $node_closure == *" $1 "* ]]; } # <package>
-    # The scope check: each generated scope is listed in its own mode, after the gates and
-    # before the mutant decision below, so that `nextest list` reuses the build of `card-review` (about 40 s per scope) and nothing
-    # between the review and here writes /target or /w. It must list at least one test and no host-only one (a filter that
-    # selected cross_namespace failed its baseline after 1 h 45). A stage of the gate kind, one per generated scope, run also when
-    # no crate is selected and when a gate before it is red; a red one blocks every mutant stage through `gate_red` below, like any
-    # red gate. Accepted cost: a bad filter is found after the gates, no longer before them; no mutant runs on it.
+    removes_node() { [[ $closure_failed -eq 1 || $node_closure == *" $1 "* ]]; } # <package>
+    # The scope check: each generated scope is listed in its own mode, after the gates and before the mutant decision below, so that `nextest list` reuses the build of `card-review`
+    # and nothing between the review and here writes /target or /w. It must list at least one test and no host-only one. A gate stage, one per generated scope, run also when no crate is
+    # selected and when a gate before it is red; a red one blocks every mutant stage through `gate_red` below.
     # shellcheck disable=SC2016 # the script is the text of `bash -c`: its variables expand in that shell
     scope_check='tests=$(cargo nextest list --workspace --locked --message-format oneline -E "$1" "${@:2}") || exit 1
         [[ -n $tests ]] || { echo "the scope selects no test" >&2; exit 1; }
@@ -1180,22 +1172,27 @@ _group-body +cards:
     # A bare wait: whatever the registration above, no background stage is still running when the mutant decision reads the ledger.
     wait
     # --- the mutants: only after a green gate and with room on the disk (the `./dev` guard checks at start only) ---
-    scopes_total=${#plan_scopes[@]}
+    # The parts of each scope, one unit of work each: a long scope with no daemon pass runs in several (`ms_parts`; docs/dev.md, "Parts of a long scope").
+    declare -A scope_parts=(); units_total=0
+    for scope in "${plan_scopes[@]}"; do
+        package=${scope%% *}
+        scope_parts[$package]=1
+        if [[ -z ${has_daemon[$package]:-} ]]; then scope_parts[$package]=$(ms_parts "$package" "${mutant_count[$package]:-0}") || die "cannot plan the parts of $package"; fi
+        units_total=$((units_total + scope_parts[$package]))
+    done
     free_gb=$(df -P -BG "$target" | awk 'NR == 2 { gsub(/G/, "", $4); print $4 }')
-    # With 2 to 6 jobs each copy builds its own target in /tmp, one scope at a time: 2 GB per job when jobs > 1 (measured 0.6 GB for pigeon-net
-    # and 1.6 GB for pigeon-node, the largest dependency set of a scope; docs/dev.md "Group-run mutants").
-    need_gb=$((DEV_MIN_FREE_GB + 2 * scopes_total)); [[ ${MUTANTS_JOBS:-1} -eq 1 ]] || need_gb=$((need_gb + 2 * MUTANTS_JOBS))
+    need_gb=$((DEV_MIN_FREE_GB + 2 * units_total))
     if [[ -z $halted ]] && gate_red; then mutants_blocked="a gate is red"
     elif [[ -n $halted ]]; then mutants_blocked="$halted"
-    elif [[ $scopes_total -gt 0 && ${free_gb:-0} -lt $need_gb ]]; then
-        mutants_blocked="disk: ${free_gb:-?} GB free, floor $DEV_MIN_FREE_GB + 2 per scope + 2 per job when jobs > 1 = $need_gb"; record gate disk-floor 1 0
+    elif [[ $units_total -gt 0 && ${free_gb:-0} -lt $need_gb ]]; then
+        mutants_blocked="disk: ${free_gb:-?} GB free, floor $DEV_MIN_FREE_GB + 2 per scope or part = $need_gb"; record gate disk-floor 1 0
     fi
     if [[ -n $mutants_blocked ]]; then say "mutants: skipped (red): $mutants_blocked"; fi
     # The settings of a daemon killer (docs/dev.md "Group-run mutants"): a fixed literal, never from a card; its one test at a time is the
-    # `daemon` row of the thread table (threads_of daemon). MUTANTS_JOBS=1 comes after the kept names in `clean`, so it wins: the daemon tests (session.sh, /tmp/pigeon-foreign-uid) run one at a time per container.
+    # `daemon` row of the thread table (threads_of daemon): the daemon tests (session.sh, /tmp/pigeon-foreign-uid) run one at a time per container.
     # MUTANTS_RUN_IGNORED=only is what `just mutants <package> daemon` requires.
     host_triple=$(clean rustc -vV | sed -n 's/^host: //p' | tr 'a-z-' 'A-Z_')
-    daemon_env=(MUTANTS_RUN_IGNORED=only MUTANTS_JOBS=1 "CARGO_TARGET_${host_triple}_RUNNER=/w/tools/dev/secret-service/session.sh")
+    daemon_env=(MUTANTS_RUN_IGNORED=only "CARGO_TARGET_${host_triple}_RUNNER=/w/tools/dev/secret-service/session.sh")
     # The stage itself proves what the mutants need: no wrapper in its environment and no network. Printed, then run.
     prove_mutant_environment() { # <label> [NAME=value ...]
         local label=$1 wrapper; shift
@@ -1203,20 +1200,19 @@ _group-body +cards:
         mapfile -t interfaces < <(ls /sys/class/net)
         [[ -z $wrapper && ${#interfaces[@]} -eq 1 && ${interfaces[0]} == lo ]] || { record mutant "$label:environment" 1 0; mutants_blocked="the mutant environment of $label is not clean"; }
     }
-    # A mutant stage that ends red with no verdict stops every later scope: a failed sweep, diff or tar, a pass with a status other than 0, 2 or 3 (a baseline that failed, 28, a
+    # A mutant stage that ends red with no verdict stops the later stages of its own scope and, for a scope that runs alone, every later scope (a scope beside others is a process of its own, so the others go on): a failed sweep, diff or tar, a pass with a status other than 0, 2 or 3 (a baseline that failed, 28, a
     # signal), an evidence row that is red, a join that could not read its passes. Each later stage is then a SKIPPED row, red, with the reason printed; the closing sweep and
     # the summary still run. A finished pass with survivors is no such stage (its join is red with the verdict, the code 1 below), so later scopes still run and one run shows every survivor.
     no_verdict_stop() { [[ $2 == 0 || $2 == SKIPPED || " ${*:3} " == *" $2 "* ]] || mutants_blocked="${mutants_blocked:-$1 ended with no verdict (exit $2)}"; } # <stage> <code> [<code of a verdict> ...]
     # After a pass: what the log of each mutant shows, printed only (docs/dev.md "Group-run mutants"; no verdict here). The kill rule is the one
     # in tools/dev/mutants-evidence.py, here and in `ms_join` (which imports it); its exit status says what to record: 0 read and clean, 28 a
     # disk-full mark, anything else (1 unreadable, an uncaught error) a red `evidence` row. The verdict is the join below, never this print.
-    kill_evidence() { # <package> <mode>
-        local package=$1 mode=$2 root=/target/mut tag=$1 evidence_status=0 file out
-        [[ $mode == default ]] || tag=$1-$mode
-        file=$run/logs/evidence-$tag.txt out=$root/$package/$mode/mutants.out
+    kill_evidence() { # <package> <tag> <folder of the pass>
+        local package=$1 tag=$2 root=/target/mut evidence_status=0 file out=$3/mutants.out
+        file=$run/logs/evidence-$tag.txt
         {
             echo "mutants listed: $(wc -l <"$root/$package.list")"; echo "diff sha256: $(sha256sum <"$root/$package.diff" | cut -d' ' -f1)"
-            echo "pass: $mode"; echo "fail-fast: on"
+            echo "pass: ${3##*/}"; echo "fail-fast: on"
             clean python3 -I tools/dev/mutants-evidence.py "$out" || evidence_status=$?
         } >"$file" 2>&1
         cat "$file" | tee -a "$run/summary.txt"
@@ -1229,69 +1225,113 @@ _group-body +cards:
     }
     # A pass is finished when cargo-mutants ends 0 (all caught), 2 (a missed row) or 3 (a timeout): the ledger row `pass-<tag>` is then green and
     # the red is the join's, per mutant, over every pass of the package. Any other status (4 baseline failed, 28, 65 no mutants, 66, 67)
-    # stays as it is, red, the package has no verdict and no later scope runs (`no_verdict_stop`). A refusal of the recipe is exit 2, a finished pass whose missing folder turns the `evidence` row red.
+    # stays as it is, red, and the package has no verdict (`no_verdict_stop`). A refusal of the recipe is exit 2, a finished pass whose missing folder turns the `evidence` row red.
     # Red means red: nothing here marks a row killed by inspection or by another row.
     # shellcheck disable=SC2016 # the script is the text of `bash -c`: its variables expand in that shell
     pass_script='status=0; "$@" || status=$?; echo "mutants: cargo-mutants status $status"
         case $status in 0 | 2 | 3) exit 0 ;; *) exit "$status" ;; esac'
-    # The join: `ms_join` over the mutants.out folder of each finished pass; red when a mutant has no kill in any pass. <expected passes> <survivors file> <list file> <folder>...
+    # The join: `ms_join` over the mutants.out folder of each finished pass; red when a mutant has no kill in any pass. <expected passes> <survivors file> <list file> <run id> <ledger> <folder>...
+    # With a run id the folders are the parts of a split scope. Exit 2, no verdict: a pass is missing, or a part has another stamp, a red or skipped row in the ledger or no finished pass.
     # shellcheck disable=SC2016 # the script is the text of `bash -c`: its variables expand in that shell
-    join_script='source tools/dev/mutants-scope.sh; expected=$1; survivors=$2; list=$3; shift 3
-        [[ $# -eq $expected ]] || { echo "mutants: $# of $expected passes finished: no verdict" >&2; exit 1; }
+    join_script='source tools/dev/mutants-scope.sh; expected=$1; survivors=$2; list=$3; run_id=$4; ledger=$5; shift 5
+        no_verdict() { echo "mutants: $*: no verdict" >&2; exit 2; }
+        [[ $# -eq $expected ]] || no_verdict "$# of $expected passes finished"
+        if [[ -n $run_id ]]; then
+            mut=${list%.list} diff_sha=$(sha256sum <"${list%.list}.diff" | cut -d" " -f1)
+            for ((k = 0; k < expected; k++)); do
+                tag=${mut##*/}-${k}of$expected stamp="" finished=0
+                read -r stamp <"$mut/default.${k}of$expected/stamp" || true
+                [[ $stamp == "$run_id $diff_sha $k/$expected" ]] || no_verdict "the stamp of part $k/$expected is not of this run, this diff and this part: $stamp"
+                while read -r _ row code _; do
+                    [[ -$row: == *-"$tag":* ]] || continue
+                    [[ $code == 0 ]] || no_verdict "$row ended with $code"
+                    [[ $row != "pass-$tag" ]] || finished=1
+                done <"$ledger"
+                [[ $finished -eq 1 ]] || no_verdict "part $k/$expected has no finished pass"
+            done
+        fi
         join_status=0; ms_join "$list" "$@" >"$survivors" || join_status=$?
         cat "$survivors"; exit "$join_status"'
     # Generated scopes of the diff (a sweep before each pass: a mutant build never reaches the next one). `run_scope` is the whole sequence of one scope:
-    # the seed of its build directory (only a scope that runs beside others), the sweep, the diff, the passes, the join and the tar.
-    # <package> <test packages> <target directory of the scope> <number of scopes that run beside each other in its batch, itself included; 0 when it runs alone>
+    # the seed of its build directory (only a scope that runs beside others), the sweep, the diff, the passes, the join and the tar. A part of a split scope neither writes nor removes what the parts
+    # share (the diff, the list, the outputs of the package): `split_inputs` writes it before the first part and `join_scope` gives the verdict after the last.
+    # <package> <test packages> <target directory of the scope> <number of scopes that share the threads and build jobs, itself included; 0 when it runs alone> [<k/n of a part>]
     run_scope() {
-        local package=$1 testpkgs=$2 scope_target=$3 beside=$4 modes mut_files finished mode tag threads scope_env
+        local package=$1 testpkgs=$2 scope_target=$3 beside=$4 part=${5:-} name modes finished mode tag folder threads scope_env pass_option
+        name=$package${part:+-${part/\//of}}
         modes=(default); [[ -z ${has_daemon[$package]:-} ]] || modes+=(daemon)
         # Nothing of an earlier scope or run stays to be read: the outputs of this package are removed before and after its passes.
-        mut_files=("/target/mut/$package" "/target/mut/$package.list" "/target/mut/$package-list" "/target/mut/$package.diff")
-        if [[ -z $mutants_blocked ]]; then rm -rf "${mut_files[@]}"; fi
+        [[ -n $mutants_blocked || -n $part ]] || fast_mut_clear "$package"
         # A scope beside others builds in its own directory: a reflink copy of the debug folder of /target (the third-party output, no space until it is written), never a file shared with another scope.
         if [[ $beside -gt 0 ]]; then
             # shellcheck disable=SC2016 # the script is the text of `bash -c`: its variables expand in that shell
-            run_stage mutant "seed-$package" -- bash -c 'rm -rf "$2" && mkdir "$2" && cp -a --reflink=always "$1/debug" "$2/debug"' _ "$target" "$scope_target"
-            no_verdict_stop "seed-$package" "$last_code"
+            run_stage mutant "seed-$name" -- bash -c 'rm -rf "$2" && mkdir "$2" && cp -a --reflink=always "$1/debug" "$2/debug"' _ "$target" "$scope_target"
+            no_verdict_stop "seed-$name" "$last_code"
         fi
         finished=()
         for mode in "${modes[@]}"; do
-            tag=$package; [[ $mode == default ]] || tag=$package-$mode
+            tag=$name; [[ $mode == default ]] || tag=$name-$mode
+            folder=/target/mut/$package/$mode${part:+.${part/\//of}}
             threads=$(threads_of "$mode") || die "the test threads of $tag: tools/dev/nextest-threads.sh refused"
             # Scopes beside each other share the table value and the build jobs (CARGO_BUILD_JOBS, below) between them, so the load of the host stays the one that the table was probed at (a test with a time bound must not fail from starvation).
             if [[ $beside -gt 0 ]]; then threads=$((threads / beside > 0 ? threads / beside : 1)); fi
             say "threads $tag: $threads (mode $mode, test packages $testpkgs; tools/dev/nextest-threads.conf)"
             scope_env=("NEXTEST_TEST_THREADS=$threads"); [[ $mode == daemon ]] && scope_env+=("${daemon_env[@]}")
-            scope_env+=("CARGO_TARGET_DIR=$scope_target"); [[ $beside -eq 0 ]] || scope_env+=(MUTANTS_TMP_SHARED=1)
+            scope_env+=("CARGO_TARGET_DIR=$scope_target" "MUTANTS_RUN_ID=${run##*/}"); [[ $beside -eq 0 ]] || scope_env+=(MUTANTS_TMP_SHARED=1)
+            [[ -z $part ]] || scope_env+=("MUTANTS_SHARD=$part")
             [[ $beside -le 1 ]] || scope_env+=("CARGO_BUILD_JOBS=$(( ${CARGO_BUILD_JOBS:-8} / beside > 0 ? ${CARGO_BUILD_JOBS:-8} / beside : 1 ))")
             run_stage mutant "sweep-$tag" "CARGO_TARGET_DIR=$scope_target" -- "${just_cmd[@]}" ci-crate-clean-only "$scope_target"
             no_verdict_stop "sweep-$tag" "$last_code"
             [[ -n $mutants_blocked ]] || prove_mutant_environment "$tag" "${scope_env[@]}"
-            run_stage mutant "diff-$tag" -- "${just_cmd[@]}" mutants-diff "$package"
-            no_verdict_stop "diff-$tag" "$last_code"
-            run_stage mutant "pass-$tag" "${scope_env[@]}" -- bash -c "$pass_script" _ "${just_cmd[@]}" mutants "$package" "$mode"
+            if [[ -z $part ]]; then
+                run_stage mutant "diff-$tag" -- "${just_cmd[@]}" mutants-diff "$package"
+                no_verdict_stop "diff-$tag" "$last_code"
+            fi
+            # The daemon pass tests only the mutants that the default pass of this run did not kill (`MS_SURVIVORS=1 ms_join`); none left, no pass.
+            pass_option=""; [[ $mode == default ]] || pass_option=survivors
+            run_stage mutant "pass-$tag" "${scope_env[@]}" -- bash -c "$pass_script" _ "${just_cmd[@]}" mutants "$package" "$mode" "$pass_option"
             # Evidence only of a pass that `pass_script` read as finished, never of a baseline failure: that would read the leftovers of another scope. A refusal with exit 2 reads as finished too, and its missing folder turns the `evidence` row red.
-            if [[ $last_code == 0 ]]; then kill_evidence "$package" "$mode"; finished+=("/target/mut/$package/$mode/mutants.out"); fi
+            if [[ $last_code == 0 && -e $folder/skipped ]]; then say "mutants: pass-$tag skipped: the default pass killed every mutant"; modes=(default)
+            elif [[ $last_code == 0 ]]; then kill_evidence "$package" "$tag" "$folder"; finished+=("$folder/mutants.out"); fi
             no_verdict_stop "pass-$tag" "$last_code"
         done
-        run_stage mutant "mutants-$package" -- bash -c "$join_script" _ "${#modes[@]}" "/target/mut/$package/survivors.txt" "/target/mut/$package.list" "${finished[@]+"${finished[@]}"}"
+        [[ -n $part ]] || join_scope "$package" whole "${#modes[@]}" "${finished[@]+"${finished[@]}"}"
+        if [[ $beside -gt 0 ]]; then rm -rf "$scope_target"; fi
+    }
+    # What the parts of a split scope share, written once before the first of them starts: the diff and the full list, without `--shard`.
+    split_inputs() { # <package>
+        fast_mut_clear "$1"
+        run_stage mutant "diff-$1" -- "${just_cmd[@]}" mutants-diff "$1"
+        run_stage mutant "list-$1" -- "${just_cmd[@]}" mutants "$1" default list
+    }
+    # The verdict of one scope: the join, the tar when there is a verdict (green or red), the removal of the outputs. The parts are read from the ledger and their folders: their variables ended with their processes.
+    join_scope() { # <package> split <parts> | <package> whole <passes> <mutants.out folder of a finished pass>...
+        local package=$1 expected=$3 run_id="" k out counts=""; [[ $2 == whole ]] || run_id=${run##*/}; shift 3
+        if [[ -n $run_id ]]; then
+            for ((k = 0; k < expected; k++)); do
+                out=/target/mut/$package/default.${k}of$expected/mutants.out
+                set -- "$@" "$out"; counts+=" $(cat "$out"/{caught,missed,timeout,unviable}.txt | wc -l)"
+            done
+            say "scope: $package: $(wc -l <"/target/mut/$package.list") mutants listed; in its $expected parts:$counts"
+        fi
+        run_stage mutant "mutants-$package" -- bash -c "$join_script" _ "$expected" "/target/mut/$package/survivors.txt" "/target/mut/$package.list" "$run_id" "$run/ledger.tsv" "$@"
         no_verdict_stop "mutants-$package" "$last_code" 1
-        # The tar of a package whose every pass finished, green or red.
-        if [[ ${#finished[@]} -eq ${#modes[@]} && ( $last_code == 0 || $last_code == 1 ) ]]; then
+        if [[ $last_code == 0 || $last_code == 1 ]]; then
             run_stage mutant "tar-$package" -- tar -C /target/mut -cf "$run/$package.tar" "$package" "$package.list" "$package.diff"
             no_verdict_stop "tar-$package" "$last_code"
         fi
-        if [[ -z $mutants_blocked ]]; then rm -rf "${mut_files[@]}"; fi
-        if [[ $beside -gt 0 ]]; then rm -rf "$scope_target"; fi
+        [[ -n $mutants_blocked ]] || fast_mut_clear "$package"
     }
     # The scopes with no daemon pass run beside each other, at most `scopes_parallel` at a time (the daemon tests of the Secret Service run one at a time per
-    # container, so a daemon scope runs alone, after them). They share /tmp-tests, which the stages around them empty and check once. With fewer than two such
-    # scopes, a red gate or a filesystem with no reflink copy, every scope runs alone, one after another, in /target as before (docs/dev.md, "Group-run mutants").
-    scopes_parallel=3 together=() alone=()
+    # container, so a daemon scope runs alone, after them). The scope with the most mutants starts first and a free slot takes the longest one left; the share is fixed before the first starts, so
+    # the load never passes the one that the thread table was probed at and never changes inside a pass. They share /tmp-tests, which the stages around them empty and check once. A part of a split scope is a unit like
+    # a scope. With fewer than two such units, a red gate or a filesystem with no reflink copy, every scope runs whole and alone, one after another, in /target as before (docs/dev.md, "Group-run mutants").
+    scopes_parallel=3 together=() alone=() split=()
     for scope in "${plan_scopes[@]}"; do
-        read -r package testpkgs <<<"$scope"
-        if [[ -z ${has_daemon[$package]:-} ]]; then together+=("$scope"); else alone+=("$scope"); fi
+        read -r package testpkgs <<<"$scope"; parts=${scope_parts[$package]}
+        if [[ -n ${has_daemon[$package]:-} ]]; then alone+=("$scope")
+        elif [[ $parts -eq 1 ]]; then together+=("${mutant_count[$package]:-0} $scope")
+        else split+=("$package"); for ((k = 0; k < parts; k++)); do together+=("$((${mutant_count[$package]} / parts)) $scope $k/$parts"); done; fi
     done
     # shellcheck disable=SC2016 # the script is the text of `bash -c`: its variables expand in that shell
     tmp_after='kept=$(find /tmp-tests -type f -size +0c -printf "%s %P\n" | LC_ALL=C sort -k2); find /tmp-tests -mindepth 1 -delete || exit 1
@@ -1304,19 +1344,33 @@ _group-body +cards:
     fi
     rm -f "$target/.reflink-probe"
     if [[ ${#together[@]} -gt 0 ]]; then
-        say "scope: ${#together[@]} scopes run beside each other, at most $scopes_parallel at a time, each in $target/mut-<package>"
+        beside=$((${#together[@]} < scopes_parallel ? ${#together[@]} : scopes_parallel))
+        sorted=$(printf '%s\n' "${together[@]}" | LC_ALL=C sort -k1,1nr -k2 | cut -d' ' -f2-) || die "cannot order the scopes"
+        mapfile -t together <<<"$sorted"
+        say "scope: ${#together[@]} scopes or parts run beside each other, at most $scopes_parallel at a time, the most mutants first, each in $target/mut-<package> with 1/$beside of the threads"
         # shellcheck disable=SC2016 # the script is the text of `bash -c`: its variables expand in that shell
         run_stage mutant tmp-tests-before -- bash -c 'find /tmp-tests -mindepth 1 -delete && rm -rf "$1"/mut-*' _ "$target"
         no_verdict_stop tmp-tests-before "$last_code"
-        for ((first = 0; first < ${#together[@]}; first += scopes_parallel)); do
-            pids=() names=() batch=("${together[@]:first:scopes_parallel}")
-            for scope in "${batch[@]}"; do
-                read -r package testpkgs <<<"$scope"
-                run_scope "$package" "$testpkgs" "$target/mut-$package" "${#batch[@]}" &
-                pids+=("$!") names+=("$package")
-            done
-            for index in "${!pids[@]}"; do wait "${pids[$index]}" || record mutant "${names[$index]}:process" 1 0; done
+        for package in "${split[@]}"; do split_inputs "$package"; done
+        declare -A running=()
+        reap_scope() { # waits for one of the running scopes; one that exits non-zero or dies is a red row
+            local pid="" code=0
+            wait -n -p pid "${!running[@]}" || code=$?
+            # No pid: every one of them ended before this wait and bash took it off its job list, but it still knows the status of a named pid.
+            if [[ -z ${pid:-} ]]; then for pid in "${!running[@]}"; do break; done; code=0; wait "$pid" || code=$?; fi
+            [[ $code -eq 0 ]] || record mutant "${running[$pid]}:process" 1 0
+            unset "running[$pid]"
+        }
+        for scope in "${together[@]}"; do
+            [[ ${#running[@]} -lt $scopes_parallel ]] || reap_scope
+            read -r package testpkgs part <<<"$scope"
+            tag=$package${part:+-${part/\//of}}
+            run_scope "$package" "$testpkgs" "$target/mut-$tag" "$beside" "$part" &
+            running[$!]=$tag
         done
+        while [[ ${#running[@]} -gt 0 ]]; do reap_scope; done
+        # The verdict of each split scope, in a process of its own: one with no verdict stops neither the next one nor the stage below.
+        for package in "${split[@]}"; do (join_scope "$package" split "${scope_parts[$package]}") || record mutant "$package:process" 1 0; done
         run_stage mutant tmp-tests-after -- bash -c "$tmp_after"
         no_verdict_stop tmp-tests-after "$last_code"
     fi
@@ -1331,7 +1385,7 @@ _group-body +cards:
     say "tree hash at end:   $hash_end"
     if [[ $hash_start != "$hash_end" ]]; then record end tree-hash-differs 1 0; fi
     if [[ $cross_ns -eq 1 ]]; then say "HOST-STEP-PENDING: the cross-namespace Secret Service test runs on the host (docs/dev.md \"Group run\", host steps), on the tree of hash $hash_start; this run is not green until it has"; fi
-    if [[ $e2e -eq 1 ]]; then say "HOST-STEP-PENDING: e2e, every runner of e2e/harness/run.sh and e2e/flows/*/run.sh, on the tree of hash $hash_start: the e2e host step of docs/dev.md \"Group run\", host steps (HASH=$hash_start); this run is not green until it has exited 0 with the tree hash at its start and end equal to this one"; fi
+    if [[ $e2e -eq 1 ]]; then say "HOST-STEP-PENDING: e2e, runners=$e2e_runners (client: only the F34 runner; all: every runner of e2e/harness/run.sh and e2e/flows/*/run.sh), on the tree of hash $hash_start: the e2e host step of docs/dev.md \"Group run\", host steps (HASH=$hash_start); this run is not green until it has exited 0 with the tree hash at its start and end equal to this one"; fi
     if [[ $dockerfile_card -eq 1 ]]; then say "DOCKERFILE-CARD: tools/dev/Dockerfile changed: the full just ci and just ci-selftest on a volume created empty for that run must be run separately; this run is not green until they have run"; fi
     say "== group-run summary: seconds per stage and in total =="
     awk -F'\t' '{ printf "%-7s %-44s %-8s %6ss\n", $1, $2, ($3 == 0 ? "PASS" : ($3 == "SKIPPED" ? "SKIPPED" : "FAIL(" $3 ")")), $4 }' "$run/ledger.tsv" | tee -a "$run/summary.txt"
@@ -1362,7 +1416,8 @@ fmt:
 # - No dev profile compiles `cfg(not(debug_assertions))`: the node and cli rows, the workspace row and the wasm row
 #   again with `--release` (`cfg(not(debug_assertions))` code meets every clippy row, key-type rows of `clippy.toml` included).
 # - `cfg(not(unix))` and `cfg(windows)` code of `pigeon-platform` is not compiled on the host target:
-#   the wasm row, the Windows row and the macOS row (`--no-deps`: only `pigeon-platform` and its leaves `pigeon-fsio` and `pigeon-secret-bus`). The
+#   the wasm row, the Windows row and the macOS row (`--no-deps`: only `pigeon-platform` and its leaves `pigeon-fsio` and `pigeon-secret-bus`;
+#   the macOS row also `pigeon-macos`, whose macOS half, every `unsafe` block of it, is `cfg(target_os = "macos")`). The
 #   Windows and macOS rows add `--all-targets`: the `cfg(all(test, windows))` and macOS test code is
 #   type-checked too (nothing links, nothing runs).
 # - The Windows half of `pigeon-win32` (every `unsafe` block, `undocumented_unsafe_blocks`) is
@@ -1379,7 +1434,7 @@ clippy: lint-oracle
     cargo clippy --workspace --all-targets --release --locked -- -D warnings
     cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target wasm32-unknown-unknown --release --locked --no-deps -- -D warnings
     cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings
-    cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings
+    cargo clippy -p pigeon-platform -p pigeon-macos -p pigeon-fsio -p pigeon-secret-bus --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings
     cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings
 
 # The compiler oracle of the clippy rows (ADR 0029, rows 6 and 7). Per (target, profile, all-targets)
@@ -1447,8 +1502,8 @@ test:
     python3 -I tools/dev/nextest-groups-check.py
     {{ quote(just_executable()) }} node-prebuild
     {{ quote(just_executable()) }} test-split-check
-    cargo nextest run --workspace --locked --no-tests=pass -E '{{ ci_filter }}'
-    cargo nextest run --workspace --locked --no-tests=pass -E '{{ ui_filter }}'
+    if [ -d /tmp-tests ]; then export TMPDIR=/tmp-tests; fi; cargo nextest run --workspace --locked --no-fail-fast --no-tests=pass -E '{{ ci_filter }}'
+    cargo nextest run --workspace --locked --no-fail-fast --no-tests=pass -E '{{ ui_filter }}'
 
 # The product binaries (node, cli) are built the way the images build them, without
 # tests, benches or examples, so the `test-support` features of `pigeon-crypto` and
@@ -1465,7 +1520,7 @@ test:
 # (they read only the justfile); the checker's own tests run first here, because they read
 # the real recipes, the notices and the source that a crate diff changes.
 # `notices check` is the `notices-check` recipe below, spelled as the checker call that `wiring` reads:
-# the third-party notices files of the two binaries are what cargo-about generates now.
+# the third-party notices files of the products are what cargo-about generates now.
 product:
     bash tools/dev/product-artifact-check-selftest.sh
     bash tools/dev/product-artifact-check.sh scan justfile Dockerfile e2e/cli/Dockerfile
@@ -1474,14 +1529,15 @@ product:
     bash tools/dev/product-artifact-check.sh build -p pigeon-node -p pigeon-cli
     bash tools/dev/product-member-check.sh
 
-# Regenerates the third-party notices of the Linux binaries (notices/pigeon-node.txt and
-# notices/pigeon-cli.txt) with cargo-about, offline and locked (about.toml, about.hbs). Run it after every
-# Cargo.lock change and commit the files (docs/dev.md, "Third-party notices").
+# Regenerates the third-party notices of the products (notices/pigeon-node.txt, notices/pigeon-cli.txt
+# and notices/pigeon-client.txt) with cargo-about, offline and locked (about.toml, about.hbs). Run it after every
+# change of Cargo.lock or of the dependencies or features of a product, and commit the files (docs/dev.md, "Third-party notices").
 notices:
     bash tools/dev/product-artifact-check.sh notices write
 
 # The same regeneration into a temporary folder: exit 1, naming the file, when a notices file is stale or
-# lacks a required text, or when about.toml `accepted` differs from deny.toml. Runs in `product`.
+# lacks a required text, or when about.toml `accepted` differs from deny.toml. Runs in `product`, and
+# alone in the card tier of a change that reaches the client and no crate of `product`.
 notices-check:
     bash tools/dev/product-artifact-check.sh notices check
 
@@ -1580,12 +1636,24 @@ e2e:
 
 # Licences compatible with AGPL-3.0-only, advisories (RustSec, fetched
 # read-only), duplicate versions, sources. Policy: deny.toml, for the product
-# workspace and for the guard tool (its own workspace and lockfile).
+# workspace, for the releases behind the copies in vendor/ (advisories only) and
+# for the guard tool (its own workspace and lockfile).
 # `deny offline` is the gate run's form (`group-run` has no network, docs/dev.md "Group run"):
 # the same three checks over the advisory database that the host fetched before the run.
 deny offline="":
     # Unmatched skips/git allowances are an error: stale exceptions must go.
     cargo deny --locked {{ if offline == "offline" { "--offline" } else if offline == "" { "" } else { error("deny: the argument is empty or exactly offline") } }} check -D unmatched-skip -D unmatched-source
+    # That run matches no advisory against the copies in vendor/ (a path package has no source), so
+    # vendor/released.json names the release behind each copy. The first line is red when a name or a version there
+    # differs from the copy's own manifest, or when a source is not exactly the crates.io index (cargo-deny matches no
+    # advisory against another one); the second when a copy is not among the crates that cargo-deny reads from the
+    # file. `--offline`: the file needs no download, and the run above has the database. `-L error`: the file stands
+    # for no real Cargo.toml, and cargo-deny warns about each line that it cannot find in one; this also hides the
+    # warning that one of these releases is yanked.
+    # `-A advisory-not-detected`: an ignored advisory of the product graph matches nothing here.
+    diff <(grep -hm2 -E '^(name|version) = ' vendor/*/Cargo.toml) <(sed -nE 's|.*"name": ("[^"]*"), "version": ("[^"]*"), "source": "registry\+https://github\.com/rust-lang/crates\.io-index",.*|name = \1\nversion = \2|p' vendor/released.json)
+    diff <(ls -d vendor/*/ | cut -d/ -f2) <(cargo deny -L error --offline --metadata-path vendor/released.json list -l crate | sed '/^copies@/d; s/@.*//')
+    cargo deny -L error --offline --metadata-path vendor/released.json check -A advisory-not-detected advisories
     # The guard workspace has its own config without the product-only skips and
     # git allowances (they would warn as unmatched there). Its [licenses]
     # section must equal the root one: diff fails on drift.

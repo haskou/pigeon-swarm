@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 
 use super::super::{
     not_formatted::{NotDebug, NotDisplay},
-    tests::{disk, publication, publication_at},
+    tests::{disk, publication},
 };
 use super::{
     Exit, after_resign, numbers_for, replacement::HeldSet, require_unchanged, resign, stale_floor,
@@ -178,7 +178,7 @@ fn a_write_replaces_the_record_raises_the_counter_and_replaces_the_held_set_toge
     let disk = disk();
     let profile = &disk.profile;
     let (kept, resigned) = kept_and_resigned(profile);
-    let stored = StoredFloor::read(profile, kept.signed_floor()).unwrap();
+    let stored = StoredFloor::read(profile).unwrap();
     let mut held = held_set(profile);
     let (_public, extra) =
         pigeon_crypto::prekey_batch::generate_one_time_prekeys(1, &|_| false).unwrap();
@@ -211,7 +211,7 @@ fn a_lost_compare_and_swap_of_the_held_set_rolls_back_the_record_and_the_counter
     let disk = disk();
     let profile = &disk.profile;
     let (kept, resigned) = kept_and_resigned(profile);
-    let stored = StoredFloor::read(profile, kept.signed_floor()).unwrap();
+    let stored = StoredFloor::read(profile).unwrap();
     let record_before = profile.database.get(RECORD_NAME).unwrap().unwrap();
     let counter_before = profile
         .database
@@ -258,8 +258,8 @@ fn a_lost_compare_and_swap_of_the_held_set_rolls_back_the_record_and_the_counter
 fn a_write_over_a_record_that_is_no_longer_the_one_sent_changes_nothing() {
     let disk = disk();
     let profile = &disk.profile;
-    let (kept, resigned) = kept_and_resigned(profile);
-    let stored = StoredFloor::read(profile, kept.signed_floor()).unwrap();
+    let (_kept, resigned) = kept_and_resigned(profile);
+    let stored = StoredFloor::read(profile).unwrap();
     let record_before = profile.database.get(RECORD_NAME).unwrap().unwrap();
     let held = held_set(profile);
 
@@ -332,22 +332,11 @@ impl Resending {
     /// first list of the account first (a test that makes the device removed
     /// does it itself).
     fn serving_after(baseline: bool, list_of: impl FnOnce(&Scene) -> Vec<u8>) -> Self {
-        Self::serving_signed_at(baseline, 1, 1, list_of)
-    }
-
-    /// As [`Resending::serving_after`], for a publication that was signed at
-    /// `bundle_version` and `batch_sequence`.
-    fn serving_signed_at(
-        baseline: bool,
-        bundle_version: u64,
-        batch_sequence: u64,
-        list_of: impl FnOnce(&Scene) -> Vec<u8>,
-    ) -> Self {
         let scene = Scene::new();
         if baseline {
             scene.baseline();
         }
-        let (kept, private) = publication_at(&scene.profile, bundle_version, batch_sequence);
+        let (kept, private) = publication(&scene.profile);
         scene
             .profile
             .keep_publication::<ProfileError>(&kept, &private)
@@ -620,49 +609,43 @@ async fn a_list_that_gives_the_id_to_another_key_is_not_a_list_to_sign_for() {
 }
 
 #[tokio::test]
-async fn a_profile_without_the_counter_signs_a_bundle_above_the_version_it_kept() {
-    // Kept at bundle 5 and batch 1; the node reports a lower bundle floor, so
-    // only a bootstrap from the kept bundle gives 6 (from nothing it is 2).
-    let mut resending = Resending::serving_signed_at(true, 5, 1, listing_the_device);
-    resending
-        .scene
-        .profile
-        .database
-        .delete(SIGNED_FLOOR_RECORD_NAME)
-        .unwrap();
+async fn a_kept_publication_with_no_counter_is_not_signed_again() {
+    for stale in [Stale::Bundle(Some(1)), Stale::Batch(Some(1))] {
+        let mut resending = Resending::serving(listing_the_device);
+        resending
+            .scene
+            .profile
+            .database
+            .delete(SIGNED_FLOOR_RECORD_NAME)
+            .unwrap();
+        let record = resending.stored(RECORD_NAME);
+        let sealed = held_now(&resending.scene.profile).sealed;
 
-    let signed = resending
-        .resign_after(Stale::Bundle(Some(1)))
-        .await
-        .unwrap();
+        let outcome = resending.resign_after(stale).await;
 
-    assert_eq!(signed.bundle.version, 6, "above the 5 that was kept");
-    assert_eq!(signed.batch.sequence, 2, "above the 1 that was kept");
-    assert_eq!(
-        SignedFloor::decode(&resending.stored(SIGNED_FLOOR_RECORD_NAME)).unwrap(),
-        floor(6, 2)
-    );
-}
-
-#[tokio::test]
-async fn a_profile_without_the_counter_signs_a_batch_above_the_sequence_it_kept() {
-    // Kept at bundle 1 and batch 5; the node reports a lower batch floor.
-    let mut resending = Resending::serving_signed_at(true, 1, 5, listing_the_device);
-    resending
-        .scene
-        .profile
-        .database
-        .delete(SIGNED_FLOOR_RECORD_NAME)
-        .unwrap();
-
-    let signed = resending.resign_after(Stale::Batch(Some(1))).await.unwrap();
-
-    assert_eq!(signed.batch.sequence, 6, "above the 5 that was kept");
-    assert_eq!(signed.bundle, resending.kept.bundle, "the bundle is kept");
-    assert_eq!(
-        SignedFloor::decode(&resending.stored(SIGNED_FLOOR_RECORD_NAME)).unwrap(),
-        floor(1, 6)
-    );
+        assert!(
+            matches!(
+                outcome,
+                Err(PublishKeysError::Profile(ProfileError::RecordMissing))
+            ),
+            "{stale:?}: {outcome:?}"
+        );
+        let profile = &resending.scene.profile;
+        assert_eq!(resending.stored(RECORD_NAME), record, "{stale:?}");
+        assert_eq!(*held_now(profile).sealed, *sealed, "{stale:?}");
+        assert_eq!(
+            profile.stored_signed_floor_record().unwrap(),
+            None,
+            "{stale:?}"
+        );
+        assert!(
+            matches!(
+                resending.requests().as_slice(),
+                [DirectoryRequest::FetchRecord { .. }]
+            ),
+            "{stale:?}: only the list was fetched"
+        );
+    }
 }
 
 /// Makes the profile hold `total` private one-time keys, as a device that

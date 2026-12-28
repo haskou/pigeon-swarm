@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The renewal of a published username before its 90-day expiry (spec 3.6.5, "Expiry") on the
 //! same profile file, clock, account and node double as the publication tests: it is due when
-//! the oldest entry a node holds is `renew_after_days` old, it is one entry under every key the
-//! name holds as the next version, and it goes through the path of any step.
+//! the oldest entry a node holds is `renew_after_days` old, it is one entry for each key the
+//! name holds, all as the next version, and it goes through the path of any step.
 
-use pigeon_crypto::identity_records::handle_entry::VerifiedHandleEntry;
 use pigeon_proto::directory::HandleRefusedStep;
 
 use super::config::{DEFAULT_RENEW_AFTER_DAYS, MAX_RENEW_AFTER_DAYS, MIN_RENEW_AFTER_DAYS};
@@ -12,10 +11,6 @@ use super::*;
 
 const STATE_2: PublicationState = PublicationState::FullHandleOnly;
 const STATE_3: PublicationState = PublicationState::FindableByName;
-const FULL: IndexKeys = IndexKeys {
-    full_handle: true,
-    name: false,
-};
 
 impl Scene {
     async fn renew<N: UsernameNode>(&self, node: &mut N) -> Result<UsernameOutcome, UsernameError> {
@@ -68,7 +63,7 @@ fn the_default_renewal_age_is_60_days_and_a_value_outside_30_to_80_is_refused() 
 }
 
 #[test]
-fn a_renewal_at_60_days_replaces_both_entries_with_one_record_of_the_next_version() {
+fn a_renewal_at_60_days_replaces_each_entry_with_its_own_record_of_the_next_version() {
     let scene = Scene::new();
     let mut node = Node::default();
     published(&scene, &mut node, STATE_3);
@@ -94,8 +89,8 @@ fn a_renewal_at_60_days_replaces_both_entries_with_one_record_of_the_next_versio
         (IndexKind::FullHandle, full, IndexKind::Name, name_key)
     );
     assert_eq!(
-        node.sent[2].2, node.sent[3].2,
-        "one signature under both keys"
+        scene.signed_per_key(&node.sent[2..], NOW + 61 * DAY),
+        [(HandleKind::Entry, 2, NOW + 60 * DAY); 2]
     );
     let entry = scene.read_at(&node, 2, NOW + 61 * DAY);
     assert_eq!(
@@ -106,7 +101,7 @@ fn a_renewal_at_60_days_replaces_both_entries_with_one_record_of_the_next_versio
     let kept = scene.own().unwrap();
     assert_eq!(kept.last_version(), 2);
     assert_eq!(kept.entries_from(), Some(NOW + 60 * DAY));
-    assert_eq!(kept.current().unwrap().state, STATE_3);
+    assert_eq!(kept.current().unwrap().found(), STATE_3);
     assert!(kept.pending().is_none());
 }
 
@@ -255,7 +250,7 @@ fn a_rename_starts_the_oldest_time_at_the_new_entry_and_a_renewal_leaves_the_ren
 
     let renewed = scene.own().unwrap();
     assert_eq!(renewed.name_published_at(), renamed.name_published_at());
-    assert_eq!(renewed.current().unwrap().name, name("alicia"));
+    assert_eq!(*renewed.current().unwrap().name(), name("alicia"));
 }
 
 #[test]
@@ -286,10 +281,11 @@ fn a_retry_after_a_failed_request_sends_the_kept_bytes_and_signs_nothing_new() {
         "{failed:?}"
     );
     let kept = scene.own().unwrap();
-    let signed = kept.pending().unwrap().record().to_vec();
+    let (left, signed) = kept.pending().unwrap().next_unsent().unwrap();
     assert_eq!(kept.last_version(), 2, "the step is kept before it is sent");
-    assert!(kept.pending().unwrap().is_renewal());
-    assert_eq!(node.sent[2].2, signed, "the full-handle key took it");
+    assert_eq!(kept.pending().unwrap().role(), StepRole::Renewal);
+    assert_eq!(left, IndexKind::Name, "the full-handle key took its record");
+    assert_ne!(node.sent[2].2, signed);
 
     node.fail_on = None;
     let retried = block_on(scene.renew(&mut node)).unwrap();
@@ -372,13 +368,13 @@ fn a_renewal_refused_at_a_check_keeps_the_state_and_the_next_call_renews_again()
     let refused = block_on(scene.renew(&mut node));
 
     assert!(
-        matches!(&refused, Err(UsernameError::NodeRefused { held, refused })
+        matches!(&refused, Err(UsernameError::NodeRefused { held, refused, .. })
             if *held == NAME && refused.len() == 1),
         "{refused:?}"
     );
     let kept = scene.own().unwrap();
     assert_eq!(
-        kept.current().unwrap().state,
+        kept.current().unwrap().found(),
         STATE_3,
         "the node checked the record and still holds the old entries"
     );
@@ -419,12 +415,12 @@ fn a_renewal_the_node_does_not_take_under_the_name_key_drops_that_key_and_never_
         let refused = block_on(scene.renew(&mut node));
 
         assert!(
-            matches!(&refused, Err(UsernameError::NodeRefused { held, refused })
+            matches!(&refused, Err(UsernameError::NodeRefused { held, refused, .. })
                 if *held == FULL && refused.len() == 1),
             "{answer:?}: {refused:?}"
         );
         let kept = scene.own().unwrap();
-        assert_eq!(kept.current().unwrap().state, STATE_2, "{answer:?}");
+        assert_eq!(kept.current().unwrap().found(), STATE_2, "{answer:?}");
         assert_eq!(kept.entries_from(), Some(NOW + 60 * DAY), "{answer:?}");
         assert_eq!((kept.last_version(), kept.pending()), (2, None));
         let sent = node.sent.len();

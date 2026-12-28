@@ -37,7 +37,12 @@ fn no_generic_delete_removes_a_queued_copy_or_a_finished_record() {
         delivery_state(database, &device, &id(1, 0)).unwrap(),
         state_before
     );
-    assert!(head_of_line(database, &device).unwrap().copy.is_some());
+    assert!(
+        head_of_line(database, &device, |_| false)
+            .unwrap()
+            .copy
+            .is_some()
+    );
 
     // A finished record is not deletable either: its id would be free again.
     database

@@ -167,7 +167,7 @@ fn child_process_of_the_creation_kill_tests() {
         return;
     };
     let step = KillStep::named(&step.to_string_lossy());
-    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
     let created = Profile::open_in(
         Path::new(&database),
         PASSWORD.as_bytes(),

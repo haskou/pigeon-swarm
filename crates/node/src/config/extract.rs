@@ -24,10 +24,12 @@ use super::{
     mailbox_admission::MailboxAdmissionArgs,
     mailbox_budgets::MailboxBudgetArgs,
     mailbox_jobs::MailboxJobArgs,
+    network_member_command,
     node_proof::NodeProofArgs,
     notify_limits::NotifyArgs,
     peer_cache::PeerCacheArgs,
     port_range::PortRangeArgs,
+    private_networks::PrivateNetworkArgs,
     verification_limits::VerificationArgs,
     write::WriteArgs,
 };
@@ -39,8 +41,9 @@ fn command(matches: &mut ArgMatches) -> Result<Option<Command>, ExtractError> {
     };
     match name.as_str() {
         "health" => Ok(Some(Command::Health)),
-        "admission-token" => Ok(Some(Command::AdmissionToken(
-            admission_token_command::command(inner)?,
+        "admission-token" => admission_token_command::command(inner).map(Some),
+        "network-member" => Ok(Some(Command::NetworkMember(
+            network_member_command::command(inner)?,
         ))),
         "invitation" => Ok(Some(Command::InvitationCreate(
             invitation_command::command(inner)?,
@@ -108,6 +111,7 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         mailbox_budgets: MailboxBudgetArgs::from_matches(matches)?,
         directory_budgets: DirectoryBudgetArgs::from_matches(matches)?,
         port_range: PortRangeArgs::from_matches(matches)?,
+        private: PrivateNetworkArgs::from_matches(matches)?,
         notify: NotifyArgs::from_matches(matches)?,
         node_proof: NodeProofArgs::from_matches(matches)?,
         peer_cache: PeerCacheArgs::from_matches(matches)?,

@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `publish_device_revocation` needs the `UserAuthorization`
+//! `Profile::revoke_own_key_in_networks` needs the `UserAuthorization`
 //! of the password confirmation: the call without it does
 //! not compile (spec section 3.2, "Revoking a device").
-use pigeon_sdk::DeviceAuthPublicKey;
-use pigeon_sdk::{DeviceIdentity, directory::DirectoryClient, port::DirectoryNode};
+use pigeon_sdk::{Profile, own_recheck::NetworkNodes, port::DirectoryConnector};
 
-async fn probe<N: DirectoryNode>(
-    identity: &DeviceIdentity,
-    directory: &mut DirectoryClient<N>,
-    key: &DeviceAuthPublicKey,
-) {
-    let _ = identity.publish_device_revocation(directory, key).await;
+async fn probe<C: DirectoryConnector>(profile: &Profile, connector: &C, nodes: &[NetworkNodes]) {
+    let _ = profile
+        .revoke_own_key_in_networks::<C>(connector, nodes)
+        .await;
 }
 
 fn main() {}

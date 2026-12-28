@@ -295,6 +295,7 @@ fn no_history_delete_removes_a_watermark_or_the_floor() {
                 &account_a(),
                 1,
                 b"hello",
+                &pigeon_store::history::SentRow::to_one_device(),
             )?;
             history::delete_conversation(
                 transaction,

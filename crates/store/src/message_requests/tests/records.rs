@@ -6,7 +6,8 @@ use super::fixtures::{Stranger, entries, entry, listed_keys, plant_request, seen
 use crate::database::{Database, RawRecords};
 use crate::error::{MessageRequestError, StoreError};
 use crate::message_requests::{
-    RESERVED_PREFIX, RequestHead, count_in, head_in, heads_in, names, remove_head_in, write_head_in,
+    RESERVED_PREFIX, RequestHead, count_in, has_head_in, head_in, heads_in, names, remove_head_in,
+    write_head_in,
 };
 use crate::test_fixture::Profile;
 
@@ -113,6 +114,23 @@ fn a_head_that_is_not_canonical_is_malformed_and_never_absent() {
             MessageRequestError::RequestMalformed
         ))
     ));
+}
+
+#[test]
+fn an_account_has_a_request_when_its_head_is_stored_also_a_damaged_one() {
+    let profile = Profile::new();
+    let [sound, damaged, none] = [1, 2, 3].map(|number| Stranger::new(number).bytes());
+    let held = in_transaction(&profile.database, |transaction| {
+        write_head_in(transaction, &sound, &RequestHead::new(10, false))?;
+        RawRecords::put(transaction, &names::head(&damaged), &[0xFF; 3])?;
+        Ok([
+            has_head_in(transaction, &sound)?,
+            has_head_in(transaction, &damaged)?,
+            has_head_in(transaction, &none)?,
+        ])
+    })
+    .unwrap();
+    assert_eq!(held, [true, true, false]);
 }
 
 #[test]

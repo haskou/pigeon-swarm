@@ -8,11 +8,17 @@ use pigeon_core::history::retention::SkipReason;
 use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_crypto::account::AccountId;
-use pigeon_crypto::mothers;
+use pigeon_crypto::mothers::{self, Account};
 
 use super::*;
 use crate::database::Database;
+use crate::history::counter::Tallies;
+use crate::history::tests::confirmed;
+use crate::history::{Cursor, mark_read_in, page, record_received};
 use crate::test_fixture::real_keys;
+
+/// The time of the prune: no test here has an outbox row.
+const NOW: u64 = 1_800_000_000;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -61,6 +67,7 @@ fn send_rows(database: &Database, count: u64) {
                     &account(),
                     time,
                     format!("row {time}").as_bytes(),
+                    &crate::history::SentRow::to_one_device(),
                 )?;
             }
             Ok::<(), StoreError>(())
@@ -68,8 +75,20 @@ fn send_rows(database: &Database, count: u64) {
         .unwrap();
 }
 
+/// What a row with a `text_len` byte text adds to its scopes: the row and the pointer of a send to
+/// one device.
+fn sent_bytes(text_len: usize) -> u64 {
+    pigeon_core::history::charge::sent_row_bytes(crate::history::record::value_len(text_len), 1)
+}
+
 fn chunk(database: &Database) -> Result<PruneStep, StoreError> {
-    database.transaction(|transaction| prune_chunk_in(transaction, &account()))
+    database.transaction(|transaction| {
+        prune_chunk_in(
+            transaction,
+            &account(),
+            &mut PruneRun::new(OutboxSettings::default(), NOW),
+        )
+    })
 }
 
 fn names(database: &Database) -> Vec<String> {
@@ -175,12 +194,20 @@ fn with_retention_off_the_chunk_deletes_nothing_and_a_conversation_with_no_row_s
     let database = &fixture.database;
     send_rows(database, 150);
     assert_eq!(chunk(database), Ok(PruneStep::Off));
-    assert_eq!(names(database).len(), 150 + 2);
+    assert_eq!(
+        names(database).len(),
+        150 + 150 + 2,
+        "rows, pointers, counter and total"
+    );
 
     store_setting(database, Some(setting(100)));
     let other = *mothers::account_keys_b().unwrap().account_id();
     assert_eq!(
-        database.transaction(|transaction| prune_chunk_in(transaction, &other)),
+        database.transaction(|transaction| prune_chunk_in(
+            transaction,
+            &other,
+            &mut PruneRun::new(OutboxSettings::default(), NOW),
+        )),
         Ok(PruneStep::Skipped(SkipReason::WithinSetting))
     );
 }
@@ -192,18 +219,27 @@ fn a_chunk_moves_low_and_the_sums_and_leaves_next_and_the_rows_above() {
     send_rows(database, 130);
     store_setting(database, Some(setting(100)));
     let value_bytes: u64 = (0..130_u64)
-        .map(|n| 10 + format!("row {n}").len() as u64)
+        .map(|n| sent_bytes(format!("row {n}").len()))
         .sum();
     let first_30: u64 = (0..30_u64)
-        .map(|n| 10 + format!("row {n}").len() as u64)
+        .map(|n| sent_bytes(format!("row {n}").len()))
         .sum();
 
     assert_eq!(chunk(database), Ok(PruneStep::Pruned { rows: 30 }));
 
     let held = counter::read(&fixture.database, account().as_bytes()).unwrap();
+    let expected = Tallies {
+        low: 30,
+        next: 130,
+        value_bytes: value_bytes - first_30,
+        last_ms: 129,
+        read: 30,
+        unread: 0,
+    };
     assert_eq!(
         held,
-        Counter::checked(30, 130, value_bytes - first_30).unwrap()
+        Counter::checked(expected, *account().as_bytes()).unwrap(),
+        "low, the sum and the place below low move, the time of row 129 and the account stay"
     );
     assert_eq!(
         stored(database, names::TOTAL_NAME),
@@ -213,6 +249,60 @@ fn a_chunk_moves_low_and_the_sums_and_leaves_next_and_the_rows_above() {
         chunk(database),
         Ok(PruneStep::Skipped(SkipReason::WithinSetting))
     );
+}
+
+/// Writes 130 rows, of which every third is a sent one, marks the conversation as read up to the
+/// row at `last_read`, and prunes the 30 lowest: the place and the unread count left.
+fn pruned_after_a_mark(last_read: u64) -> (u64, u64) {
+    let fixture = fixture();
+    let database = &fixture.database;
+    let token = confirmed(&Account::of(mothers::provisioning_a()));
+    let settings = HistorySettings::default();
+    database
+        .transaction(|transaction| {
+            for index in 0..130 {
+                if index % 3 == 0 {
+                    let sent = crate::history::SentRow::to_one_device();
+                    crate::history::record_sent(
+                        transaction,
+                        &settings,
+                        &account(),
+                        index,
+                        b"mine",
+                        &sent,
+                    )?;
+                } else {
+                    let id = RowId::fresh();
+                    record_received(transaction, &settings, &token, index, id, b"theirs")?;
+                }
+            }
+            Ok::<_, StoreError>(())
+        })
+        .unwrap();
+    let last = page(database, &account(), Some(Cursor::new(last_read + 1)), 1).unwrap();
+    let place = last.messages()[0].place();
+    database
+        .transaction(|transaction| mark_read_in(transaction, &account(), place))
+        .unwrap();
+    store_setting(database, Some(setting(100)));
+
+    assert_eq!(chunk(database), Ok(PruneStep::Pruned { rows: 30 }));
+
+    let held = counter::read(database, account().as_bytes()).unwrap();
+    (held.read(), held.unread())
+}
+
+#[test]
+fn a_prune_below_the_place_keeps_the_count() {
+    // Of the rows 39 to 129, 31 are sent: 60 received ones are left.
+    assert_eq!(pruned_after_a_mark(38), (39, 60));
+    assert_eq!(pruned_after_a_mark(29), (30, 66), "up to the place");
+}
+
+#[test]
+fn a_prune_past_the_place_moves_it_to_low_and_drops_the_deleted_messages_from_the_count() {
+    // Of the rows 30 to 129, 34 are sent.
+    assert_eq!(pruned_after_a_mark(8), (30, 66));
 }
 
 #[test]
@@ -264,7 +354,8 @@ fn a_counter_in_the_old_17_byte_form_is_malformed_for_the_prune_a_page_and_a_sen
             &HistorySettings::default(),
             &account(),
             1,
-            b"new"
+            b"new",
+            &crate::history::SentRow::to_one_device()
         )),
         Err(malformed_error())
     );

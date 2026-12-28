@@ -5,8 +5,9 @@
 //! 2.3).
 //!
 //! The T1 store is a field no caller fills (ADR 0008 section 2.13 rule (a)):
-//! every constructor takes it from [`T1Store::of_this_target`], which takes no
-//! argument, so no caller or integration test can hand a profile another store.
+//! every constructor takes it from [`T1Store::of_this_target`]. Only the
+//! `test-support` calls of [`ProfileEnvironment`] make it absent, and no product
+//! build has them.
 //! Unit tests get `UnitKeyStore`, which answers `Absent` and refuses every
 //! call, so none reaches a session bus. [`ProfileEnvironment`] (in `profile_environment`) is
 //! its public name for every entry of a profile. The clock is
@@ -37,6 +38,22 @@ use super::key_protection::FirstRunChoice;
 use crate::linking::OwnLinking;
 use pigeon_key_protection::{ports::Ports, t1_store::T1Store};
 
+/// How the environments of a profile get their T1 store. A profile keeps the
+/// value of its environment for its whole life, its deletion included (ADR 0008
+/// section 2.13 rule (a)).
+#[derive(Clone, Copy)]
+pub(crate) struct KeyStoreOf(fn() -> T1Store);
+
+impl KeyStoreOf {
+    /// The store of this target: the only value a product build can name.
+    pub(crate) const THIS_TARGET: Self = Self(os_keychain_of_this_build);
+
+    /// The store.
+    pub(crate) fn make(self) -> T1Store {
+        (self.0)()
+    }
+}
+
 /// The platform side of the unlock chain: memory reading, a monotonic clock and
 /// the one raise attempt of this process (ADR 0002 section 2.5). The password
 /// rule is [`PasswordRule::Mandatory`]: every wrap this client writes or reads
@@ -54,9 +71,12 @@ pub(crate) struct Environment {
     timer: Arc<dyn Timer>,
     /// The one raise attempt of this process ([`gate_of_this_build`]).
     gate: &'static UpgradeGate,
-    /// The T1 store of this target (see the module documentation): never a
-    /// parameter of a constructor.
+    /// The T1 store that `key_store` made (see the module documentation): never
+    /// a parameter of a constructor.
     os_keychain: T1Store,
+    /// Where `os_keychain` came from, for the profile to keep: both have one
+    /// setter, [`Environment::with_key_store`], so they cannot differ.
+    key_store: KeyStoreOf,
     /// What a first run does when the T1 store cannot answer (ADR 0008 section
     /// 2.3 rule 3); [`FirstRunChoice::FollowSelection`] unless the caller asked.
     first_run_choice: FirstRunChoice,
@@ -72,6 +92,10 @@ pub(crate) struct Environment {
     /// caller outside the crate has a setter in a product build. A profile
     /// keeps the cost for its whole life.
     kdf_cost: KdfCost,
+    /// What an unlock calls right before the derivation of a raise of the
+    /// stored Argon2id cost (ADR 0002 section 2.5): nothing unless the caller
+    /// set it with [`Environment::with_raise_starts`].
+    raise_starts: Arc<dyn Fn() + Send + Sync>,
 }
 
 /// The wall clock and the monotonic clock a linking state is timed by.
@@ -107,8 +131,9 @@ impl Environment {
     }
 
     /// The environment of a confirmation by password on an open profile
-    /// ([`super::Profile::authorize`]): no raise is tried and no wrap is
-    /// rewritten, and the advisory memory check is skipped (the key was derived).
+    /// ([`super::Profile::authorize`]): no raise is tried and the unlock
+    /// rewrites no wrap; a password change writes its new wrap itself. The advisory memory
+    /// check is skipped (the key was derived).
     pub(crate) fn without_raise() -> Self {
         Self::with_shared_clock(Box::new(UnreadMemory), SuspendCountingClock::process())
     }
@@ -128,12 +153,22 @@ impl Environment {
             wall_clock: Arc::new(SystemClock),
             timer: Arc::new(TokioTimer),
             gate: gate_of_this_build(),
-            os_keychain: os_keychain_of_this_build(),
+            os_keychain: KeyStoreOf::THIS_TARGET.make(),
+            key_store: KeyStoreOf::THIS_TARGET,
             first_run_choice: FirstRunChoice::FollowSelection,
             budget: CryptoUnlockBudget::DEFAULT,
             linking_clocks: None,
             kdf_cost: kdf_cost_of_this_build(),
+            raise_starts: Arc::new(|| {}),
         }
+    }
+
+    /// This environment with `raise_starts` as what an unlock calls once, after
+    /// the root key was unwrapped and only when a raise is planned, right before
+    /// its derivation: the one setter.
+    pub(crate) fn with_raise_starts(mut self, raise_starts: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.raise_starts = raise_starts;
+        self
     }
 
     /// This environment with `budget` as the unlock time budget of the raise
@@ -185,6 +220,19 @@ impl Environment {
         self
     }
 
+    /// This environment with the T1 store that `key_store` makes: the one setter
+    /// of the store and of where it came from.
+    pub(crate) fn with_key_store(mut self, key_store: KeyStoreOf) -> Self {
+        self.os_keychain = key_store.make();
+        self.key_store = key_store;
+        self
+    }
+
+    /// Where the T1 store of this environment comes from.
+    pub(crate) const fn key_store(&self) -> KeyStoreOf {
+        self.key_store
+    }
+
     /// The Argon2id cost policy of this environment: the one the key files of
     /// the profile are read and written under (`KeyFiles::with_kdf_cost`).
     pub(crate) const fn kdf_cost(&self) -> KdfCost {
@@ -219,9 +267,9 @@ impl Environment {
 
     /// The ports of one key protection call: the memory and clock ports, the
     /// unlock budget, the one raise attempt of this process, the T1 store, the
-    /// first-run choice, the wall clock and the Argon2id cost of this
-    /// environment. The borrow lives for the call, so the key derivation cannot
-    /// keep one.
+    /// first-run choice, the wall clock, the Argon2id cost and the notice of a
+    /// raise of this environment. The borrow lives for the call, so the key
+    /// derivation cannot keep one.
     pub(crate) fn ports(&self) -> Ports<'_> {
         Ports {
             memory: self.memory.as_ref(),
@@ -232,6 +280,7 @@ impl Environment {
             os_keychain: &self.os_keychain,
             first_run_choice: self.first_run_choice,
             wall_clock: self.wall_clock.as_ref(),
+            raise_starts: self.raise_starts.as_ref(),
         }
     }
 }
@@ -295,6 +344,8 @@ const _: fn(Environment, CryptoUnlockBudget) -> Environment = Environment::with_
 const _: fn() -> Environment = Environment::without_raise;
 const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> Environment = Environment::with_ports;
 const _: fn(Environment, KdfCost) -> Environment = Environment::with_kdf_cost;
+const _: fn(Environment, KeyStoreOf) -> Environment = Environment::with_key_store;
+const _: fn(KeyStoreOf) -> fn() -> T1Store = |KeyStoreOf(make)| make;
 const _: fn(Environment, Arc<dyn Clock>, Arc<dyn MonotonicClock>) -> Environment =
     Environment::with_linking_clocks;
 const _: fn() -> ProfileEnvironment = ProfileEnvironment::system;

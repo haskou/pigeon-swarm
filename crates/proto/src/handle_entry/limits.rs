@@ -49,7 +49,8 @@ const MAX_SIGNED_FIELDS: usize = KIND_BYTES
 
 /// Longest signed message: the domain and every field except the two
 /// signatures (2 977 bytes).
-pub const MAX_HANDLE_ENTRY_SIGNED_BYTES: usize = HANDLE_ENTRY_DOMAIN.len() + MAX_SIGNED_FIELDS;
+pub const MAX_HANDLE_ENTRY_SIGNED_BYTES: usize =
+    HANDLE_ENTRY_DOMAIN.as_bytes().len() + MAX_SIGNED_FIELDS;
 
 /// The size cap of an encoded `HandleEntry`, checked before anything is
 /// decoded (refusal step 1): every field at its maximum, the two signatures

@@ -94,15 +94,43 @@ fn an_owed_entry_remembers_the_device_and_settles_into_a_shown_one_with_the_same
     );
     let settled = profile
         .database
-        .transaction(|transaction| settle_in(transaction, &account_a(), &id(1)))
+        .transaction(|transaction| settle_in(transaction, &account_a(), &id(1), &[1]))
         .unwrap();
     assert!(settled);
     assert_eq!(seen(&profile.database, &account_a(), 1), Some(shown(77)));
     let again = profile
         .database
-        .transaction(|transaction| settle_in(transaction, &account_a(), &id(1)))
+        .transaction(|transaction| settle_in(transaction, &account_a(), &id(1), &[1]))
         .unwrap();
     assert!(!again, "a shown entry has nothing to settle");
+}
+
+#[test]
+fn a_settle_for_one_network_leaves_an_entry_owed_in_another() {
+    let profile = Profile::new();
+    let settle = |network: &[u8]| {
+        profile
+            .database
+            .transaction(|transaction| settle_in(transaction, &account_a(), &id(1), network))
+            .unwrap()
+    };
+    let row = || {
+        let name = owed_row_name(&account_a(), &id(1));
+        profile.database.get(&name).unwrap()
+    };
+    assert!(owe(&profile.database, &account_a(), 1, 77));
+    let before = row();
+    assert!(before.is_some());
+
+    assert!(!settle(&[2]), "it is owed in the network 1");
+
+    assert_eq!(row(), before);
+    assert_eq!(
+        seen(&profile.database, &account_a(), 1),
+        Some(Seen::Owed(owed(77)))
+    );
+    assert!(settle(&[1]));
+    assert_eq!(seen(&profile.database, &account_a(), 1), Some(shown(77)));
 }
 
 #[test]
@@ -118,6 +146,7 @@ fn a_shown_entry_is_owed_again_with_the_same_time_and_a_missing_one_is_not() {
                 &id(1),
                 *owed(0).device_key_hash(),
                 owed(0).device_id(),
+                owed(0).network(),
             )
         })
         .unwrap();
@@ -135,6 +164,7 @@ fn a_shown_entry_is_owed_again_with_the_same_time_and_a_missing_one_is_not() {
                 &id(9),
                 [0; 32],
                 owed(0).device_id(),
+                &[1],
             )
         })
         .unwrap();

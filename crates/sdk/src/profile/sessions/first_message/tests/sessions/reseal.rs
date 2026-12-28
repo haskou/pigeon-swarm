@@ -28,13 +28,14 @@ use pigeon_proto::directory::DirectoryRequest;
 use pigeon_store::{
     error::StoreError,
     history::Direction,
-    outbox::{QueuedCopy, Route, enqueue_in, finish_in},
+    outbox::{QueuedCopy, Route, SealedBlob, enqueue_in, finish_in},
+    received_grants::{plant_row_for_a_test, remove_row_for_a_test},
 };
 
 use super::{
     history::{OneNode, SharedDirectory, node_of},
     outbox::smallest_device_cap,
-    outbox_paths::{Watched, keep_grant_of, roles},
+    outbox_paths::{OwnPost, Watched, keep_grant_of, roles},
     outbox_resend::{card_at, node_address, refusal},
     revoked_support::{learn, revoking_list, standby_list},
     *,
@@ -52,7 +53,7 @@ use crate::{
         history::fault_hook,
         sessions::device_send::{EnqueueError, Entry, test_hook},
     },
-    test_mesh::Mesh,
+    test_support::mesh::Mesh,
 };
 
 /// The wait before a copy nothing acknowledged is sealed again.
@@ -73,17 +74,29 @@ struct Scene<'a> {
     directory: Arc<std::sync::Mutex<MemoryDirectory>>,
     directory_up: Arc<AtomicBool>,
     directory_budget: Arc<AtomicUsize>,
+    /// The reads of the own mailbox so far.
+    reads: Arc<AtomicUsize>,
+    /// What the own mailbox serves.
+    post: OwnPost,
     clock: ManualClock,
     id: MessageId,
 }
 
-fn start() -> ManualClock {
+/// Takes the directory that serves the records of `alice`: what Bob's device seals for her with.
+pub(super) fn records_of(alice: &mut Party) -> DirectoryClient<MemoryDirectory> {
+    std::mem::replace(
+        &mut alice.served,
+        DirectoryClient::new(MemoryDirectory::default()),
+    )
+}
+
+pub(super) fn start() -> ManualClock {
     ManualClock::at(UNIX_EPOCH + Duration::from_hours(500_000))
 }
 
 /// Alice and Bob on profiles whose wall clock is `clock` (a copy sealed at the scene's time is
 /// not ahead of Bob's clock), and the node that serves Bob's records.
-async fn parties(clock: &ManualClock) -> (Party, Party, OneNode) {
+pub(super) async fn parties(clock: &ManualClock) -> (Party, Party, OneNode) {
     let environment = ProfileEnvironment::for_open().with_wall_clock(clock.wall_clock());
     let alice = party_in("alice", 3, 1, &environment).await;
     let mut bob = party_in("bob", 3, 1, &environment).await;
@@ -97,11 +110,13 @@ impl<'a> Scene<'a> {
         let (mesh, directory) = (node.mesh.clone(), Arc::clone(&node.directory));
         let directory_up = Arc::new(AtomicBool::new(true));
         let directory_budget = Arc::new(AtomicUsize::new(usize::MAX));
+        let (reads, post) = (Arc::new(AtomicUsize::new(0)), OwnPost::default());
         let watched = Watched {
             node,
-            reads: Arc::new(AtomicUsize::new(0)),
+            reads: Arc::clone(&reads),
             directory_up: Arc::clone(&directory_up),
             directory_budget: Arc::clone(&directory_budget),
+            post: post.clone(),
         };
         let messenger =
             Messenger::new(watched, &alice.profile, Arc::new(clock.wall_clock())).unwrap();
@@ -125,6 +140,8 @@ impl<'a> Scene<'a> {
             directory,
             directory_up,
             directory_budget,
+            reads,
+            post,
             clock,
             id,
         }
@@ -212,7 +229,12 @@ async fn a_copy_no_acknowledgement_answered_is_sealed_again_once_the_wait_has_pa
 
     let early = run.resend().await;
 
-    assert_eq!(early, ResendReport::default(), "nothing is due yet");
+    assert_eq!(counts(&early), (0, 0, 0, 0), "nothing is due yet");
+    assert_eq!(
+        (early.to_send(), early.awaiting_ack()),
+        (0, 1),
+        "the copy waits for its acknowledgement"
+    );
     assert_eq!(run.intros(), 1, "nothing was sent before the wait passed");
     assert_eq!(run.core(), AWAITING_FIRST);
     run.pass(Duration::from_secs(1));
@@ -265,46 +287,8 @@ fn grant_in(name: &[u8]) -> pigeon_crypto::write_grant::ReceivedWriteGrant {
     record.extend_from_slice(&[7_u8; 32]);
     record.extend_from_slice(&[9_u8; 32]);
     record.extend_from_slice(&1_u64.to_be_bytes());
+    crate::grant_node::append_node_for_tests(&mut record, 1);
     pigeon_crypto::write_grant::WriteGrant::parse(&record).unwrap()
-}
-
-#[tokio::test]
-async fn a_new_seal_goes_out_in_the_network_of_the_drain_by_the_grant_held_there() {
-    let clock = start();
-    let (alice, bob, node) = parties(&clock).await;
-    let run = Scene::taken(&alice, &bob, node, clock.clone()).await;
-    let second = network(b"second");
-    let second_network = SdkNetworkId::from_proto(second.clone());
-    let mut second_inbox = run
-        .messenger
-        .publish_inbox(&second_network, &roles())
-        .await
-        .unwrap();
-    let sender = bob.remote();
-    alice.profile.keep_received_grant(
-        &GrantSource {
-            held_holder: Some(&sender),
-            sender: &sender,
-            sender_networks: std::slice::from_ref(&second),
-        },
-        &grant_in(b"second"),
-    );
-    run.pass(WAIT);
-    let (intros, puts) = (run.intros(), run.mesh.all_put_attempts());
-
-    let report = run
-        .messenger
-        .resend_queued(&mut second_inbox, &run.account, &run.card, &second_network)
-        .await
-        .unwrap();
-
-    assert_eq!(counts(&report), (1, 0, 0, 0));
-    assert_eq!(
-        run.mesh.all_put_attempts(),
-        puts + 1,
-        "a Put by the grant of the second network"
-    );
-    assert_eq!(run.intros(), intros, "no intro blob: a grant is held there");
 }
 
 #[tokio::test]
@@ -376,7 +360,7 @@ async fn a_new_seal_the_custodian_refuses_for_good_ends_the_copy_as_unreachable(
     let mut run = Scene::taken(&alice, &bob, node, clock.clone()).await;
     run.pass(WAIT);
     run.mesh
-        .answer_intros(std::iter::repeat_with(|| Err(IntroSendError::TicketRefused)).take(8));
+        .answer_intros(std::iter::repeat_with(|| Err(IntroSendError::PutRefused)).take(8));
 
     let report = run.resend().await;
 
@@ -410,27 +394,66 @@ async fn a_new_seal_the_first_node_did_not_take_goes_to_the_next_node_of_the_car
 }
 
 #[tokio::test]
-async fn a_new_seal_the_first_node_refuses_for_good_is_not_offered_to_the_next_node() {
+async fn a_new_seal_that_gets_no_ticket_waits_in_its_second_round() {
     let clock = start();
     let (alice, bob, node) = parties(&clock).await;
     let mut run = Scene::taken(&alice, &bob, node, clock.clone()).await;
     run.pass(WAIT);
-    run.mesh.answer_intros([Err(IntroSendError::TicketRefused)]);
+    run.mesh.answer_intros([
+        Err(IntroSendError::TicketRefused),
+        Err(IntroSendError::QueueFull),
+        Err(IntroSendError::TicketRefused),
+        Err(IntroSendError::QueueFull),
+    ]);
     let card = ContactCard::new_crypto(
         &bob.account_id(),
         &[node_address(2), node_address(3), node_address(4)],
     )
     .unwrap();
-    let attempts = run.mesh.intro_attempts();
 
     let report = run.resend_for(&card).await;
 
-    assert_eq!(counts(&report), (0, 0, 1, 0));
-    assert_eq!(run.core(), Some(failed(FailureReason::Unreachable)));
+    assert_eq!(counts(&report), (0, 1, 0, 0));
     assert_eq!(
-        run.mesh.intro_attempts(),
-        attempts + 1,
-        "the second node was asked nothing"
+        run.mesh.intro_addresses().split_off(1),
+        [3, 4, 4, 3].map(node_address),
+        "each intro node was asked, then the flush of the address offered the queued copy to each"
+    );
+    assert_eq!(
+        run.core(),
+        Some(CoreState::Queued(CopyKind::Message(Round::Reseal)))
+    );
+    run.pass(Duration::from_hours(1));
+    assert_eq!(counts(&run.resend_for(&card).await), (1, 0, 0, 0));
+    assert_eq!(
+        run.mesh.intro_addresses().split_off(5),
+        [node_address(4)],
+        "the last node it was sealed for is asked first"
+    );
+    assert_eq!(run.core(), AWAITING_RESEALED);
+}
+
+#[tokio::test]
+async fn a_new_seal_the_first_node_refuses_for_good_is_offered_to_the_next_node() {
+    let clock = start();
+    let (alice, bob, node) = parties(&clock).await;
+    let mut run = Scene::taken(&alice, &bob, node, clock.clone()).await;
+    run.pass(WAIT);
+    run.mesh.answer_intros([Err(IntroSendError::PutRefused)]);
+    let card = ContactCard::new_crypto(
+        &bob.account_id(),
+        &[node_address(2), node_address(3), node_address(4)],
+    )
+    .unwrap();
+
+    let report = run.resend_for(&card).await;
+
+    assert_eq!(counts(&report), (1, 0, 0, 0));
+    assert_eq!(run.core(), AWAITING_RESEALED);
+    assert_eq!(
+        run.mesh.intro_addresses().split_off(1),
+        [node_address(3), node_address(4)],
+        "each intro node was asked once"
     );
 }
 
@@ -440,8 +463,9 @@ async fn a_store_fault_of_the_gate_read_is_the_error_of_the_resend_and_not_a_clo
     let (alice, bob, node) = parties(&clock).await;
     let mut run = Scene::taken(&alice, &bob, node, clock.clone()).await;
     run.pass(WAIT);
-    let trust = format!("trust.v1.{}", hex_of(bob.account_id().as_bytes()));
-    alice.profile.database.put(&trust, b"junk").unwrap();
+    alice
+        .profile
+        .damage_trust_record_for_tests(&bob.account_id());
 
     let refused = run
         .messenger
@@ -465,6 +489,7 @@ fn queue_text_copy(
 ) -> bool {
     let queue = QueueCopy::of_text(
         CopyRoute::Intro {
+            network: b"public".to_vec(),
             custodian: vec![custodian],
         },
         Arc::clone(row),
@@ -474,16 +499,18 @@ fn queue_text_copy(
         text: Some(b"to bob"),
     };
     let mut queued = false;
+    let used = alice.profile.use_for_tests(b"public");
     alice
         .profile
         .database
         .transaction(|transaction| {
             match alice.profile.enqueue_in(
                 transaction,
+                &used,
                 device,
                 &queue,
                 entry,
-                &[1; 8],
+                SealedBlob::for_tests(&[1; 8]),
                 1_800_000_000,
             ) {
                 Ok(index) => {
@@ -494,7 +521,7 @@ fn queue_text_copy(
                     Ok(())
                 }
                 Err(EnqueueError::HistoryRow(_)) => Ok(()),
-                Err(EnqueueError::Store(error)) => Err(error),
+                Err(other) => Err(other.into_store()),
             }
         })
         .unwrap();
@@ -507,13 +534,15 @@ async fn a_later_copy_of_a_send_whose_row_was_replaced_meanwhile_is_refused() {
     let (alice, bob, node) = parties(&clock).await;
     let run = Scene::taken(&alice, &bob, node, clock.clone()).await;
     let device = bob.remote();
+    let (second, third) = (device_of(&bob, 2), device_of(&bob, 3));
     let row = SentRow::at(1_800_000_000_000);
+    row.reaches(3);
     assert!(
         queue_text_copy(&alice, &device, &row, 1),
         "the first copy writes the row"
     );
     assert!(
-        queue_text_copy(&alice, &device, &row, 2),
+        queue_text_copy(&alice, &second, &row, 2),
         "the row is still the text"
     );
 
@@ -533,12 +562,30 @@ async fn a_later_copy_of_a_send_whose_row_was_replaced_meanwhile_is_refused() {
     let before = outbox_rows(&alice);
 
     assert!(
-        !queue_text_copy(&alice, &device, &row, 3),
+        !queue_text_copy(&alice, &third, &row, 3),
         "the cached index names another text"
     );
 
     assert_eq!(outbox_rows(&alice), before, "nothing was queued");
     assert_eq!(run.core(), Some(dropped(DropReason::HistoryGone)));
+}
+
+/// Device `number` of Bob's account, as a list that names it and device 1 gives it.
+fn device_of(bob: &Party, number: u8) -> RemoteDevice {
+    let id = pigeon_crypto::device::DeviceId::new(number).unwrap();
+    let mut devices = super::confirmation::alices_devices(bob);
+    devices
+        .add(id, pigeon_crypto::mothers::device_auth_public_key())
+        .unwrap();
+    let list = super::confirmation::alices_list(bob, FIRST_VERSION + 1, &devices);
+    pigeon_crypto::identity_records::device_list::VerifiedDeviceList::verify(
+        &list,
+        bob.account.keys().unwrap(),
+        None,
+    )
+    .unwrap()
+    .active_device(id)
+    .unwrap()
 }
 
 /// The queued rows of the profile.
@@ -613,22 +660,33 @@ async fn a_grant_of_a_sibling_device_only_makes_the_failure_unacknowledged() {
 
 #[tokio::test]
 async fn a_grant_in_another_network_only_makes_the_failure_unacknowledged() {
-    let other_network = network(b"elsewhere");
-    let outcome = failed_with(|alice, bob| {
-        super::grants::with_mailbox(alice, b"elsewhere");
-        let sender = bob.remote();
-        let networks = [other_network.clone()];
-        alice.profile.keep_received_grant(
-            &GrantSource {
-                held_holder: Some(&sender),
-                sender: &sender,
-                sender_networks: &networks,
-            },
-            &super::grants::received_grant(b"elsewhere"),
-        );
-    })
-    .await;
-    assert_eq!(outcome, Some(failed(FailureReason::Unacknowledged)));
+    let clock = start();
+    let (alice, bob, node) = parties(&clock).await;
+    let mut run = Scene::taken(&alice, &bob, node, clock.clone()).await;
+    run.pass(WAIT);
+    run.resend().await;
+    let elsewhere = network(b"elsewhere");
+    let mut other_inbox = run
+        .messenger
+        .publish_inbox(&SdkNetworkId::from_proto(elsewhere.clone()), &roles())
+        .await
+        .unwrap();
+    let sender = bob.remote();
+    alice.profile.keep_received_grant(
+        &GrantSource {
+            held_holder: Some(&sender),
+            sender: &sender,
+            sender_networks: std::slice::from_ref(&elsewhere),
+        },
+        &super::grants::received_grant(b"elsewhere"),
+    );
+    run.pass(WAIT);
+    // The acknowledgement could wait in the mailbox of either network.
+    assert!(other_inbox.poll().await.unwrap().is_none());
+
+    run.resend().await;
+
+    assert_eq!(run.core(), Some(failed(FailureReason::Unacknowledged)));
 }
 
 #[tokio::test]
@@ -658,7 +716,7 @@ async fn a_name_in_the_grants_of_the_account_that_is_no_grant_keeps_the_copy_awa
         "grant.v1.{}.not-a-grant",
         hex_of(bob.account_id().as_bytes())
     );
-    alice.profile.database.put(&junk, b"junk").unwrap();
+    plant_row_for_a_test(&alice.profile.database, &junk, b"junk").unwrap();
 
     let undecided = run.resend().await;
 
@@ -669,7 +727,7 @@ async fn a_name_in_the_grants_of_the_account_that_is_no_grant_keeps_the_copy_awa
         AWAITING_RESEALED,
         "an error is never read as no grant: the copy stays and the next run reads again"
     );
-    alice.profile.database.delete(&junk).unwrap();
+    assert!(remove_row_for_a_test(&alice.profile.database, &junk).unwrap());
     let decided = run.resend().await;
     assert_eq!((decided.undecided(), decided.failed()), (0, 1));
     assert_eq!(run.core(), Some(failed(FailureReason::Unanswered)));
@@ -695,7 +753,7 @@ async fn a_grants_read_that_keeps_failing_ends_a_copy_past_the_lifetime_of_its_t
         "grant.v1.{}.not-a-grant",
         hex_of(bob.account_id().as_bytes())
     );
-    alice.profile.database.put(&junk, b"junk").unwrap();
+    plant_row_for_a_test(&alice.profile.database, &junk, b"junk").unwrap();
     // The age limit of the text plus the wait of the new seal is ten days at the defaults.
     run.pass(Duration::from_hours(24 * 8));
 
@@ -852,7 +910,7 @@ async fn a_copy_whose_history_row_is_missing_is_dropped_and_the_next_one_is_seal
         now,
         Route::Mailbox { network: vec![1] },
         Attempt::First { history_index: 99 },
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap();
     alice
@@ -993,7 +1051,10 @@ async fn a_full_queue_at_the_commit_rolls_the_seal_back_and_ends_the_copy_as_fai
     let _hook = test_hook::set(move || {
         // Between the seal and its commit the queue of the device fills, as another process would.
         for _ in 0..16 {
-            let filler = QueueCopy::fresh(CopyRoute::Intro { custodian: vec![1] });
+            let filler = QueueCopy::fresh(CopyRoute::Intro {
+                network: b"public".to_vec(),
+                custodian: vec![1],
+            });
             let _ = other
                 .profile
                 .queue_copy_for_tests(&device, &filler, &[1; 8], 1);
@@ -1014,7 +1075,8 @@ async fn a_full_queue_at_the_commit_rolls_the_seal_back_and_ends_the_copy_as_fai
 }
 
 #[tokio::test]
-async fn due_copies_above_the_queued_room_of_the_device_fail_at_once_and_none_fetches_a_bundle() {
+async fn due_copies_above_the_queued_room_of_the_device_fail_at_once_and_the_others_cost_one_bundle()
+ {
     let clock = start();
     let (alice, bob, node) = parties(&clock).await;
     let mut run = Scene::taken(&alice, &bob, node, clock.clone()).await;
@@ -1047,8 +1109,8 @@ async fn due_copies_above_the_queued_room_of_the_device_fail_at_once_and_none_fe
     assert_eq!(report.still_queued(), 1, "the address is stuck: one count");
     assert_eq!(
         run.bundle_fetches(),
-        bundles,
-        "each seal went on the stored session: no bundle was fetched"
+        bundles + 1,
+        "the first copy starts one state, which the fifteen after it use"
     );
 }
 
@@ -1062,6 +1124,7 @@ async fn the_copy_of_the_next_route_takes_the_place_of_the_copy_before_it_under_
         reads: Arc::new(AtomicUsize::new(0)),
         directory_up: Arc::new(AtomicBool::new(true)),
         directory_budget: Arc::new(AtomicUsize::new(usize::MAX)),
+        post: OwnPost::default(),
     };
     let messenger = Messenger::new(watched, &alice.profile, Arc::new(clock.wall_clock())).unwrap();
     let network = SdkNetworkId::from_proto(public());
@@ -1114,6 +1177,7 @@ async fn the_copy_of_the_next_route_that_fails_to_commit_leaves_the_copy_before_
         reads: Arc::new(AtomicUsize::new(0)),
         directory_up: Arc::new(AtomicBool::new(true)),
         directory_budget: Arc::new(AtomicUsize::new(usize::MAX)),
+        post: OwnPost::default(),
     };
     let messenger = Messenger::new(watched, &alice.profile, Arc::new(clock.wall_clock())).unwrap();
     let network = SdkNetworkId::from_proto(public());
@@ -1149,7 +1213,10 @@ async fn the_copy_of_the_next_route_that_fails_to_commit_leaves_the_copy_before_
     );
     let queued = alice
         .profile
-        .queue_head(&SessionRecordAddress::of(&bob.remote()).unwrap())
+        .queue_head(
+            &SessionRecordAddress::of(&bob.remote()).unwrap(),
+            &OwnMailboxes::unread(b"public"),
+        )
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -1202,6 +1269,11 @@ async fn a_history_write_error_in_the_commit_of_the_first_copy_fails_the_whole_s
         row_before,
         "the session record is unchanged"
     );
+    assert_eq!(
+        alice.profile.is_correspondent_crypto(&bob.account_id()),
+        Ok(true),
+        "the accepted-correspondent record is written before the first seal and stays"
+    );
     assert_eq!(mesh.intro_attempts() + mesh.all_put_attempts(), 0);
     let bundle_fetches = directory
         .lock()
@@ -1216,5 +1288,10 @@ async fn a_history_write_error_in_the_commit_of_the_first_copy_fails_the_whole_s
     );
 }
 
+mod inbox_first;
+mod new_state;
+mod other_network;
+mod queued_again;
 mod request_settle;
+mod sealed_state;
 mod sender_time;

@@ -3,10 +3,12 @@
 //! directory, Argon2id at its production cost, accounts and records really
 //! signed. A restart is the profile dropped and opened again from its file.
 
+mod accept;
 mod compaction;
 mod contact_add;
 mod fixture;
 mod revoked_keys;
+mod username;
 
 use std::path::PathBuf;
 
@@ -32,6 +34,19 @@ thread_local! {
     /// store of the contact they make (see `before_fold_store`); empty unless a
     /// test sets it.
     static BEFORE_FOLD_STORE: HookSlot<Hook> = const { hook_slot::empty() };
+    /// What runs between the commit of the fetched contact and the transaction that accepts its
+    /// account (see `before_accept_commit`); empty unless a test sets it.
+    static BEFORE_ACCEPT_COMMIT: HookSlot<Hook> = const { hook_slot::empty() };
+}
+
+/// Runs the acceptance hook of this test, if it set one.
+pub(super) fn run_before_accept_commit_hook() {
+    hook_slot::run(&BEFORE_ACCEPT_COMMIT, |hook| hook());
+}
+
+/// Sets the acceptance hook of this test until the returned guard is dropped.
+pub(in crate::profile) fn set_before_accept_commit(hook: impl FnMut() + 'static) -> Armed<Hook> {
+    hook_slot::arm(&BEFORE_ACCEPT_COMMIT, Box::new(hook))
 }
 
 /// Runs the hook of this test, if it set one (see [`hook_slot::run`]: a hook
@@ -649,4 +664,15 @@ fn the_store_cap_for_a_signed_record_is_the_protocol_cap() {
         pigeon_store::contacts::MAX_SIGNED_RECORD_BYTES,
         pigeon_proto::identity_records::MAX_RECORD_BYTES
     );
+}
+
+impl Profile {
+    /// Stores `row` as the kept nodes of `account_id` with no check, for a test of a damaged row.
+    pub(crate) fn plant_kept_nodes_for_tests(
+        &self,
+        account_id: &pigeon_crypto::account::AccountId,
+        row: &[u8],
+    ) {
+        pigeon_store::kept_nodes::plant_row_for_a_test(&self.database, account_id, row).unwrap();
+    }
 }

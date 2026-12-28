@@ -5,8 +5,8 @@
 //! **Every record that arrives here is a client submission.** An `IdentityDoc`
 //! goes to `ClientIdentityDocs::submit`, which is `publish_from_client`: a
 //! first document of an unknown account is subject to the node's admission
-//! policy (`REGISTRATION_CLOSED`, `QUOTA_EXCEEDED`, the network this node
-//! serves). The service holds the `IdentityDoc` store only through that
+//! policy (`REGISTRATION_CLOSED`, `QUOTA_EXCEEDED`, the network of the
+//! set). The service holds the `IdentityDoc` store only through that
 //! narrow handle, which has no way to the ungated `publish`; no field of a
 //! request chooses between the two (ADR 0014 section 2.4 and open point O6).
 //! A replica or bridge channel, for authenticated members of a network, will
@@ -23,11 +23,12 @@ use pigeon_proto::directory::limits::fits_record_field;
 use pigeon_proto::directory::{
     DeviceBundle, DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind,
 };
-use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
+use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
 
 use super::answer;
-use super::publish_shares::{Admitted, AdmittedRequest, PublishShares};
+use super::publish_shares::{Admitted, AdmittedRequest, PublishShares, ShareHold};
 use crate::connection_gate::SourceKeys;
+use crate::networks::SetHealth;
 use crate::records::bundle::{BundleFetchOutcome, BundleStore};
 use crate::records::device_list::DeviceListStore;
 use crate::records::handle_entry::{HandlePublish, HandleStore};
@@ -86,6 +87,11 @@ pub struct DirectoryService {
     bundles: Arc<dyn BundleStore>,
     handles: Arc<dyn HandleStore>,
     shares: PublishShares,
+    /// The network of the connections it answers: a username request does not
+    /// name one.
+    network: NetworkId,
+    /// Told of a damage of the stores, for a set that closes on one.
+    health: Option<SetHealth>,
 }
 
 impl DirectoryService {
@@ -109,6 +115,24 @@ impl DirectoryService {
             bundles,
             handles,
             shares,
+            network: NetworkId::public(),
+            health: None,
+        }
+    }
+
+    /// The same service for connections in `network`; without this it is the
+    /// public one.
+    #[must_use]
+    pub fn in_network(self, network: NetworkId) -> Self {
+        Self { network, ..self }
+    }
+
+    /// The same service, which tells `health` of a damage its stores meet.
+    #[must_use]
+    pub(crate) fn watched_by(self, health: SetHealth) -> Self {
+        Self {
+            health: Some(health),
+            ..self
         }
     }
 
@@ -121,6 +145,12 @@ impl DirectoryService {
     #[must_use]
     pub fn admit(&self, requester: &Requester, request: DirectoryRequest) -> Option<Admitted> {
         self.shares.admit(requester, request)
+    }
+
+    /// The place that the proof of an account holds in the share of the source prefix of
+    /// `requester`, or `None` as for [`DirectoryService::admit`].
+    pub(crate) fn admit_proof(&self, requester: &Requester) -> Option<ShareHold> {
+        self.shares.admit_proof(requester)
     }
 
     /// Whether an `IdentityDoc` of `account_id` is stored: an existence test
@@ -171,35 +201,38 @@ impl DirectoryService {
             } => self.fetch_bundle(requester, &account_id, device_id),
             DirectoryRequest::PublishHandle {
                 index_kind,
-                network_id,
                 index_key,
                 record,
             } => self
                 .handles
                 .publish(&HandlePublish {
                     index_kind: index_kind.into(),
-                    network_id: &network_id,
+                    network_id: &self.network,
                     index_key,
                     record: &record,
                 })
                 .map(answer::handle_outcome),
-            DirectoryRequest::LookupHandle {
-                network_id,
-                index_key,
-            } => self
+            DirectoryRequest::LookupHandle { index_key } => self
                 .handles
-                .lookup(&network_id, &index_key)
+                .lookup(&self.network, &index_key)
                 .map(answer::handle_page),
             DirectoryRequest::SearchHandles {
-                network_id,
                 name_key,
                 after_account_id,
             } => self
                 .handles
-                .search(&network_id, &name_key, after_account_id.as_ref())
+                .search(&self.network, &name_key, after_account_id.as_ref())
                 .map(answer::handle_page),
-            DirectoryRequest::Unreadable(_) => Ok(DirectoryResponse::error(ErrorCode::Invalid)),
+            // They are about the connection: the node answers them before any set is
+            // chosen.
+            DirectoryRequest::OpenNetwork { .. }
+            | DirectoryRequest::ProveAccess(_)
+            | DirectoryRequest::UnreadableOpenNetwork(_)
+            | DirectoryRequest::Unreadable(_) => Ok(DirectoryResponse::error(ErrorCode::Invalid)),
         };
+        if let (Err(error), Some(health)) = (&answered, &self.health) {
+            health.note(error);
+        }
         answer::store_result(answered)
     }
 

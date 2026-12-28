@@ -55,7 +55,7 @@ pub struct LogCap {
 ///
 /// `rustls` is not here: its log macros are compiled out in this build (its `logging` feature
 /// is off) and it logs through `log`, not `tracing`.
-pub const LOG_CAPS: [LogCap; 5] = [
+pub const LOG_CAPS: [LogCap; 6] = [
     LogCap {
         target: "libsignal",
         ceiling: LogLevel::UpToWarn,
@@ -73,6 +73,13 @@ pub const LOG_CAPS: [LogCap; 5] = [
         ceiling: LogLevel::UpToDebug,
         reason: "`trace!(\"got frame {:?}\")` in connection/mod.rs prints NEW_TOKEN \
                  address-validation tokens and NEW_CONNECTION_ID stateless-reset tokens",
+    },
+    LogCap {
+        target: "quinn_udp",
+        ceiling: LogLevel::UpToError,
+        reason: "`warn!(\"sendmsg error: ...\")` in lib.rs prints the destination of a send that \
+                 failed, an address that a node name resolved to, at the default level of every \
+                 binary; the cap hides the other warnings of this crate too",
     },
     LogCap {
         target: "libp2p_request_response",
@@ -117,6 +124,7 @@ mod tests {
                 ("libsignal", LogLevel::UpToWarn),
                 ("signal_crypto", LogLevel::UpToWarn),
                 ("quinn_proto", LogLevel::UpToDebug),
+                ("quinn_udp", LogLevel::UpToError),
                 ("libp2p_request_response", LogLevel::UpToError),
                 ("libp2p_identify", LogLevel::UpToError),
             ]

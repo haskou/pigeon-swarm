@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 
 use crate::error::SdkError;
 use crate::profile::{
-    AckDue, AckQueuer, HistoryWriteError, Profile, Replies, SpentListFetch,
+    AckDue, AckQueuer, HistoryWriteError, Profile, Replies, SpentListFetch, UseOfNetwork,
     devices::grants::{
         gate::{GrantSource, Held, IntroAnswer},
         receive::{GrantKeeper, IntroAnswerer, PrekeyUpkeep},
@@ -47,6 +47,10 @@ pub(crate) enum Received {
     /// wiped on drop, and no sender. It is shown with no sender name (ADR 0002
     /// section 2.10, R7 receive side).
     Unconfirmed(Zeroizing<Vec<u8>>),
+    /// The message made a message request of this account or brought a text to an open one. The
+    /// text is with the request, or was over its bound (`store/request_text.rs`), and does not
+    /// come out here.
+    Request(AccountId),
     /// A control message (grant-only): nothing to show.
     Control,
 }
@@ -58,6 +62,7 @@ impl std::fmt::Debug for Received {
         formatter.write_str(match self {
             Self::Message(..) => "Message(..)",
             Self::Unconfirmed(_) => "Unconfirmed(..)",
+            Self::Request(_) => "Request(..)",
             Self::Control => "Control",
         })
     }
@@ -69,6 +74,7 @@ impl Received {
     pub(crate) fn as_slice(&self) -> &[u8] {
         match self {
             Self::Message(text, ..) | Self::Unconfirmed(text) => text,
+            Self::Request(_) => panic!("the text is with its request, read it there"),
             Self::Control => panic!("a message was expected, a control message arrived"),
         }
     }
@@ -80,7 +86,28 @@ impl Received {
     ) -> Option<&pigeon_crypto::identity_records::device_list::RemoteDevice> {
         match self {
             Self::Message(_, sender, _) => Some(sender.as_ref()),
-            Self::Unconfirmed(_) | Self::Control => None,
+            Self::Unconfirmed(_) | Self::Request(_) | Self::Control => None,
+        }
+    }
+}
+
+/// Where an opened message of a contact belongs, which decides what is handed out of it.
+pub(in crate::profile) enum Home {
+    /// The message request of its account: its commit made the request or handled its text.
+    Request,
+    /// The conversation with its account; the sender is confirmed when a list served in this open
+    /// names it.
+    Conversation(Option<ConfirmedSender<SpentListFetch>>),
+}
+
+impl Home {
+    /// The home of a message whose commit says `request`, sent by the device of `standing`: a list
+    /// of this open never takes a text out of its request.
+    pub(super) fn of(request: bool, standing: Option<ConfirmedSender<SpentListFetch>>) -> Self {
+        if request {
+            Self::Request
+        } else {
+            Self::Conversation(standing)
         }
     }
 }
@@ -94,7 +121,7 @@ pub(crate) trait ContactListLearner {
     ///
     /// # Errors
     /// The error of the fetch (`SdkError::Transport` when the node does not answer) or of the
-    /// store; the caller leaves the message unnamed and does not ask again in this open.
+    /// store. A transport error is no answer: the caller holds the message and asks again later.
     fn learn_contact_list<'call>(
         &'call mut self,
         profile: &'call Profile,
@@ -141,18 +168,28 @@ pub(crate) trait ReceiverDirectory: crate::own_recheck::OwnListLearner {
     fn acks(&mut self) -> Option<&mut dyn AckQueuer> {
         None
     }
+
+    /// Whether the connection is over for good, as [`DirectoryNode::is_spent`].
+    ///
+    /// [`DirectoryNode::is_spent`]: crate::port::DirectoryNode::is_spent
+    fn is_spent(&self) -> bool {
+        false
+    }
+
+    /// Forgets the request that a dropped call left out: the next one asks anew.
+    fn forget_request(&mut self) {}
 }
 
 impl Profile {
     /// Takes the grant out of `opened`, gives it to the gate (rows G1, G2) and
-    /// returns what is left to hand out: the sender only with `standing`
-    /// (`ListsFetched::confirm`), the grant when the gate held it for R3, and
-    /// the replies minted for the device the open bound: the answer token for
-    /// an intro-queue message (`from`) and the acknowledgement due for a text.
-    /// A message with a confirmed sender is also written to the history of its
-    /// conversation, here and nowhere else: the one place every contact message
-    /// passes after the ratchet step was stored, and no message of the own
-    /// account does.
+    /// returns what is left to hand out: the sender only with the standing of `home`
+    /// (`ListsFetched::confirm`), no text of a message request, the grant when the gate held it for
+    /// R3, and the replies minted for the device the open bound: the answer token for an
+    /// intro-queue message (`from`), none for a control message whose grant this device already
+    /// held at its version ([`IntroAnswer::minted`]), and the acknowledgement due for a text. A
+    /// message with a confirmed sender is also written to the history of its conversation, here and
+    /// nowhere else: the one place every contact message passes after the ratchet step was stored,
+    /// and no message of the own account does.
     ///
     /// The id of a text is added to the seen message ids of its sender with its
     /// history row (`sessions/owed_acks.rs`), before the grant is stored or
@@ -161,29 +198,36 @@ impl Profile {
     /// message a duplicate: nothing is stored or handed out, and
     /// [`ShownBefore`] carries the acknowledgement the copy is owed.
     ///
-    /// An acknowledgement the message carries ends the copy it names only when
-    /// that copy awaits it under the address of the device the open bound
-    /// (`Profile::acknowledge_copy`); it is never shown or written to the
-    /// history. A store that cannot write the move leaves the copy awaiting.
+    /// An acknowledgement the message carries ends the copy it names only when that copy awaits
+    /// it, or was sealed again and is still queued, under the address of the device the open bound
+    /// (`Profile::acknowledge_copy`); it is never shown or written to the history. A store that
+    /// cannot write the move leaves the copy awaiting.
     pub(in crate::profile) fn received_holding(
         &self,
         mut opened: OpenOutcome,
         source: &GrantSource<'_>,
-        from: BlobSource,
-        standing: Option<ConfirmedSender<SpentListFetch>>,
+        from: ReadFrom<'_>,
+        home: Home,
     ) -> Result<(Received, Replies), ShownBefore> {
         let grant = opened.take_write_grant();
+        // Read before the gate stores the grant: whether it brought anything new.
+        let repeat = opened.is_control() && self.holds_grant_of(source.sender, grant.as_ref());
         let provenance = opened.provenance();
         let acked = opened.delivery_ack().copied();
         let id = opened.message_id().copied();
         let sent_ms = opened.sender_time_ms();
         note_sender_time(&opened);
-        let due = AckDue::minted(self, source.sender, id.as_ref());
+        let due = from
+            .used
+            .and_then(|_| AckDue::minted(self, source.sender, id.as_ref()));
         let entry = id
             .zip(sent_ms)
-            .map(|(id, sent_ms)| ShownId::new(source.sender, id, sent_ms));
-        let (received, state) = match self.recorded(Received::of(opened, standing), entry.as_ref())
-        {
+            .map(|(id, sent_ms)| ShownId::new(source.sender, id, sent_ms, from.used));
+        let received = match home {
+            Home::Request => Received::Request(*source.sender.account_id()),
+            Home::Conversation(standing) => Received::of(opened, standing),
+        };
+        let (received, state) = match self.recorded(received, entry.as_ref()) {
             Ok(recorded) => recorded,
             Err(found) => {
                 return Err(ShownBefore {
@@ -209,9 +253,8 @@ impl Profile {
         }
         let replies = Replies {
             held,
-            answer: IntroAnswer::minted(self, source.sender, from),
-            // A text whose id could not be recorded has no entry to settle: it is shown and
-            // not acknowledged.
+            answer: IntroAnswer::minted(self, source.sender, from.source, repeat),
+            // A text whose id was not recorded was not stored: it is shown and not acknowledged.
             ack: due.filter(|_| state == IdState::Recorded),
             granted,
             list_due: None,
@@ -220,9 +263,11 @@ impl Profile {
     }
 
     /// `received` with its history row written when it is a message of a
-    /// confirmed sender: the text is kept whatever the write did, and a failed
-    /// write rides beside it. The id of its text is added with the row, or alone
-    /// for a text that has none; the entry that held the id is the error.
+    /// confirmed sender: the text is handed out whatever the write did, and a failed
+    /// write rides beside it. The id of its text is added with the row, so a text whose row
+    /// did not commit, and a text of a sender that is not confirmed, which has no row, have no id
+    /// and are not acknowledged. The commit of a message request wrote what there is to write, and
+    /// nobody is acknowledged before the user accepts. The entry that held the id is the error.
     fn recorded(
         &self,
         received: Received,
@@ -238,15 +283,20 @@ impl Profile {
                     }
                 }
             }
-            Received::Unconfirmed(text) => match self.record_shown_id(id) {
-                IdState::Present(found) => Err(found),
-                state @ (IdState::Unnamed | IdState::Recorded | IdState::Unrecorded) => {
-                    Ok((Received::Unconfirmed(text), state))
-                }
-            },
-            Received::Control => Ok((Received::Control, IdState::Unnamed)),
+            unnamed @ Received::Unconfirmed(_) => Ok((unnamed, IdState::Unrecorded)),
+            stored @ (Received::Request(_) | Received::Control) => Ok((stored, IdState::Unnamed)),
         }
     }
+}
+
+/// Where a contact's message was read.
+#[derive(Clone, Copy)]
+pub(in crate::profile) struct ReadFrom<'a> {
+    /// The mailbox or the intro queue.
+    pub(in crate::profile) source: BlobSource,
+    /// The use of the network of that queue, `None` when the reader does not say
+    /// (`ProfileInbox::reading`): nothing is acknowledged then.
+    pub(in crate::profile) used: Option<&'a UseOfNetwork>,
 }
 
 /// A message whose text a second insert of its id found shown already: what is owed for the

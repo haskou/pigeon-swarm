@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use super::scene::{Ended, RotationNode, Scene, quota_exceeded, stream_ended, timed_out};
-use crate::test_seed::hex;
+use crate::test_support::seed::hex;
 use crate::{error::TransportError, registration::RotationRetryCause};
 
 const SIXTY_SECONDS: Duration = Duration::from_secs(60);
@@ -106,15 +106,32 @@ async fn the_status_counts_the_failed_sends_and_names_the_cause_of_the_last() {
 
 #[tokio::test]
 async fn the_status_names_no_key_and_no_mailbox() {
+    for cause in [
+        RotationRetryCause::QuotaExceeded,
+        RotationRetryCause::NoAnswer,
+        RotationRetryCause::Refused,
+        RotationRetryCause::GrantMessages,
+        RotationRetryCause::LocalFailure,
+    ] {
+        names_no_key_and_no_mailbox(cause).await;
+    }
+}
+
+/// The status of a rotation whose `Register` was signed and sent, and whose
+/// last failure is of `cause`.
+async fn names_no_key_and_no_mailbox(cause: RotationRetryCause) {
     let scene = Scene::new();
     let network = scene.replacing("net-a");
     let mut node = RotationNode::answering(vec![Err(quota_exceeded())]);
 
     assert_eq!(scene.register(&mut node, &network).await, Ended::Retrying);
+    scene
+        .retry
+        .failed_with_no_send(&network, cause, &scene.clock);
 
     let shown = format!("{:?}", scene.retry.status());
     assert!(
-        shown.contains("QuotaExceeded"),
+        shown.contains(&format!("{cause:?}")),
         "the status is there to be read: {shown}"
     );
     // The Debug text of a mailbox id and of a mailbox key shows only its first

@@ -17,6 +17,10 @@
 //!
 //! No command creates the registry file: a data directory whose node never ran
 //! has no registry to put a token in.
+//!
+//! Each network of the node has a registry of its own, so a token opens nothing in
+//! another network. `--network` names a private one; without it a command works on the
+//! public one. A running node reads the tokens at its start, so `issue` refuses beside one.
 
 use std::{io, num::NonZeroU64, path::Path};
 
@@ -28,16 +32,18 @@ use pigeon_crypto::{
 };
 use pigeon_node_charter::NodeCharter;
 use pigeon_platform::data_dir::{self, DataDirError};
+use pigeon_proto::identity_records::NetworkId;
 
 use crate::{
     admission_tokens::{IssueError, RevokeOutcome, TokenId, TokenTtl},
     config::{
-        Config,
+        Config, PrivateNetwork, PrivateNetworksError,
         command_lock::{CommandLock, lock_for_command},
         operator_key::OperatorKeyError,
     },
     identity::{IdentityError, open_existing_node_secret, with_command_key_files},
     millis::node_time_ms,
+    networks::{FolderError, existing_file},
     store::{AdmissionTokenFile, StoreError},
 };
 
@@ -71,6 +77,15 @@ pub enum AdmissionCliError {
     /// `issue` needs the node to admit by token and to have a most mailboxes.
     #[error("issue needs --mailbox-admission token and --max-mailboxes")]
     NotATokenNode,
+    /// `--network` names no private network of the node.
+    #[error("the network of the command is refused")]
+    Network(#[from] PrivateNetworksError),
+    /// The stores of the private network are missing or refused.
+    #[error("the private network holds no mailbox registry: start the node with it once first")]
+    NetworkFiles(#[from] FolderError),
+    /// `issue` for a private network needs its most mailboxes.
+    #[error("issue needs --private-max-mailboxes for this network")]
+    NoPrivateMailboxes,
     /// The operator key file could not be read.
     #[error("the operator key cannot be read")]
     OperatorKey(#[from] OperatorKeyError),
@@ -99,39 +114,44 @@ pub enum AdmissionCliError {
     Output(#[source] io::Error),
 }
 
-/// Runs `command` on the registry `registry_file` of the data directory of
-/// `config`, writing the answer to `out`.
+/// Runs `command` on the registry `registry_file` of `network` in the data directory of
+/// `config`, `None` for the public network, writing the answer to `out`.
 ///
-/// Only `issue` reads `config.operator_key_file` and the quota of
-/// `--max-mailboxes`; `list` and `revoke` need neither and take no lock.
+/// Only `issue` reads `config.operator_key_file` and the most mailboxes of the
+/// network; `list` and `revoke` need neither and take no lock.
 ///
 /// # Errors
-/// [`AdmissionCliError`]: the lock is held (`issue`), the directory or the
-/// registry is missing or refused, the node does not admit by token (`issue`),
-/// the operator key or the node secret cannot be used (`issue`), the bound is
+/// [`AdmissionCliError`]: the lock is held (`issue`), the network is not one of the
+/// node, the directory or the registry is missing or refused, the network does not
+/// admit by token (`issue`), the operator key or the node secret cannot be used (`issue`), the bound is
 /// reached (`issue`), the id names none or more than one token (`revoke`), or
 /// the file or the output fails.
 pub fn run(
     command: &AdmissionCommand,
     config: &Config,
+    network: Option<&NetworkId>,
     registry_file: &str,
     clock: &dyn Clock,
     out: &mut dyn io::Write,
 ) -> Result<(), AdmissionCliError> {
+    let network = network
+        .map(|network| config.commanded_network(network))
+        .transpose()?;
+    let network = network.as_ref();
     match command {
         AdmissionCommand::Issue { ttl } => {
             // Held until this arm ends (`lock` is dropped at its end): the
             // registry and the key files are touched only under it.
             let mut lock = lock_for_command(&config.data_dir)?;
-            let issued = issue_token(config, &mut lock, registry_file, clock, *ttl)?;
+            let issued = issue_token(config, &mut lock, network, registry_file, clock, *ttl)?;
             print_issued(&issued, out)
         }
         AdmissionCommand::List => {
-            let file = open_beside_node(config, registry_file)?;
+            let file = open_beside_node(config, network, registry_file)?;
             list(&file, node_time_ms(clock), out)
         }
         AdmissionCommand::Revoke { id } => {
-            let mut file = open_beside_node(config, registry_file)?;
+            let mut file = open_beside_node(config, network, registry_file)?;
             match file.revoke(id, node_time_ms(clock))? {
                 RevokeOutcome::Revoked => {
                     writeln!(out, "revoked {id}").map_err(AdmissionCliError::Output)
@@ -147,22 +167,41 @@ pub fn run(
 /// lock: the commands that call it read no key file.
 fn open_beside_node(
     config: &Config,
+    network: Option<&PrivateNetwork>,
     registry_file: &str,
 ) -> Result<AdmissionTokenFile, AdmissionCliError> {
     let directory = data_dir::check(&config.data_dir)?;
-    open_registry(directory.path(), registry_file)
+    open_registry(directory.path(), network, registry_file)
 }
 
-/// The registry file `registry_file` in `directory`, which must be there.
+/// The registry file `registry_file` of `network` in the data directory `directory`,
+/// which must be there.
 fn open_registry(
     directory: &Path,
+    network: Option<&PrivateNetwork>,
     registry_file: &str,
 ) -> Result<AdmissionTokenFile, AdmissionCliError> {
-    let registry = directory.join(registry_file);
+    let registry = match network {
+        Some(network) => existing_file(directory, network, registry_file)?,
+        None => directory.join(registry_file),
+    };
     if !registry.is_file() {
         return Err(AdmissionCliError::NoRegistry);
     }
     Ok(AdmissionTokenFile::open(&registry)?)
+}
+
+/// The most unspent tokens of `network`: its most mailboxes.
+fn token_quota(
+    config: &Config,
+    network: Option<&PrivateNetwork>,
+) -> Result<NonZeroU64, AdmissionCliError> {
+    match network {
+        Some(network) => network
+            .max_mailboxes()
+            .ok_or(AdmissionCliError::NoPrivateMailboxes),
+        None => config.token_quota().ok_or(AdmissionCliError::NotATokenNode),
+    }
 }
 
 /// A token that was drawn and stored and is not shown yet.
@@ -176,7 +215,7 @@ pub(crate) struct IssuedToken {
 }
 
 /// The one way a token is made: under the lock `lock` of the data directory, it
-/// opens the registry, reads the quota of `--max-mailboxes`, opens the node
+/// opens the registry of `network`, reads its most mailboxes, opens the node
 /// secret, draws a token hedged with it and stores its hash good for `ttl`.
 /// Both `admission-token issue` and `invitation create --token` call it.
 ///
@@ -187,14 +226,13 @@ pub(crate) struct IssuedToken {
 pub(crate) fn issue_token(
     config: &Config,
     lock: &mut CommandLock,
+    network: Option<&PrivateNetwork>,
     registry_file: &str,
     clock: &dyn Clock,
     ttl: TokenTtl,
 ) -> Result<IssuedToken, AdmissionCliError> {
-    let mut file = open_registry(lock.data_dir().path(), registry_file)?;
-    let max_unspent = config
-        .token_quota()
-        .ok_or(AdmissionCliError::NotATokenNode)?;
+    let mut file = open_registry(lock.data_dir().path(), network, registry_file)?;
+    let max_unspent = token_quota(config, network)?;
     let node_secret = open_node_secret(config, lock, clock)?;
     let now_ms = node_time_ms(clock);
     draw_and_store(
@@ -209,7 +247,7 @@ pub(crate) fn issue_token(
     )
 }
 
-/// Takes the token `id` out of the registry again, for a command that stored a
+/// Takes the token `id` out of the public registry again, for a command that stored a
 /// token and then could not hand it over. A token that the registry no longer
 /// holds is as good as taken out.
 ///
@@ -222,7 +260,7 @@ pub(crate) fn withdraw_token(
     id: TokenId,
     clock: &dyn Clock,
 ) -> Result<(), AdmissionCliError> {
-    let mut file = open_registry(lock.data_dir().path(), registry_file)?;
+    let mut file = open_registry(lock.data_dir().path(), None, registry_file)?;
     match file.revoke(&id, node_time_ms(clock))? {
         RevokeOutcome::Revoked | RevokeOutcome::Unknown => Ok(()),
         RevokeOutcome::Ambiguous => Err(AdmissionCliError::AmbiguousToken),

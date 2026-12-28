@@ -162,6 +162,13 @@ gs_group_path_class ()
             ;;
             .github/workflows/pages.yml | .github/workflows/probe.yml)
                 gs_group_document_row "$path"
+            # The keys that the test f07_revoke_device of pigeon-libp2p-client searches for come from this script.
+            ;;
+            e2e/harness/derive_oracle.py)
+                GS_CLASS_PACKAGE=pigeon-libp2p-client
+            ;;
+            e2e/*)
+                gs_e2e_light_path "$path" || GS_CLASS_EVERY=1
             ;;
             */*)
                 GS_CLASS_EVERY=1
@@ -193,7 +200,7 @@ gs_group_path_class ()
     fi;
     case $path in 
         crates/platform/src/keystore/secret_service.rs | crates/platform/src/keystore/secret_service/* | tools/dev/secret-service/*)
-            # The signed list of the reminder, plus the whole adapter folder and the daemon scripts (wider, never narrower).
+            # The list of `gs_cross_ns_for_path`, plus the whole adapter folder and the daemon scripts (wider, never narrower).
             GS_CLASS_CROSS_NS=1
         ;;
     esac;

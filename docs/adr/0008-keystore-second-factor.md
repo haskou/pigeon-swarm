@@ -78,7 +78,7 @@ Spike S6 proved the mechanism of K2 on hardware. Its label is `pigeon.factor.mac
 built: `crypto` computes the peer point with RFC 9380 `hash_to_curve`, so that no peer private key exists at all, and
 runs the HKDF (section 2.8 row `0x01`, pinned by the vectors of section 2.11). Not built yet: the macOS adapter. The
 design of its part of the split, of the key lifecycle and of the key-loss path is not published yet; the work is
-planned for milestone MMAC.
+planned for a later platform release.
 
 ### 2.3 Tiers and the fallback without hardware
 
@@ -88,7 +88,7 @@ The factor port reports a kind; three tiers exist. Kind names and byte ids are t
 |---|---|---|---|
 | T0 | `macos-se` (0x01), `windows-tpm` (0x02), `windows-tpm-rsa` (0x03), `linux-tpm` (0x04) | the hardware PRF (sections 2.2, 2.4 and 2.8) | label "Hardware-protected" |
 | T1 | `os-keychain` (0x10) | a random 32-byte value in the OS credential store; software, protected by the user's login (exception, rule 7) | notice: "This device has no hardware key store. Your key is protected by your system login only." |
-| T2 | `none` (0x20) | no factor; the password only (Argon2id floor, ADR 0002 section 2.1.2), unlock label `pigeon.unlock.pwonly.v1` (rule 6) | persistent banner: "No hardware or system key store. Your data depends on your password alone. Use a long password." |
+| T2 | `none` (0x20) | no factor; the password only (Argon2id floor, ADR 0002 section 2.1.2), unlock label `pigeon.unlock.pwonly.v1` (rule 6) | persistent banner: "No hardware or system key store protects this account. Your data depends on your password alone. Use a long password." |
 
 Rules:
 1. **Never downgrade silently, and tell key loss from a temporary failure.** The adapter reports one of two error
@@ -101,12 +101,22 @@ Rules:
    failure, never key loss: a wrong "restore from seed" is the more harmful error. The candidate
    error codes per platform are in section 2.7 (table "Error classes"); each platform binding pins its own with tests.
    **Restore from seed stays reachable, and nothing is wiped automatically.** On a temporary failure the
-   unlock screen still offers "Restore from seed" as a secondary action (the retry is the suggested one), so a
+   unlock screen still offers "Restore from seed" as a secondary action (the retry is the suggested one; section 3,
+   Another Secret Service provider, has the one exception), so a
    user whose key store never comes back is not stuck. No failure of either class deletes, truncates, rewrites or
    moves anything: not the database, not the wrapped root key, not the locator file of section 2.10, not the keychain
    item, not the TPM or Secure Enclave objects. A restore from the seed creates a **new** profile next to the old
    one; the old files are removed only by an explicit user action after the restore succeeded ("Remove the old
    data from this device"), never by the restore itself and never by a timer or a retry count.
+   **Next to the old one means in a profile folder of its own.** The desktop client does not restore in a folder that
+   holds account data, damaged or not. It says so before it asks for a seed, and the person starts it with a new folder.
+   So every file of the old profile stays as it is, also when the restore fails. The client keeps no pointer to another
+   profile and never moves or renames one. It does not offer to remove the old data: from the new folder it knows no
+   other profile, and in the old folder it cannot know that a restore succeeded.
+   The desktop client opens only the profile in the folder that its start names or, when it names none, in the default
+   folder of the user (ADR 0004 section 2, `default_dir`). A start without a named folder opens the default folder and
+   no other. The client does not look for a profile in another place, so after a restore in another folder such a
+   start does not open the restored profile. The screen that sends the person to a new folder says so.
 2. **The password-free mode exists only at T0.** T2 always has a password; the "hardware-backed" wording of
    ADR 0002 section 2.1.1 agrees (section 4, alternative 7). The writer and the reader enforce it on the pair (mode, kind) before any factor call, HKDF or AEAD (section 2.9).
    The T0 password-free mode also requires user presence at every unlock and is not offered where presence is
@@ -117,12 +127,27 @@ Rules:
    `Absent` answer of `available()` (section 2.7: no chip, no TPM, no Secret Service) moves the selection to the next tier.
    A `Temporary` answer (busy TPM, `EACCES` on `/dev/tpmrm0`, a locked store) never selects a lower tier by itself:
    first run shows the retryable message of rule 1 and offers the lower tier only as an explicit user choice,
-   with that tier's warning.
+   with that tier's warning, said as a condition while the account does not exist.
+   **A macOS build without an Apple-issued signature has no T1 store.** An *Apple-issued signature* is, in all these
+   pages, one of the classes for which macOS records the team of the signer: App Store, Developer ID, Mac development
+   and Mac distribution. macOS ties a new Keychain item to a partition that it takes from the signature of the program.
+   For these classes it is the team, which an update keeps (read in the published source of macOS; no such build has run
+   yet). For any other signature, an ad-hoc one or one with another certificate under an Apple root, it is the hash of
+   the one build: on a real Mac another ad-hoc build of the same source was refused the item, with no dialog. A T1
+   profile needs the password and the item, so every update of such a build would lock its user out. All programs with
+   no signature share one partition, so an item of such a build would pass the partition check of every other unsigned
+   program. The macOS adapter therefore checks the signature of the running program before it looks at the Keychain
+   (ADR 0004 section 15, item 10): another signature, or no signature, is `Absent`, so the first run sets up T2 with
+   its banner; a check that gives no verdict is `Temporary(Unclassified)`, never `Present`; `prepare_locator` refuses in
+   the same cases. T2 is weaker against a stolen disk (the login password falls away, Argon2id stays), it says so at
+   all times, and it survives an update. This is the state of the signature of the program, not a switch: no
+   argument, variable, feature or setting changes the answer. A read and a removal do not ask for the signature, so a build
+   still opens and removes the item it stored.
 4. **Linux without D-Bus Secret Service and without a TPM is T2.** The kernel keyring is not a valid T1 (K8).
 5. **Tests (T1, T2 and both error classes of rule 1):** section 2.13 holds the tests of the T1 and T2 paths, the
    rule that no build carries a mock store or a store crate, and the rules (a) to (e) for the T1 adapters (the sealed
    port and one store per OS, the `zbus` and `deny.toml` bans, the real daemon in CI and the end-to-end F04 image, the
-   T1 item staying on this device). When the T0 adapters are built (milestones MMAC and M4), T0 runs on macOS and
+   T1 item staying on this device). When the T0 adapters are built (macOS in a later platform release, Windows and Linux in milestone M4), T0 runs on macOS and
    Windows runners with real hardware (a Secure Enclave may not be exposed in virtualized CI; unverified). Failure to
    reach a T0 runner is never turned into a mock: the real-hardware check stays a manual gate item.
 6. **The T2 label is `pigeon.unlock.pwonly.v1`.** T2 is **never** `pigeon.unlock.v1`
@@ -149,7 +174,21 @@ Rules:
    Secret Service collection (an empty login password, autologin, a collection stored in clear under
    `~/.local/share/keyrings`) reduces T1 to T2, although the UI says "protected by your system login"; and other
    processes of the same user can read the item, because Secret Service and Credential Manager have no per-app
-   access control (the macOS Keychain asks only for items created by another signed app).
+   access control, and the macOS Keychain item is created readable by any application of the user,
+   with only the system's partition check, and only by a build with an Apple-issued signature, because a build
+   with another signature could not have its item read by its next build, and an item of a build with no signature would
+   pass the partition check of every other unsigned program (rule 3).
+   The item rules of the macOS adapter have run on a real Mac; its unlock, lock and upgrade paths have not yet run against a real login Keychain.
+   A read that the unlocked Keychain refuses is `Temporary(PermissionDenied)`. The unlock refuses with a case of its own
+   (`UnlockRefusal::KeyOfAnotherBuild`), so the user reads that another build stored the key, that the build that made
+   the account still opens it and that a restore from the seed does not bring back what is only on this device; the
+   text does not say "unlock it", which would never help. The command line says: "The key store refused this build; a
+   profile opens with the build that made it, so keep its files as they are". Nothing is deleted or replaced.
+   macOS does not protect the item here: on a real Mac a build that was refused the value could still delete the item.
+   The protection is that no removal is asked for a profile that did not open, except the deletion of an incomplete
+   creation, which a database file or a key file without its staging database refuses. The files of a profile belong
+   together: a locator left without its key file counts as the rest of a crashed creation, and its item is deleted
+   (section 2.10).
    **Residual of the Linux adapter** (accepted on 2026-11-04): "On Linux the 32-byte T1 value crosses the local session bus unencrypted (plain Secret Service session) at set-up and at each unlock. Unwiped copies stay in the D-Bus client buffers of the Pigeon process and in the bus daemon heap until reused, and can reach swap or a hibernation image. A process of the same user or root can read the value on the bus, which it can already do by asking for the item (ADR 0008 2.3 rule 7b). Another user cannot: non-unix addresses are refused and the bus peer uid is checked before the first byte. On a disk stolen without full-disk encryption, such a copy can reduce T1 to T2, password only under Argon2id, never below. The encrypted session is not used: it stops none of these attackers, and its crate form uses a non-cryptographic generator." Closed in milestone M5 (encrypted Secret Service session and locked buffers for the T1 value), which ends this residual;
    (c) after an explicit re-wrap away from T1 (section 2.9 rule 3), the superseded item is deleted, only once the new wrap
    and its locator are durable (section 2.10, "Changing the kind"); this is the completion of an explicit user action, so
@@ -159,6 +198,9 @@ Rules:
    attempt list before its locator file goes and removes the item through the clean-up of that list (section 2.10,
    "The T1 item goes with the profile"). A store that is not ready at the start refuses the removal with
    nothing removed; what stays when the store stops answering in between is the residual of section 3.
+   On macOS a program that has no T1 store (rule 3) is not refused at the start: the files go, and an item that a locked
+   Keychain does not let go stays on the attempt list and is reported (`T1ItemKept`). Its value opens nothing once the
+   key file is gone.
 
 ### 2.4 Windows and Linux (designs; each is validated on its own)
 
@@ -178,8 +220,8 @@ the vectors of section 2.11. The reasons for those rows:
 
 | # | Decision | Needed by | State |
 |---|---|---|---|
-| D1 | macOS Rust route: **A** a Swift shim (about 60 lines of Swift built by `build.rs` with `swiftc -emit-library -static`, exported with `@_cdecl`), or **B** `security-framework` with a signed app, a Developer ID, a provisioning profile and the `keychain-access-groups` entitlement (dev builds cannot run the real path: K4). S6 recommends A (it is the route proven on hardware). | the macOS binding (milestone MMAC) | **Open.** |
-| D2 | May the host run Rust on macOS, or is there a macOS CI runner, to compile and run the Rust binding? S6 is research only on the Rust side. | the macOS binding (milestone MMAC) | **Open** |
+| D1 | macOS Rust route: **A** a Swift shim (about 60 lines of Swift built by `build.rs` with `swiftc -emit-library -static`, exported with `@_cdecl`), or **B** `security-framework` with a signed app, a Developer ID, a provisioning profile and the `keychain-access-groups` entitlement (dev builds cannot run the real path: K4). S6 recommends A (it is the route proven on hardware). | the macOS binding (a later platform release) | **Open.** |
+| D2 | May the host run Rust on macOS, or is there a macOS CI runner, to compile and run the Rust binding? S6 is research only on the Rust side. | the macOS binding (a later platform release) | **Open** |
 | D3 | Does the T0 no-password mode require user presence (Touch ID, Windows Hello, a TPM policy), given that same-user malware can ask the chip for the factor (K3)? | — | **Decided on 2026-10-23: yes.** The no-password mode requires user presence (Touch ID on macOS, Windows Hello on Windows, a TPM policy) at every unlock, enforced by the access policy of the hardware key (Secure Enclave access control, a Windows Hello key, a TPM policy), never by a prompt inside the app. It is **not offered where presence is unavailable**: there is no no-password mode on Linux (a TPM PIN is a password), on the web (not built yet) or on mobile, where the password is mandatory in v1. Where it is offered, the password is the primary choice and the screen states the risks before the user picks the mode. How each platform attaches the policy to its key is for the platform bindings (not built yet); the construction of section 2.8 does not change, but the pairs of section 2.9 do (no `0x04`, `0x03` only with the Windows Hello policy, "presence enforced" reported by the adapter). The residual is in the threat model (2.12) |
 | Q1 | Exact wording and placement of the T1 and T2 warnings. | the client screens | Open, not blocking |
 
@@ -192,12 +234,12 @@ Versions of the crates.io API on 2026-10-22; each row says whether it was compil
 
 | Use | Crate | Note |
 |---|---|---|
-| T1 store, Linux | `zbus` **=6.2.1**, `default-features = false`, features exactly `default-rt`, `target_os = "linux"` only; `zruntime` 0.2.2 below it | compiled and run against `dbus-daemon` 1.14.10 and `gnome-keyring` 42.1. Tracing off, plain session (accepted residual, ADR 0008 §2.3 rule 7 (b)). No `dbus-secret-service`, `libdbus` or store crate. The lockfile gains `endi` 1.1.1, `memoffset` 0.9.1, `ordered-stream` 0.2.0, `serde_repr` 0.1.21, `uds_windows` 1.2.1, `zbus_macros` 6.2.1, `zbus_utils` 6.1.0 and `zcheapstr` 1.2.0; no build script runs in a unit of ours. The exact versions of `zbus` and `zruntime` are rows of the pin table of `Rule::ClippyBans` |
+| T1 store, Linux | `zbus` **=6.9.0**, `default-features = false`, features exactly `default-rt`, `target_os = "linux"` only; `zruntime` 0.2.5 and `zocket` 0.2.1 below it | compiled and run against `dbus-daemon` 1.14.10 and `gnome-keyring` 42.1. Tracing off, plain session (accepted residual, ADR 0008 §2.3 rule 7 (b)). No `dbus-secret-service`, `libdbus` or store crate. The lockfile gains `endi` 1.1.1, `memoffset` 0.9.1, `ordered-stream` 0.2.0, `serde_repr` 0.1.21, `uds_windows` 1.2.1, `windows-link` 0.101.0 and `windows-sys` 0.101.0 (Windows only, no build of ours compiles them), `zbus_macros` 6.9.0, `zbus_utils` 6.2.0, `zcheapstr` 1.3.0 and `zocket`; no build script runs in a unit of ours. 6.9.0 is the first version that ignores a header field with an unknown code instead of ending the connection ([RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html)). The exact versions of `zbus` and `zruntime` are rows of the pin table of `Rule::ClippyBans` |
 | Peer point (`crypto`) | `p256` **=0.14.0**, `default-features = false`, features `arithmetic`, `group-digest` | compiled and run (ADR 0008 §2.11); see below |
 
 Each is added when it is validated, with an exact pin. The platform binding crates (the T1 store row above, and the
 T0 crates when their adapters are built) live in `crates/platform` and its leaves (ADR 0004 section 13.1: `platform`,
-`win32`, `fsio` and `secret-bus` are the only crates with platform `cfg`; the bus connection of the T1 store is in
+`win32`, `macos`, `fsio` and `secret-bus` are the only crates with platform `cfg`; the bus connection of the T1 store is in
 `crates/secret-bus`) and none in `crates/crypto`. The derivation crates live in `crates/crypto` (ADR 0004 §2 rule 2):
 `hkdf` and `sha2` for the factor, and `p256` (the peer-point row above), a RustCrypto P-256 implementation with
 RFC 9380 `hash_to_curve`, for the peer point.
@@ -234,7 +276,8 @@ pub enum HardwareInput<'a> {                                     // computed by 
 pub struct RawOutput { /* Rust-owned, zeroizing, capacity 256, length set by `crypto` from the kind */ }
 
 pub enum FactorSourceError { KeyLost(KeyLossReason), Temporary(TemporaryReason) }   // rule 1 of ADR 0008 §2.3
-// TemporaryReason includes AdapterFault (section 2.8 rule 2), so the UI never says "unlock your key store" for it.
+// TemporaryReason includes AdapterFault (section 2.8 rule 2), so the UI never says "unlock your key store" for it,
+// and AnotherStore: the T1 store that answered holds no mark of the name's store (section 3).
 
 pub enum Availability { Present, Absent, Temporary(TemporaryReason) }   // ADR 0008 §2.3 rule 3: only Absent moves down
 
@@ -290,14 +333,19 @@ Rules:
    have no `Debug`, `Display`, `Serialize` or `Clone` (a bare `Zeroizing<T>` is `Clone`, and `Serialize` under
    `zeroize`'s `serde` feature, so neither is used as the public type). Compile-fail tests (`trybuild`) bound to the real types prove it, the ADR 0001 section 2.5.1 pattern.
 6. **The hardware keys are non-exportable.** Not built yet: no hardware adapter exists. The design of the key
-   templates is not published yet; the work is planned for milestones MMAC (macOS) and M4 (Windows and Linux TPM).
+   templates is not published yet; the work is planned for a later platform release (macOS) and milestone M4 (Windows and Linux TPM).
 
 **Error classes** (the T1 store row is pinned and tested):
 
 | Platform | Key loss | Temporary failure |
 |---|---|---|
 | T0 (macOS SE, Windows TPM, Linux TPM) | Not built yet | Not built yet |
-| T1 store | the item does not exist in a store that has a default collection, lists at least one collection, every one unlocked, and holds the mark of the store tag of the name and the witness of the name (`KeyMissing`; section 2.7 Prepare and the store mark, The witness of a name) | store locked, no storage access, no D-Bus session or Secret Service, no default collection, no collection listed, platform failure, a proven absence in a store without the mark of the store tag of the name, a proven absence without the witness of the name |
+| T1 store | the item does not exist in a store that has a default collection, lists at least one collection, every one unlocked, and holds the mark of the store tag of the name and the witness of the name (`KeyMissing`; section 2.7 Prepare and the store mark, The witness of a name) | store locked, no storage access, no D-Bus session or Secret Service, no default collection, no collection listed, platform failure, a proven absence in a store without the mark of the store tag of the name (`AnotherStore`), a proven absence without the witness of the name |
+
+The T1 store row is written for Linux. On macOS the store is the one login keychain, with no collections and no bus: the
+item does not exist when the search of its name lists nothing, and the conditions on the mark and the witness are the
+same. A read or a removal that an unlocked keychain refuses is a temporary failure there (`PermissionDenied`). See
+"T1 on macOS, pinned" below.
 
 **T1 on Linux, pinned.** The adapter opens one connection per port call and asks for no prompt.
 - **Bounds:** each bus call waits at most **2 s** and each port operation at most **10 s**, the handshake
@@ -321,13 +369,16 @@ Rules:
   bus the same way (`BusError::PeerUncheckable`). Only the uid is compared and the pid is never read: a
   peer in another pid namespace (Flatpak, bubblewrap, firejail, a container without a shared pid namespace) has pid 0
   in `SO_PEERCRED` and the same uid, and is accepted on the uid alone. The credentials are read through `nix`
-  `PeerCredentials`, whose `ucred` holds a plain `pid_t`; `rustix` 1.1.5 `socket_peercred` and `zbus`
-  `Connection::peer_creds`, which build a non-zero `Pid` from that 0 (undefined behaviour,
-  [rustix issue 1698](https://github.com/bytecodealliance/rustix/issues/1698)), are banned in the crate's
-  `clippy.toml`. The same `Pid` is built from an `SCM_CREDENTIALS`
-  message, which the kernel sends only to a receiver with `SO_PASSCRED` set and which `zbus` drains on every read of
-  the bus socket: the setters of that option (`rustix` `set_socket_passcred`, `nix` `setsockopt`; the crate reads
-  socket options with `getsockopt` only) and `rustix` `recvmsg` are banned too. `tools/dev/secret-service/cross-ns.sh` runs the adapter
+  `PeerCredentials`, whose `ucred` holds a plain `pid_t`; `rustix` 1.1.6 `socket_peercred`, which builds a non-zero
+  `Pid` from that 0 (undefined behaviour,
+  [rustix issue 1698](https://github.com/bytecodealliance/rustix/issues/1698)), is banned in the crate's
+  `clippy.toml`. The same `Pid` is built by `rustix` `recvmsg` from an `SCM_CREDENTIALS`
+  message, which the kernel sends only to a receiver with `SO_PASSCRED` set: `recvmsg` and the setters of that option
+  (`rustix` `set_socket_passcred`, `nix` `setsockopt`; the crate reads socket options with `getsockopt` only) are
+  banned too. `zbus` 6.9.0 reads both through `zocket`, where pid 0 is no pid, so its own reads are sound. Its
+  public readers of the peer credentials (`Connection::peer_creds`, `ConnectionCredentials::from_socket` and
+  `ConnectionCredentials::of_peer`) are banned all the same: the check before the first byte is the only verdict on
+  the peer. `tools/dev/secret-service/cross-ns.sh` runs the adapter
   against a bus in another container with its own pid namespace. The first call of an operation goes to
   `org.freedesktop.secrets`; every later call goes to the unique name in the sender header of the first reply (set by
   the bus daemon, no extra call), never to the well-known name again. Without it
@@ -342,7 +393,7 @@ Rules:
   a first call that failed, sends nothing more (`Temporary(Unclassified)`), except for the first-call race answer of
   `SearchItems` (Create, below): while a repeat is left, that error reply pins nothing and its repeat goes to
   `org.freedesktop.secrets` again as a first call; the first reply that is not a race answer pins its sender. Nothing
-  of the race answer is used, and `zbus` 6.2.1 keeps no sender of an `UnknownMethod` reply. A repeat that finds no
+  of the race answer is used, and `zbus` 6.9.0 keeps no sender of an `UnknownMethod` reply. A repeat that finds no
   owner is `OwnerLeft`. The pin does not tell one backing database from another: `gnome-keyring` 42.1 loads a
   replaced database file under the same unique name, at its next request once file and folder carry a new whole
   second (measured; a second replacement within the same second is not seen). So `raw_output`, `remove` and
@@ -379,7 +430,8 @@ Rules:
   `/` are `Temporary(StoreLocked)`, and `Prompt` is never called. No match proves absence only in a store that has a
   default collection and lists at least one collection, every one unlocked. A proven absence is
   `KeyLost(KeyMissing)` on a read only when the store holds the mark of the name's store tag and the witness of the
-  name (The witness of a name, below), and `Temporary(Unclassified)` otherwise; on `remove` it is `AbsentFinal` only
+  name (The witness of a name, below), `Temporary(AnotherStore)` when the opening mark read found no mark of that tag,
+  whatever the witness, and `Temporary(Unclassified)` when the mark is here without the witness; on `remove` it is `AbsentFinal` only
   when the name's boot tag is not the current boot and the store holds the mark of its store tag and the witness of
   the name, and `AbsentPending` otherwise. No match with any collection locked, or a match only in the locked list, is
   `Temporary(StoreLocked)`, also without a default collection. No match with no default collection or with no collection
@@ -425,7 +477,7 @@ Rules:
   `GetSecret`, `SearchItems` of the mark); for a proven absence with the mark here seven plus `c` on key loss (the
   two searches, `ReadAlias`, `Get` of `Collections`, one `Get` of `Locked` per collection, `SearchItems` of the
   witness, `SearchItems` of the mark) and six plus `c` without the witness (no closing read); with the mark not here
-  five plus `c` (no witness search, no closing read); never a session. A removal sends seven for a present item (the
+  five plus `c` (`Temporary(AnotherStore)`; no witness search, no closing read); never a session. A removal sends seven for a present item (the
   two searches, `Delete` of the item, `SearchItems` of the witness, `Delete` of the witness, `SearchItems` of the
   mark), six when the witness search lists none, one more when the `Delete` of the item answers `UnknownMethod` (the
   search of the name again before the witness search); for a proven absence of a name of either boot seven plus `c`
@@ -458,20 +510,22 @@ Rules:
   the attempt list (a full list makes a T1 set-up `Temporary` and T2 stays offered) until a confirmed remove-anyway
   drops it. So does an entry whose removal deleted the item and its witness but did not drop its record (a closing
   mark read that differs, the deadline before it, or a crash before the record is dropped): the store holds neither,
-  so its removal stays `AbsentPending` in every boot until a confirmed remove-anyway drops it. A real loss that also deletes the witness reads `Temporary` for good, as a loss that takes the mark does.
+  so its removal stays `AbsentPending` in every boot until a confirmed remove-anyway drops it. A real loss that also deletes the witness reads `Temporary(Unclassified)` for good; a loss that takes the mark reads
+  `Temporary(AnotherStore)` (section 3, Another Secret Service provider).
 - **Prepare and the store mark:** `prepare_locator` makes a new name, of the layout of section 2.10, and stores no T1
   item. It returns the name as a `PreparedLocator` (there is no caller-supplied locator); a boot id that is not canonical is `Temporary(AdapterFault)` before any bus call. Each store holds a mark: one item with exactly the attributes
   `service=pigeon-swarm-store` and `store=<72 lowercase hex digits>`, the label `Pigeon Swarm store mark` and an empty
-  secret; it holds no secret, protects no wrap, and Pigeon never deletes it. `prepare` searches the marks service-wide:
-  more than `STORE_MARK_CAP` = 3 marks (the handshake and the mark search leave three of the
-  five call bounds to read tags; a test in `keystore/secret_service/store_mark.rs` pins the cap to the deadline) (locked and unlocked together) is `Temporary(Unclassified)` before any mark is read,
-  marks only in the locked list are `Temporary(StoreLocked)`, two or more unlocked marks (a race, a late landing) are all
-  valid and the name takes the smallest tag, and with no mark `prepare` creates one in the default collection. At most
+  secret; it holds no secret and protects no wrap. `prepare` searches the marks service-wide. Marks only in the locked
+  list are `Temporary(StoreLocked)`. With unlocked marks it reads the tags of at most `STORE_MARKS_READ` = 3 of them,
+  in the order listed, and the name takes the smallest tag it read; the number of marks refuses nothing. With no mark
+  it creates one in the default collection. Every unlocked mark proves its store equally, so creations that all found
+  an empty store each leave a valid mark. Pigeon never deletes one: another creation may already have recorded a name
+  under it. A mark is created only after an empty search, so the number stops growing once one is visible. At most
   five calls: the handshake, the mark search, then the tags of the marks or `OpenSession`, `ReadAlias` and the mark's
-  `CreateItem`. The mark tells a provider swap from a loss: a name prepared in another store is never key loss and its
-  absence never final here. A store with more than three marks refuses every new T1 set-up for good
-  (marks grow only by blind creates after an empty search: a mark `CreateItem` that lands late, a race of two
-  profiles); reads and removals do not depend on the cap, the exact mark search has none (LOW).
+  `CreateItem`; the handshake and the mark search leave three of the five call bounds to read tags, and a test in
+  `keystore/secret_service/store_mark.rs` pins `STORE_MARKS_READ` to the deadline. The mark tells a provider swap from
+  a loss: a name prepared in another store is never key loss and its absence never final here. Reads and removals
+  search the exact tag of the name, whatever the number of marks.
 - **The type chain:** `prepare_locator` returns a `PreparedLocator`,
   made only by a T1 adapter of `platform` (no public constructor in a product build, no `Clone`, `Copy` or `Default`);
   every T0 adapter and the absent source answer `Temporary(WrongAdapter)` and do no I/O. `KeyFiles::record_attempt(&mut
@@ -485,6 +539,46 @@ Rules:
   and `change_kind` refuse a bare T1 locator (`T1LocatorNeedsAnAttempt`). Outside `pigeon-store`, the two list
   writers `pigeon_platform::key_files::record_attempt` and `retire_attempts` and the reborrow
   `RecordedAttempt::lock_mut` are banned by a hand-written block of the member lint files, right after the neighbouring block and byte-equal in all seven (checked by `tools/guards/tests/clippy_bans.rs`).
+
+**T1 on macOS, pinned.** The adapter is `crates/platform/src/keystore/keychain/`, over the calls of the leaf
+`pigeon-macos` (ADR 0004 section 15). When it may set up a key is in section 2.3 rule 3, and who can read an item is in
+section 2.3 rule 7 (b).
+- **The store** is one file, the login keychain of the effective user: `Library/Keychains/login.keychain-db` below the
+  home folder that the password entry of the effective uid names, never `$HOME`. Every search, read, creation and
+  removal names that keychain, so no other keychain of the user is asked, and a search asks only for items that are not
+  synchronizable.
+- **Item names.** The adapter keeps three kinds of generic password. Each kind has a service of its own, so a search of
+  one kind never lists another. The label is constant, and no attribute holds profile data:
+
+  | Kind | Service | Account | Label | Value |
+  | --- | --- | --- | --- | --- |
+  | T1 item | `pigeon-swarm` | the name, 144 lowercase hex digits | `Pigeon Swarm device key` | the 32 bytes |
+  | store mark | `pigeon-swarm-store` | the store tag, 72 lowercase hex digits | `Pigeon Swarm store mark` | empty |
+  | witness of a name | `pigeon-swarm-witness` | the name | `Pigeon Swarm key witness` | empty |
+
+  These are the services and labels of the Linux adapter; the tag of a mark is in the account here and in the attribute
+  `store` there. The locator, the name and the store tag have the one encoding of section 2.10. Their boot tag comes from
+  `kern.bootsessionuuid`: exactly the canonical UUID in upper case and one NUL, 37 bytes; the NUL and the hyphens are
+  dropped and the digits are written in lower case. Any other answer stops `prepare_locator`, `create` and `remove` with
+  `Temporary(AdapterFault)` before any keychain call; `raw_output` needs no boot tag. A creation never replaces an item:
+  a name that the keychain already holds is `Temporary(Unclassified)`. A mark and a witness get the same access list as
+  a T1 item (section 2.3 rule 7 (b)).
+- **The store mark.** `prepare_locator` reads the lock state (locked is `Temporary(StoreLocked)`), then asks the keychain
+  for at most `STORE_MARKS_READ` = 3 marks. The new name takes the smallest tag of the answer; when the keychain has no
+  mark, the adapter creates one with a new tag. A mark whose account is not a store tag is `Temporary(Unclassified)`, and
+  no name is made. Pigeon never deletes a mark. The mark window, the witness and what an absence proves are the rules of
+  the Linux adapter above (Prepare and the store mark, The witness of a name), from the same functions
+  (`crates/platform/src/keystore/t1_verdicts.rs`): `create` needs the mark of the name, `raw_output`, `remove` and
+  `create` read it before they read, delete or create the item, and again before an answer that returns or retires
+  something. Two things differ. A search has no list of locked items: the adapter expects a locked keychain to refuse
+  the search, and answers that refusal with `Temporary(StoreLocked)`; `raw_output` and `remove` read the lock state only
+  to classify a refusal. This has not yet run against a locked login Keychain (section 2.3 rule 7 (b)). And the search of
+  that one keychain is the proof that an item is absent, because there are no collections to ask.
+- **How profiles share the store.** All profiles of a user keep their items in this one keychain, under the same marks.
+  A profile knows its own items by name: the one its locator file holds and those on its attempt list (section 2.10). The
+  adapter reads, creates and removes a T1 item or a witness only by an exact name, and the one search without a name is
+  the search of the marks. So a profile never lists or touches an item of another profile. Two set-ups at the same time
+  may each create a mark; both marks are valid, and neither set-up refuses the other.
 
 The reasons: the first paragraph and rules 1 to 6 above state the reason of each rule and are not repeated here.
 
@@ -574,7 +668,7 @@ Rules:
 
 The no-password row is built in `crypto`: the gate `check_mode` (`crates/crypto/src/local_protection/mode.rs`, section
 2.12) and the salted derivation `factor_only` (`crates/crypto-primitives/src/unlock.rs`, called from `crates/crypto/src/kdf/combine.rs`). No adapter reports
-`Presence::Enforced` yet (the one adapter, the Linux T1 store, reports `NotEnforced`), so no wrap of this mode can be
+`Presence::Enforced` yet (the T1 stores of Linux and macOS report `NotEnforced`), so no wrap of this mode can be
 written and the product never selects it until a T0 adapter with a presence policy is built.
 
 **What the client shows.** The level (hardware for `0x01`-`0x04`, system login for `0x10`, password only for `0x20`)
@@ -682,6 +776,21 @@ here.
   (flow F05): the password change dispatches by the kind byte exactly as the
   unlock does, so no other path of the sdk can re-wrap a root key. It re-wraps under the same factor and the same
   locator, so it stores nothing in and removes nothing from the credential store.
+  - *The change while the profile is open.* `Handle::change_password` runs the one body of
+    `Profile::change_password` on the thread of the handle, over the open profile and under the lock it holds. That lock
+    sits in a `Mutex` only to be lent through a shared reference; its guard lives from the read of the key file before
+    the proof to the read after a failure, never across an await, no other lock is taken under it, and a poisoned one is
+    the refusal `ProfileError::LockPoisoned`. The command waits its turn behind the running one and cuts none. Right
+    before the change it asks once whether its caller still waits and no close came; if not, nothing is read or written
+    and the answer is `Closed`. After that it runs to its end.
+  - *Its three answers.* An error (`HandleError::PasswordUnchanged` with the `ProfileError` of the cause) means that
+    nothing was changed: the key file is the one it was and the old password opens it. `PasswordChanged::Changed` means
+    that only the new password opens it. `PasswordChanged::NotConfirmed` means that the change ended with an error and
+    the key file, read again under the same lock, is not the one it was, or cannot be read (the failure of the last
+    directory sync): it opens with exactly one of the two passwords, and a front end says to try the new one first. In
+    all three an old copy of the key file still opens with the old password (ADR 0002, R9). `Profile::change_password`
+    and `Handle::change_password` give the same three answers. An error speaks of this call only: after `LockPoisoned`
+    an earlier change may have written the new file.
   - *Tier of a first run* (ADR 0008 §2.3 rule 3): the creation of a profile, the activation of a recovery and the activation of
     a linked device each ask the selection once; `Temporary` refuses with nothing written but, on T1, the record of the
     attempt. The caller's explicit `FirstRunChoice::PasswordOnlyIfStoreCannotAnswer` creates T2 in the same call only
@@ -707,7 +816,8 @@ here.
     that finished or a confirmation by password), before each T1 record, and after each clearing of an incomplete
     creation, at a creation and an activation alike (also one that failed, never before one: a run before the clearing
     would drop a live name whose locator the clearing then removes; never after a clearing refused before any removal,
-    so never before the unlock of an existing profile). It never fails the open or the set-up it runs in and logs only a
+    so never before the unlock of an existing profile), and before the removal of a closed profile, which no unlock
+    precedes. It never fails the open or the set-up it runs in and logs only a
     class and counts.
   - *Unlock* (section 2.7 rule 4): by the kind byte of the key file, `none` with the password, `os-keychain` with the
     password and the factor over the locator the store read, any other kind `Temporary(WrongAdapter)`.
@@ -741,6 +851,8 @@ here.
     first failure is returned after the last. No store call: the item goes at the next clean-up, by the one retire rule
     of the list.
 - **The T1 item goes with the profile.** A locator `0x10` with no key file beside it still names an item; its name is listed before the file goes.
+  A copy of a profile folder names the same item, so removing one of the two can leave the other unable to open. A
+  question that comes before the removal of an account that was sent to a node must say so.
   - *One mint core* (W1): `list_the_t1_locator_name(lock, expected)` in `key_files/superseded.rs` is still the one
     site that mints `SupersededName`, with no name parameter, behind two `pub(super)` entries, each pinned by a
     constant of type `fn(&KeyFiles, &mut ProfileLock) -> Result<StrayT1, StoreError>`: `list_the_stray_t1_name`
@@ -771,7 +883,56 @@ here.
     stays), `UnusableT1LocatorKept`, or `LocatorKept` (a locator file stays); an error before step 7 leaves the
     profile openable. The sdk maps each outcome by an explicit arm (`OwnExitError::KeyStoreNotReady`,
     `KeyStoreItemKept`, `UnusableLocatorKept`, `LocatorKept`); the discard of a recovery logs only its constant class.
-    Both product sites pass `os_keychain_source()` inline.
+    Every product site passes the T1 store of this target (`T1Store::of_this_target`).
+  - *Removal of a closed profile* (`Profile::remove_in`): for a profile that cannot be opened (a forgotten password, a lost
+    device key), with no password asked. It refuses a database path that is itself a link, then takes the profile lock (an
+    open profile is `AlreadyOpen`), and ends in the removal order above. What is at the path is read before the lock, so a
+    path without a profile gets no lock file, and again under it. A key file, damaged or not, with its database or without
+    it, is a profile: a removal that stopped between steps 6 and 7 leaves a key file without a database, which cannot be
+    told from a database that was moved away, and the user asked for the removal. The clean-up runs first, since no unlock
+    of this profile will run it; an entry it cannot settle refuses the removal as step 3 does. No key file and no database,
+    but a locator, the attempt list or a temporary of one of them or of the key file (`KeyFiles::removal_remains`), is a
+    removal that stopped after step 7: `clear_incomplete_creation`, then the removal
+    order. A database file without a key file is `NoProfile`; a key file beside its staging database is
+    `IncompleteCreation`; nothing is removed on either. The caller looks whether the database file is there and tells the
+    user before it calls. A copy of the folder names the same item of the credential store: when that item was the second
+    factor of the profile, the copy does not open after the removal, even with the right password. *Tests:*
+    `crates/sdk/src/profile/tests/closed_removal.rs`.
+  - *Removal of a key file that is alone* (`Profile::remove_key_file_alone_in`): for a front end that found a key file with
+    no database and no staging database and asked the user about that state. The user may put the database back while they
+    answer, and `Profile::remove_in` would then remove a whole profile. This call never removes a database. It refuses a link as
+    `Profile::remove_in` does, looks before the lock (`KeyFiles::key_file_is_alone`), so no other state gets a lock file, and
+    looks again under it, before the clean-up of the attempt list. `KeyFiles::remove_key_file_alone` looks once more by itself,
+    under the same lock and before it writes anything. Every state but a key file that is alone, damaged or not, answers
+    `None` with nothing changed: nothing there, a profile, an unusable key file beside a database, a database alone, an
+    incomplete creation, a locator or an attempt list alone. Then the removal order above runs, but step 6 names only the
+    sidecars, never the database: a database that comes after the look keeps every byte, and its key file goes. *Bound:* a
+    sidecar (`-wal`, `-shm`, `-journal`) that somebody puts there by hand after the look goes with the key file; no program of
+    ours does that. A call that stopped before the key file went is made again; one that stopped after it answers `None`
+    the next time, and `Profile::remove_in` finishes what is left. *Tests:*
+    `crates/sdk/src/profile/tests/closed_removal/key_file_alone.rs`, `crates/store/tests/it/key_file_removal/key_file_alone.rs`.
+  - *Removal of a never-signed profile* (`UnfinishedProfile::remove_never_signed`): for an open profile whose account was
+    never signed and that holds only what a creation writes. The checks, the exact list of records and the reasons are ADR 0014
+    section 2.9.1. No password is asked: the profile was opened with it. The checks and the removal order above run under
+    the one lock that the open took, so nothing changes in between; closing the profile and calling `Profile::remove_in` is
+    not the same, because the lock is free between the two. A refusal changes no file and closes the profile. Two profiles of an
+    account that exists pass the checks: an older copy of the folder that was put back, and a profile made again
+    from the seed of that account. The seed restores the account; the T1 item goes with the profile, so another copy of the
+    folder may not open afterwards, as above. *Tests:* `crates/sdk/src/profile/tests/never_signed_removal.rs`,
+    `crates/sdk/src/identity/tests/never_signed_removal.rs`.
+  - *What a folder holds* (`Profile::stored_in`): asked before a password, so a front end does not show an unlock over a
+    removal that stopped. It answers one of four values. *Nothing*: no key file, or the key file of an incomplete
+    creation, which the next creation clears. A database without its key file is *nothing* too: no password opens it,
+    `Profile::check_new_in` refuses it with `ProfileError::AlreadyExists`, a creation refuses it too, and neither removes
+    anything; the front end says that a database file is in the way and never offers to delete it. What a removal left
+    after its key file went is finished by `Profile::remove_in`. *A profile*: a database beside a key file that decodes; a missing or
+    damaged locator does not change that, since the unlock gives its reason. *A key file without its database* (and without a staging database),
+    answered from the names alone, so a damaged one counts: the user is asked, and `Profile::remove_key_file_alone_in`
+    finishes the removal; `Profile::remove_in` stays the call for a whole closed profile and for what a removal left after its
+    key file went. *An unusable key file* beside a database: malformed, too large, or of a version this build does not know or
+    no longer accepts; damage and another version cannot be told apart, so nothing is offered for deletion. An error
+    says that the path, a name or a file could not be read and is none of the four. It takes no lock, creates no lock
+    file and changes nothing. *Tests:* `crates/sdk/src/profile/tests/stored_profile.rs`.
   - *Clearing order* (H4r): (1) the lock of another database, before any file operation; (2) the proof of an incomplete
     creation, read only (`KeyFiles::find_incomplete_creation`, at most three port reads): a regular file at the database
     path (a symlink to one counts) is `StorageMissingOrPresent`; a key-file name that holds an entry (absent only on `NotFound`;
@@ -815,7 +976,7 @@ here.
     cannot be told; an attempt of another boot is dropped only on `AbsentPending` or `Temporary(ServiceUnavailable)`,
     kept and counted apart on `Temporary(AdapterFault)` (no own path: such a profile stays unremovable in-app until
     the user's manual steps), and kept on every other answer (`ServiceInterrupted`, `StoreLocked`, `Busy`,
-    `PermissionDenied`, `WrongAdapter`, `Unclassified`, `KeyLost`, any later reason). `available()` is never asked; (6) write A,
+    `PermissionDenied`, `WrongAdapter`, `AnotherStore`, `Unclassified`, `KeyLost`, any later reason). `available()` is never asked; (6) write A,
     `retire_attempts` of the retired names when there are any: its failure is the error, the list stays byte for
     byte and write B is not made; (7) write B, `FileSystem::remove_attempts_anyway` of the dropped names when there
     are any: its failure is the error, write A stands and those names stay.
@@ -825,9 +986,9 @@ here.
     Secret Service owner at the first call). `Temporary(ServiceInterrupted)` (a timed-out call or handshake, the
     deadline, a full backlog, a pinned owner that left) does not qualify: a store was reached and may hold the item, so
     the entry is kept as answering and a later confirmed call retries it (section 2.7, Bounds).
-  - *Boot of a name:* `pigeon_platform::keystore::boot_of_t1_name` reads the boot tag of the Linux layout above
+  - *Boot of a name:* `pigeon_platform::keystore::boot_of_t1_name` reads the boot tag of the name layout above
     against the boot of this process: `AnotherBoot`, `ThisBoot`, or `Unknown` for a name that is not that one
-    encoding, a boot that cannot be read, and every target without a Linux T1 adapter. `Unknown` is never read as
+    encoding, a boot that cannot be read, and every target without a T1 adapter. `Unknown` is never read as
     another boot.
   - *Bound:* at most 8 entries (the list cap), each asked once within the operation bound of 10 s (section 2.7): at most
     80 s of store time plus local file I/O per confirmed call, under the profile lock, and at most 8 entries dropped.
@@ -874,12 +1035,18 @@ here.
   link), in the per-user data directory; off unix every key-file commit answers `io::ErrorKind::Unsupported` (below); the
   Windows location under the user's profile with an owner-only ACL belongs to milestone MPLAT
   (the row of [ADR 0004 section 13.5](0004-crate-graph.md#135-decision-rows-about-the-crate-graph) on native targets
-  other than Linux lifts Windows in MPLAT and macOS in MMAC). A test pins 0600 at creation (unix). The key file, which must
+  other than Linux and macOS lifts Windows in MPLAT). A test pins 0600 at creation (unix). On macOS the owner-only
+  check also reads the extended ACL on the same descriptor, which macOS checks before the mode bits: an allow entry
+  for any principal makes the file not owner-only, the restriction after an unlock removes every entry, and a key
+  file or its temporary is created only in a folder without an allow entry, which it would inherit. An ACL that
+  cannot be read is refused like an allow entry, and the text of the refusal says which of the two it is and names the object. No text
+  tells the person to remove the ACL: the object can be a shared folder above the chosen one, whose entries protect
+  other people. The key file, which must
   never replace one that is there, is created through a hard link of its synced temporary, and the directory is synced once more
   **before** the link: every entry made before it, the staging database of the creation
   among them, is on the disk before the key-file name can exist, so a power loss never keeps a key file whose staging
   database was lost. A failed sync there links nothing and removes the temporary.
-- **Durability barrier and the store's openers**: on unix every write (`write_atomically`, `create_new_atomically`) and removal (`remove`) of `pigeon_platform::key_files`, and the move of the staging database into place, is a commit of the one barrier of `pigeon_fsio::barrier` ([ADR 0004 section 13.3](0004-crate-graph.md#133-crate-graph-the-values-and-rules), "The file and clock leaf crate"), in a fixed order: a replace syncs the complete temporary, renames it over the file and syncs the directory; an exclusive create syncs the temporary, syncs the directory, hard-links the temporary to the file (a file that is there is never replaced), removes the temporary and syncs the directory again (a failed sync before the link links nothing and removes the temporary); the move of the staging database syncs it, renames it and syncs the directory; a removal removes the file and syncs the directory (a file already gone syncs nothing). The first failure stops a commit and is its result, and no commit reports success before its directory sync returned. The profile database is opened only by the `SQLCipher` backend of `pigeon-store`, the crate `pigeon-sqlcipher`: its file opener `LimitedConnection::open_read_write` (read-write, never with create) and its in-memory opener `LimitedConnection::open_in_memory`, in its private module `limited`, each set `SQLITE_LIMIT_ATTACHED` to 0 before any SQL text, so no SQL attaches or vacuums into a file; `pigeon-store` has no `SQLite` driver ([ADR 0004 section 14](0004-crate-graph.md#14-the-record-backend-the-verdict-edge-and-the-adapter-crate-adr-0028) item 1). The file bans of [ADR 0004 section 13.3](0004-crate-graph.md#133-crate-graph-the-values-and-rules) ("The clippy ban list", item 5) close the other routes. Off unix every write and removal of `key_files` answers `io::ErrorKind::Unsupported`; the move of the staging database has its own Windows path (the promotion bullet below), and every other target answers `io::ErrorKind::Unsupported` for it. No profile reaches either today: the profile lock refuses every native target but Linux until its lift is built: Windows in milestone MPLAT, macOS in milestone MMAC ([ADR 0004 section 13.5](0004-crate-graph.md#135-decision-rows-about-the-crate-graph), the row on native targets other than Linux).
+- **Durability barrier and the store's openers**: on unix every write (`write_atomically`, `create_new_atomically`) and removal (`remove`) of `pigeon_platform::key_files`, and the move of the staging database into place, is a commit of the one barrier of `pigeon_fsio::barrier` ([ADR 0004 section 13.3](0004-crate-graph.md#133-crate-graph-the-values-and-rules), "The file and clock leaf crate"), in a fixed order: a replace syncs the complete temporary, renames it over the file and syncs the directory; an exclusive create syncs the temporary, syncs the directory, hard-links the temporary to the file (a file that is there is never replaced), removes the temporary and syncs the directory again (a failed sync before the link links nothing and removes the temporary); the move of the staging database syncs it, renames it and syncs the directory; a removal removes the file and syncs the directory (a file already gone syncs nothing). The first failure stops a commit and is its result, and no commit reports success before its directory sync returned. The profile database is opened only by the `SQLCipher` backend of `pigeon-store`, the crate `pigeon-sqlcipher`: its file opener `LimitedConnection::open_read_write` (read-write, never with create) and its in-memory opener `LimitedConnection::open_in_memory`, in its private module `limited`, each set `SQLITE_LIMIT_ATTACHED` to 0 before any SQL text, so no SQL attaches or vacuums into a file; `pigeon-store` has no `SQLite` driver ([ADR 0004 section 14](0004-crate-graph.md#14-the-record-backend-the-verdict-edge-and-the-adapter-crate-adr-0028) item 1). The file bans of [ADR 0004 section 13.3](0004-crate-graph.md#133-crate-graph-the-values-and-rules) ("The clippy ban list", item 5) close the other routes. Off unix every write and removal of `key_files` answers `io::ErrorKind::Unsupported`; the move of the staging database has its own Windows path (the promotion bullet below), and every other target answers `io::ErrorKind::Unsupported` for it. No profile reaches either today: the profile lock refuses every native target but Linux and macOS (both unix) until its lift is built, Windows in milestone MPLAT ([ADR 0004 section 13.5](0004-crate-graph.md#135-decision-rows-about-the-crate-graph), the row on native targets other than Linux and macOS).
 - **One file per kind:** the file name is `<database>.locator-<kind as two hex digits>` (for example
   `<database>.locator-01`), so the locators of two kinds can exist side by side.
 - **Reading it:** the reader opens **the locator whose kind equals the header's kind** and ignores the others. It
@@ -935,11 +1102,11 @@ here.
   (Remove anyway, above); (vii) the wipe of a linking on the new device: the clearing of the incomplete creation its
   activation left at its path (ADR 0025 R19), by the same *Clearing order*, under the profile lock of the path. None of them
   runs because an unlock failed.
-- **The sidecar lock of a profile (`crates/platform/src/profile_lock.rs`).** The reason for a single open is rule A1 of ADR 0025 section 2.8.4. A crash leaves the sidecar file behind, which is harmless because a file without a holder is not locked. The sidecar is never deleted (deleting it would let two openers lock two different files of the same name) and holds no data. Platforms without file locks (the browser) report `LockError::Io`; the web profile has its own storage port. A native target the rule of `crate::target_gate` does not admit (every one but Linux) gets `LockError::TargetRefused` before the path is looked at, before the sidecar is created and before any lock is tried: no profile is opened or created there. The sidecar itself is made owner-only on unix, and its restriction answers `Unsupported` elsewhere, which the lock propagates. The lock also answers which database it is the lock of (`ProfileLock::is_lock_of`): the store's key-file rewrites take the lock as `&mut ProfileLock` and refuse the lock of another database, so holding some lock is not enough to change the key files of a profile the caller did not open. The lock is also the only source of a key-file target: `pigeon_platform::key_files::KeyFileTarget` is minted from `&mut ProfileLock` and names a file beside the canonical database the lock was taken for, so every mutation of a key file, a locator or the database file itself needs the lock of that very database.
+- **The sidecar lock of a profile (`crates/platform/src/profile_lock.rs`).** The reason for a single open is rule A1 of ADR 0025 section 2.8.4. A crash leaves the sidecar file behind, which is harmless because a file without a holder is not locked. The sidecar is never deleted (deleting it would let two openers lock two different files of the same name) and holds no data. Platforms without file locks (the browser) report `LockError::Io`; the web profile has its own storage port. A native target the rule of `crate::target_gate` does not admit (every one but Linux and macOS) gets `LockError::TargetRefused` before the path is looked at, before the sidecar is created and before any lock is tried: no profile is opened or created there. The sidecar itself is made owner-only on unix, and its restriction answers `Unsupported` elsewhere, which the lock propagates. The lock also answers which database it is the lock of (`ProfileLock::is_lock_of`): the store's key-file rewrites take the lock as `&mut ProfileLock` and refuse the lock of another database, so holding some lock is not enough to change the key files of a profile the caller did not open. The lock is also the only source of a key-file target: `pigeon_platform::key_files::KeyFileTarget` is minted from `&mut ProfileLock` and names a file beside the canonical database the lock was taken for, so every mutation of a key file, a locator or the database file itself needs the lock of that very database.
 - **The key files (`crates/platform/src/key_files.rs`).** Steps 2 to 4 of the write rules above, the link of an exclusive create and every removal of a key file are the commits of the one barrier, module `barrier` of the leaf crate `pigeon-fsio` (unix): no other code renames, links or syncs a directory, and a barrier failure is always the result. Off unix nothing here can prove or make a file owner-only, nor sync a directory, yet: every owner-only check, owner-only restriction, exclusive create and barrier commit answers `io::ErrorKind::Unsupported`, never `true` and never success (module `off_unix` of each crate), so a key file is never taken as protected where nothing protects it. The profile lock refuses those targets before any of this runs (module `crate::target_gate`). Nothing here interprets the bytes of a key file or a locator (the formats of `pigeon-crypto` and `pigeon-store`); the attempt list is the one exception (module `attempt_list`, this section). The `key_files` module reads with a size cap, writes atomically, removes, and reports or tightens the mode. **Every mutation is bound to the profile lock.** `write_atomically`, `create_new_atomically` and `remove` take a `KeyFileTarget`, minted only from a `&mut` `ProfileLock` (module `target`), and no path: overwriting a live key file with garbage or removing it under another open of the profile is key loss, so no code may do either without holding the lock of that very database. The reads, the mode report and `restrict_to_owner` change no content and keep a path. The forms that take a path are private to `key_files`. A rewrite and a removal also clear the temporaries of their file (module `temporaries`). The rename of the staging database onto the database path takes a `StagingPromotion`, minted from the lock too, and goes through the same barrier (module `promotion`).
 - **The lock-bound target (`crates/platform/src/key_files/target.rs`).** Replacing, creating or removing `<db>.rootkey`, a `<db>.locator-<kk>` or the database file itself destroys or strands the keys of a profile when it happens under another process that has the profile open. So the mutators take no path. The suffix is closed because an open one escapes the lock: with the lock of `<dir>/profile`, a suffix `x.rootkey` would name `<dir>/profilex.rootkey`, the live key file of another profile whose lock is held elsewhere. The eight forms of `SiblingFile` and the database name rule of `profile_lock::reserved_names` together keep every name a target can take apart from every file of every other profile (collision table; pinned by the closure test of `reserved_names`). The target is neither `Clone` nor `Copy` nor `Default`, its fields are private, and it holds the exclusive borrow of the lock, so the lock cannot be dropped while a target of it lives, and a rewrite mints its targets one after the other. A test double tells targets apart by `KeyFileTarget::role`. The attempt list `<db>.t1-attempts` (this section) is written only by the four writers of module `attempt_list`: a target of it is refused by `KeyFileTarget::into_path`, the one place a target becomes a path for the raw mutators, and reaches its writers through `KeyFileTarget::into_attempt_list` alone.
-- **The database file name rule (`crates/platform/src/profile_lock/reserved_names.rs`).** Every file of a profile is named after its database `<db>`: the lock sidecar `<db>.lock`, the files of `key_files::SiblingFile` (the key file, the locators, the `SQLite` sidecars, the staging database and its journal, the attempt list), and the temporary files of an atomic write, `<file>.tmp` and `<file>.tmp-<n>`. A database whose own name were one of these, say `<other>.rootkey`, would get the lock `<other>.rootkey.lock`, which is not the lock of `<other>`; with it, the removal of that "profile" would remove the live key file of `<other>` while another process holds the lock of `<other>`. Two names a file system treats as one are the same hazard: a database `profile.db.loc<U+212A>` is `profile.db.lock` on a volume that folds the Kelvin sign to `k` (APFS), `profile.db:x` is a stream of `profile.db` on NTFS, `PROFIL~1` can be the 8.3 alias of a long name, and `NUL` or `COM1.db` is a device on Windows. ASCII case is the only fold every target file system shares, so the name is held to an ASCII allowlist and every other comparison ignores ASCII case only. The directory of the profile is not affected. With the closed set of `SiblingFile`, this keeps every name a key-file target or a temporary file can take apart from every file of every other profile in the directory, which the closure test of `reserved_names` checks over every pair of name kinds.
-- **The temporaries (`crates/platform/src/key_files/temporaries.rs`).** A crash, or a failed unlink after the hard link of a creation, leaves such a file behind, and it holds a sealed wrap. The sweep runs before a removal, and a failure keeps the file. The invariant is that a file that is gone has no temporary left. The other order is a dead end: a crash after the key file went leaves a profile that cannot open, its deletion is out of reach and the wrap stays for good. This one leaves the key file, and the removal can be repeated. It runs before a rewrite, and a failure leaves the file unchanged. The temporary of a creation can be a second link of the first key file. A password change or a KDF raise renames a new inode over the key file, the link keeps the wrap under the old password or weaker parameters, and the root key does not change (ADR 0002 section 2.1.1, ADR 0002 section 2.7: a password change only re-wraps the root key). **The binding rule.** The listing is compared ignoring ASCII case, because a profile whose database is absent keeps the file name as it was spelled: on a volume that folds case, `WORK.db` finds `Work.db.rootkey.tmp-3`, and an exact match would leave a sealed wrap and report success. Removing the listed name would, on a volume that does not fold, remove the temporary of another profile, `Work.db`. The rebuilt name goes on the first volume and is not found on the second, where the file of the other profile stays.
+- **The database file name rule (`crates/platform/src/profile_lock/reserved_names.rs`).** Every file of a profile is named after its database `<db>`: the lock sidecar `<db>.lock`, the files of `key_files::SiblingFile` (the key file, the locators, the `SQLite` sidecars, the staging database and its journal, the attempt list), and the temporary files of an atomic write, `<file>.tmp` and `<file>.tmp-<n>`. A database whose own name were one of these, say `<other>.rootkey`, would get the lock `<other>.rootkey.lock`, which is not the lock of `<other>`; with it, the removal of that "profile" would remove the live key file of `<other>` while another process holds the lock of `<other>`. Two names a file system treats as one are the same hazard: a database `profile.db.loc<U+212A>` is `profile.db.lock` on a volume that folds the Kelvin sign to `k` (APFS), `profile.db:x` is a stream of `profile.db` on NTFS, `PROFIL~1` can be the 8.3 alias of a long name, and `NUL` or `COM1.db` is a device on Windows. ASCII case is the only fold every target file system shares, so the name is held to an ASCII allowlist and every other comparison ignores ASCII case only. The directory of the profile is not affected. With the closed set of `SiblingFile`, this keeps every name a key-file target or a temporary file can take apart from every file of every other profile in the directory, which the closure test of `reserved_names` checks over every pair of name kinds. The desktop client also keeps `client.lock` in the profile folder: the lock that it holds to the end of its process, so that a second start on the folder is refused before any backend. It is made as the sidecar of the name `client`, is empty and is never deleted, and it does not replace `<db>.lock`, which every program that opens the profile takes. A database named `client` in that folder would share this lock, so it and a running client refuse each other.
+- **The temporaries (`crates/platform/src/key_files/temporaries.rs`).** A crash, or a failed unlink after the hard link of a creation, leaves such a file behind, and it holds a sealed wrap. The sweep runs before a removal, and a failure keeps the file. The invariant is that a file that is gone has no temporary left. The other order is a dead end: a crash after the key file went leaves a profile that cannot open, its deletion is out of reach and the wrap stays for good. This one leaves the key file, and the removal can be repeated. It runs before a rewrite, and a failure leaves the file unchanged. A third caller, `data_dir::prepare_held`, runs under the same lock at the start of a program on the profile folder and removes less: only a numbered temporary that is the key file itself, the same inode of the same device, because the judgement of the folder refuses every file with two names and would stop the start before any rewrite or removal. The temporary of a creation can be a second link of the first key file. A password change or a KDF raise renames a new inode over the key file, the link keeps the wrap under the old password or weaker parameters, and the root key does not change (ADR 0002 section 2.1.1, ADR 0002 section 2.7: a password change only re-wraps the root key). **The binding rule.** The listing is compared ignoring ASCII case, because a profile whose database is absent keeps the file name as it was spelled: on a volume that folds case, `WORK.db` finds `Work.db.rootkey.tmp-3`, and an exact match would leave a sealed wrap and report success. Removing the listed name would, on a volume that does not fold, remove the temporary of another profile, `Work.db`. The rebuilt name goes on the first volume and is not found on the second, where the file of the other profile stays.
 - **The promotion of the staging database (`crates/platform/src/key_files/promotion.rs`).** A `StagingPromotion` is not a `KeyFileTarget` role: a target names one file, this one names two, so passing a key-file target where a promotion is expected does not compile. Like a target it has private fields, no getter, `AsRef<Path>`, `Deref`, `Display` or `Clone`, a `Debug` that shows no path, and it holds the exclusive borrow of the lock, so the lock outlives it and no second target of that lock exists at once. In the barrier the staging name is looked at as a regular file only and a link is not followed: a directory or a link moved onto the database path would be no database. Without the last step, the directory sync, a power loss after an activation returned could leave the key file and the staging file and no database: the profile would be on disk under the password, but nothing would open it. **Windows.** A directory cannot be opened for a sync there, so the barrier is `pigeon_win32::rename::durable_rename` with `DestinationPolicy::CreateOnly`: a flush of the staging file, `MoveFileExW` with write-through, a flush of the moved file (ADR 0004 section 11 item 4), and a database that is there is never replaced. Never the directory sync of the other platforms, which cannot open a directory there. Elsewhere (no file locks, so no lock and no promotion) the call is `io::ErrorKind::Unsupported`.
 
 The reasons:
@@ -1482,8 +1649,8 @@ handshake, over a non-blocking socket whose peer uid is checked before the first
   stale bus address gets no byte. It compares the uid alone and never reads the pid:
   a peer in another pid namespace (Flatpak, bubblewrap, a container) reports pid 0,
   which `rustix` `socket_peercred` turns into a non-zero `Pid` (undefined behaviour),
-  so `clippy.toml` bans it and `zbus::Connection::peer_creds`; the credentials are read
-  through `nix`, whose `ucred` holds a plain `pid_t`.
+  so `clippy.toml` bans it; the credentials are read through `nix`, whose `ucred` holds
+  a plain `pid_t`. The readers of `zbus` are banned too: this check is the only one.
   A client that runs as the kernel overflow uid refuses every peer: an unmapped peer
   reads as that uid, so a uid match would prove nothing. The overflow uid file is read
   once per port call, before any socket, at most 16 bytes; a file that cannot be read
@@ -1522,7 +1689,7 @@ the call can be sent again once the idle has run.
   map of a search).
 - At most `RACE_REPEATS` repeats, each after `RACE_PAUSE`, under the unchanged
   call bound and operation deadline of the bus.
-- `zbus` 6.2.1 keeps no sender of an `UnknownMethod` error reply, so the race error of
+- `zbus` 6.9.0 keeps no sender of an `UnknownMethod` error reply, so the race error of
   `SearchItems` pins nothing; its repeat goes to the well-known name again, and the
   first reply that is not a race answer pins its sender. Nothing of a race answer is
   ever used.
@@ -1548,9 +1715,10 @@ pause that panics ends the operation as `Unclassified`, the answer most of these
 tests expect, so every test also asserts the switches that completed
 (`assert_the_switches`) and that no planted pause is left.
 
-**Module notes: `crates/platform/src/keystore/secret_service/locator.rs`.**
+**Module notes: `crates/platform/src/keystore/t1_name.rs`.**
 
-The T1 locator, the item name and the store tag (ADR 0008 section 2.10).
+The T1 locator, the item name and the store tag (ADR 0008 section 2.10), one codec for the
+T1 adapters of Linux and macOS; `secret_service/locator.rs` names it for the Linux adapter.
 
 The locator bytes are the fixed ASCII prefix `LOCATOR_PREFIX` followed by the
 name, `NAME_LENGTH` lowercase hex digits: one value has exactly one encoding,
@@ -1612,14 +1780,14 @@ item absent, and nothing on the bus says that the item is elsewhere. So each sto
 gets one mark, an item that holds no secret and protects no wrap, and every T1
 name carries the tag of the mark of the store it was prepared in. A proven
 absence counts only in a store that holds the mark of the name: elsewhere a read
-is temporary, not key loss, and a removal is pending, not final.
+is `Temporary(AnotherStore)`, not key loss, and a removal is pending, not final.
 
 - A mark has exactly the attributes `service = pigeon-swarm-store` and
   `store = <tag>`, the constant label `MARK_LABEL`, and an empty secret.
 - Pigeon never deletes a mark. Two or more marks after a race or a late landing
-  are all valid; a new name takes the smallest tag.
-- At most `STORE_MARK_CAP` marks are read: more is `Temporary(Unclassified)`
-  before any of them is read. A mark only in a locked collection is
+  are all valid, and their number refuses nothing.
+- At most `STORE_MARKS_READ` marks are read, in the order listed; a new name
+  takes the smallest tag read. A mark only in a locked collection is
   `Temporary(StoreLocked)`.
 
 **Module notes: `crates/platform/src/keystore/secret_service/witness.rs`.**
@@ -1758,7 +1926,14 @@ T1 item (ADR 0008 §2.3 rule 7, §2.12)."
    (a) the store is chosen by `cfg(target_os)` in one function, `keystore::os_keychain_source`, which takes only the
    charter of the key protection (`&KeyProtectionCharter`, ADR 0004 section 13.3, Graph rule 17) and no state, and the
    port is sealed, so no product crate can plant a store and none is injected at run time; a test double exists only
-   through the `test-support` feature, under `[dev-dependencies]`; (b) `crates/platform/clippy.toml` bans every way into a bus, 14 `disallowed-methods` rows on `zbus`, and the peer-credential rows of section 2.7 (The bus), with no suppression site: the two calls the adapter needs are made in
+   through the `test-support` feature, under `[dev-dependencies]`. With the `test-support` feature of `pigeon-sdk` the
+   environment of a profile can have an absent store, which answers `Absent` and refuses every other call as temporary:
+   `ProfileEnvironment::test_cost()` and `ProfileEnvironment::without_key_store()` give it, and
+   `ProfileEnvironment::with_real_key_store()` gives the store of the target back. The three calls are in one module,
+   `test_support`, that a product build does not compile, so a product build has one store and no name for another.
+   `for_open()`, `system()`, `with_ports()` and the entries without an environment take the store of the target in every
+   build: Cargo compiles the feature into the `pigeon-cli` that the integration tests start, and that program must
+   behave as the product. A profile keeps the choice of its environment for its whole life, its deletion included; (b) `crates/platform/clippy.toml` bans every way into a bus, 14 `disallowed-methods` rows on `zbus`, and the peer-credential rows of section 2.7 (The bus), with no suppression site: the two calls the adapter needs are made in
    `pigeon-secret-bus`, whose `clippy.toml` repeats every other row, and `tools/dev/secret-service/ban-control.sh` proves each row fires;
    (c) `deny.toml` bans `keyring`, `keyring-core`, the store crates, `secret-service`, `oo7`, `linux-keyutils`,
    `db-keystore`, `dbus`, `libdbus-sys`, `dbus-secret-service` and `zbus-secret-service` outright, and allows `zbus`
@@ -1771,7 +1946,8 @@ T1 item (ADR 0008 §2.3 rule 7, §2.12)."
    entries and count one item per profile by its account attribute); a run of F04 that ends on T2 (the dev image
    has no session bus) proves the password path only, and `crates/key-protection/tests/no_session_bus.rs` fails when a
    product-path test of the same nextest stage could reach a real store: the integration tests of `pigeon-sdk`
-   (`crates/sdk/tests/`, which link the library without `cfg(test)`, so `Environment` takes `os_keychain_source()`) and
+   (`crates/sdk/tests/`, which link the library without `cfg(test)`, so an environment without `test_cost()`
+   or `without_key_store()` takes `os_keychain_source()`) and
    the one product path of the key protection, `forget_key_store_attempts` (the integration tests of
    `pigeon-key-protection` use the store doubles). **The end-to-end F04 image**: (S1) a test-only sidecar container runs `dbus-daemon` and
    `gnome-keyring-daemon` as uid 65532, the uid of the CLI (the adapter's peer check refuses any other), on a base
@@ -1828,7 +2004,7 @@ Negative / accepted:
   `a_stalled_create_leaves_an_item_that_a_remove_of_the_recorded_name_deletes`,
   `a_failed_rollback_remove_is_finished_by_a_later_remove_of_the_recorded_name` and
   `a_remove_of_an_absent_name_of_this_boot_is_pending`
-  (`crates/platform/src/keystore/secret_service/daemon_tests.rs`). *Requirements on the T1 adapters (Linux built; macOS and Windows not built yet)* (also in the port docs of `crates/platform/src/keystore.rs`): `prepare_locator` names, `create` stores under
+  (`crates/platform/src/keystore/secret_service/daemon_tests.rs`). *Requirements on the T1 adapters (Linux built; macOS built, its item rules run on a real Mac and its unlock, lock and upgrade paths not yet; Windows not built yet)* (also in the port docs of `crates/platform/src/keystore.rs`): `prepare_locator` names, `create` stores under
   exactly the recorded name and never makes one, create-new only, `remove` refuses an empty locator and answers
   `Deleted`, `AbsentFinal` only when the item can no longer appear, or `AbsentPending`. *Requirement on the profile flow that
   calls the set-up:* the locator layout of section 2.10 only, the order of section 2.10, with the locator persisted before the wrap or
@@ -1836,10 +2012,36 @@ Negative / accepted:
   created, crash before the wrap; c4 wrap durable, name still listed; c5 rollback removal failed).
 - **Another Secret Service provider.** The bus name `org.freedesktop.secrets` is owned
   by a new provider with its own collections while the item is in the old store. The new store holds no mark of the
-  old one (section 2.7), so the read is `Temporary(Unclassified)`, not key loss, and a removal is `AbsentPending`: the record
+  old one (section 2.7), so the read is `Temporary(AnotherStore)`, not key loss, and a removal is `AbsentPending`: the record
   is kept and retried, and nothing is wiped. A consequence accepted on 2026-11-05: a real loss that also
   takes the mark (a deleted or rebuilt login keyring) reads `Temporary` for good instead of `KeyLost`, and the restore
-  stays the secondary action of 2.3 rule 1. Closed in milestone MMAC (the adapter reports its own reason for a store without the mark, shown on the unlock screen). A new provider inside one operation cannot mix the two stores: every call after the
+  stays the secondary action of 2.3 rule 1, until the user confirms on the unlock screen that the old key store is gone:
+  only that confirm makes the restore the suggested action, the retry stays beside it, and the answer is held in memory
+  only and removes nothing. *State:* closed on 2026-12-21 (milestone MMAC). A proven absence in a
+  store without the mark of the name has its own reason, `Temporary(AnotherStore)`, set in one place for the Linux and
+  the macOS adapter (`t1_verdicts::read_answer_on_proven_absence`), so the unlock refuses with a case of its own
+  (`UnlockRefusal::AnotherKeyStore`) and can tell the user that the key store answering is not the one the
+  profile was set up with, keep the retry first and offer the restore from the seed; it is never key loss, retires no record and carries no tag, name or byte. A store with the mark and without the
+  witness stays `Temporary(Unclassified)` (row R-A), and a switch the two mark reads tell apart stays
+  `Temporary(Unclassified)`. The reason is read from the opening mark read: a read with no mark there takes no closing
+  read and adds no call, so a switch after that read to a store with the mark and without the item still reads
+  `AnotherStore`; both answers are temporary and retire and write nothing (section 2.7, The bus). *Tests:*
+  `a_read_of_a_proven_absence_is_key_loss_only_beside_the_witness`
+  (`crates/platform/src/keystore/t1_verdicts/tests.rs`);
+  `a_new_provider_keeps_the_record_and_reads_temporary_not_key_lost` and
+  `a_rebuilt_login_keyring_reads_another_store_and_keeps_the_record`
+  (`crates/platform/src/keystore/secret_service/daemon_tests.rs`);
+  `a_stale_copy_without_the_witness_reads_temporary_not_key_lost`
+  (`crates/platform/src/keystore/secret_service/daemon_tests/witness.rs`);
+  `an_absence_in_a_keychain_without_the_mark_of_the_name_is_another_store`
+  (`crates/platform/src/keystore/keychain/mac_tests.rs`, run on a Mac with a real login keychain that held no entry of
+  Pigeon Swarm, macOS 27.3, 2026-12-23);
+  `a_store_without_the_mark_of_the_profile_is_another_key_store`,
+  `every_temporary_reason_without_a_class_of_its_own_is_temporary` (the other reasons)
+  and `only_a_refusal_for_memory_gives_a_try_anyway_token` (`crates/sdk/src/profile/key_protection/class/tests.rs`);
+  `an_unlock_that_another_key_store_answered_is_its_own_refusal_and_changes_no_file`
+  (`crates/sdk/src/profile/tests/unlock_refusal.rs`).
+  A new provider inside one operation cannot mix the two stores: every call after the
   first goes to the owner of the first reply (section 2.7, The bus), and `create` refuses a store without the mark of the name.
   The same owner can still answer from a replaced backing database: `raw_output`, `remove` and `create` read the mark of
   the name at both ends of their calls (section 2.7, The bus, the mark window), so a switch to a database whose reply
@@ -1984,7 +2186,7 @@ Negative / accepted:
 
 ## 5. Follow-ups
 
-Open work, all not built yet: the macOS binding (reproduces the `macos-se` rows; milestone MMAC); the Windows TPM binding (endianness, PCP raw-secret support, the RSA signature vector with a key fixture, the profile ACL; milestone M4); the Linux TPM binding (against `swtpm`; the HMAC key template and an import of the 2.11 HMAC key where `swtpm` allows it; milestone M4); the web factor kinds (milestone M4); T1 on the macOS Keychain (milestone MMAC) and the Windows Credential Manager (milestone MPLAT), with the rules of 2.3 rule 5: no mock in release. The Swift toolchain on the macOS CI host (after D1). The closing work of the residuals is named in
+Open work, all not built yet: the macOS binding (reproduces the `macos-se` rows; a later platform release); the Windows TPM binding (endianness, PCP raw-secret support, the RSA signature vector with a key fixture, the profile ACL; milestone M4); the Linux TPM binding (against `swtpm`; the HMAC key template and an import of the 2.11 HMAC key where `swtpm` allows it; milestone M4); the web factor kinds (milestone M4); T1 on the macOS Keychain (the run of its unlock, lock and upgrade paths on a Mac, a later platform release) and the Windows Credential Manager (milestone MPLAT), with the rules of 2.3 rule 5: no mock in release. The Swift toolchain on the macOS CI host (after D1). The closing work of the residuals is named in
 their rows (2.3 rule 7 (b), 2.7, section 3).
 
 ## 6. References
@@ -2002,7 +2204,7 @@ their rows (2.3 rule 7 (b), 2.7, section 3).
 
 ## 7. Where the contract is stated
 
-Section 2 of this page holds the factor contract (2.1), the mechanisms per platform (2.2 and 2.4; the adapters are not built yet), the kinds, constructions and labels (2.8), the unlock modes (2.9), the port and the Linux T1 adapter (2.7), the crates (2.6), the locator file and the attempt list (2.10) and the T1 store rules (2.13). The labels are registered in ADR 0001 section 2.3.1 [A7] and the unlock labels in ADR 0002 section 2.6.1.
+Section 2 of this page holds the factor contract (2.1), the mechanisms per platform (2.2 and 2.4; the adapters are not built yet), the kinds, constructions and labels (2.8), the unlock modes (2.9), the port and the T1 adapters of Linux and macOS (2.7), the crates (2.6), the locator file and the attempt list (2.10) and the T1 store rules (2.13). The labels are registered in ADR 0001 section 2.3.1 [A7] and the unlock labels in ADR 0002 section 2.6.1.
 
 ## 8. Reproduce
 
@@ -2041,4 +2243,4 @@ The no-password mode is not offered where presence is unavailable (Linux: a TPM 
 
 **Linux T1 over `zbus`, plain session (residual accepted on 2026-11-04)**
 
-The Linux T1 adapter of `pigeon-platform` speaks the Secret Service protocol through `zbus` =6.2.1 directly, in a plain session, on a unix-socket bus whose peer uid is checked before the first byte; no `libdbus` and no store crate. Each bus call waits at most **2 s** and each port operation at most **10 s**, and no prompt is ever opened (section 2.7). The accepted residual is verbatim in ADR 0008 §2.3 rule 7 (b) and in the threat model, section 2.3.
+The Linux T1 adapter of `pigeon-platform` speaks the Secret Service protocol through `zbus` =6.9.0 directly, in a plain session, on a unix-socket bus whose peer uid is checked before the first byte; no `libdbus` and no store crate. Each bus call waits at most **2 s** and each port operation at most **10 s**, and no prompt is ever opened (section 2.7). The accepted residual is verbatim in ADR 0008 §2.3 rule 7 (b) and in the threat model, section 2.3.

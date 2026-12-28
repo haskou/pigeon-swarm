@@ -104,10 +104,10 @@ class Graph(unittest.TestCase):
     def dependants(self, crate):
         return [name for name, allowed in m.ALLOWED_EDGES.items() if crate in allowed]
 
-    def test_the_table_has_the_twenty_eight_crates_of_spec_2_1(self):
-        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12), `test-support` (section 9), `crypto-base`, `fsio`, `node-charter`, `store-charter`, `directory-charter`, `key-protection-charter`, `directory`, `secret-bus`, `sqlcipher`, `keys`, `crypto-primitives` and `key-protection` (section 3).
-        self.assertEqual(len(m.ALLOWED_EDGES), 28)
-        for crate in ("pigeon-crypto", "pigeon-platform", "pigeon-image", "pigeon-win32"):
+    def test_the_table_has_the_twenty_nine_crates_of_spec_2_1(self):
+        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `macos` (section 15), `new-device` (section 12), `test-support` (section 9), `crypto-base`, `fsio`, `node-charter`, `store-charter`, `directory-charter`, `key-protection-charter`, `directory`, `secret-bus`, `sqlcipher`, `keys`, `crypto-primitives` and `key-protection` (section 3).
+        self.assertEqual(len(m.ALLOWED_EDGES), 29)
+        for crate in ("pigeon-crypto", "pigeon-platform", "pigeon-image", "pigeon-win32", "pigeon-macos"):
             self.assertIn(crate, m.ALLOWED_EDGES)
 
     def test_the_graph_is_acyclic(self):
@@ -147,14 +147,14 @@ class Graph(unittest.TestCase):
         self.assertEqual(m.ALLOWED_EDGES["pigeon-proto"], [])
 
     def test_platform_names_only_its_leaves_so_crypto_to_platform_closes_no_cycle(self):
-        self.assertEqual(m.ALLOWED_EDGES["pigeon-platform"], (leaves := ["pigeon-win32", "pigeon-fsio", "pigeon-secret-bus", "pigeon-key-protection-charter"]))
+        self.assertEqual(m.ALLOWED_EDGES["pigeon-platform"], (leaves := ["pigeon-win32", "pigeon-macos", "pigeon-fsio", "pigeon-secret-bus", "pigeon-key-protection-charter"]))
         self.assertEqual(self.closure("pigeon-platform"), set(leaves))
         self.assertIn("pigeon-platform", m.ALLOWED_EDGES["pigeon-crypto"])
 
     def test_each_closed_crate_has_exactly_its_listed_edges_and_dependants(self):
         # ADR 0004 sections 3, 7 and 11: one row per crate whose edges and dependants are a closed set; the key adapter and
         # the primitive layer sit on the crypto base types and only `crypto` depends on them; the base sits only on `platform`.
-        for crate, edges, dependants in (("pigeon-image", [], ["pigeon-core"]), ("pigeon-win32", [], ["pigeon-platform"]),
+        for crate, edges, dependants in (("pigeon-image", [], ["pigeon-core"]), ("pigeon-win32", [], ["pigeon-platform"]), ("pigeon-macos", [], ["pigeon-platform"]),
                                          ("pigeon-node-charter", [], ["pigeon-crypto", "pigeon-node"]), ("pigeon-store-charter", [], ["pigeon-crypto", "pigeon-store"]),
                                          ("pigeon-directory-charter", [], ["pigeon-crypto", "pigeon-directory"]), ("pigeon-directory", ["pigeon-crypto", "pigeon-directory-charter"], ["pigeon-sdk"]), ("pigeon-fsio", [], ["pigeon-platform"]),
                                          ("pigeon-key-protection-charter", [], ["pigeon-platform", "pigeon-crypto", "pigeon-store", "pigeon-key-protection"]),
@@ -172,12 +172,13 @@ class Graph(unittest.TestCase):
         self.assertIn("pigeon-image", self.closure("pigeon-store"))
         self.assertIn("pigeon-image", self.closure("pigeon-sdk"))
 
-    def test_win32_is_a_leaf_that_only_platform_depends_on(self):
-        # ADR 0004 section 11: a closed leaf (the table case above); every other crate reaches it only through `platform`.
-        for crate in ("pigeon-proto", "pigeon-image", "pigeon-win32", "pigeon-net"):
-            self.assertNotIn("pigeon-win32", self.closure(crate), crate)
-        for crate in ("pigeon-crypto", "pigeon-store", "pigeon-libp2p-client", "pigeon-node"):
-            self.assertIn("pigeon-win32", self.closure(crate), crate)
+    def test_the_unsafe_leaves_are_leaves_that_only_platform_depends_on(self):
+        # ADR 0004 sections 11 and 15: closed leaves (the table case above); every other crate reaches them only through `platform`.
+        for leaf in m.UNSAFE_LEAVES:
+            for crate in ("pigeon-proto", "pigeon-image", "pigeon-net", *m.UNSAFE_LEAVES):
+                self.assertNotIn(leaf, self.closure(crate), (leaf, crate))
+            for crate in ("pigeon-crypto", "pigeon-store", "pigeon-libp2p-client", "pigeon-node"):
+                self.assertIn(leaf, self.closure(crate), (leaf, crate))
 
     def test_new_device_names_no_store_and_no_platform_and_only_sdk_names_it(self):
         # ADR 0004 section 12: no edge to `store` or `platform`, no `store` in its closure, one edge in (from `sdk`).
@@ -266,22 +267,20 @@ class Tables(unittest.TestCase):
             self.assertIsInstance(feature, str)
 
     def test_the_test_support_crate_is_a_leaf_that_only_dev_rows_name(self):
-        # ADR 0004 section 9: no product edge names it, it names no member, ten members take it as a dev edge with no feature.
+        # ADR 0004 section 9: no product edge names it, it names no member, eleven members take it as a dev edge with no feature.
         self.assertEqual(m.ALLOWED_EDGES.get("pigeon-test-support"), [])
         self.assertEqual([c for c, allowed in m.ALLOWED_EDGES.items() if "pigeon-test-support" in allowed], [])
         rows = sorted((c, f) for c, d, f in m.DEV_ONLY_EDGES if d == "pigeon-test-support")
-        self.assertEqual(rows, [(f"pigeon-{c}", "") for c in ("cli", "crypto", "directory", "fsio", "key-protection", "libp2p-client", "platform", "sdk", "sqlcipher", "store")])
-
-    def test_the_closed_windows_sys_list_is_sorted_and_free_of_duplicates(self):
-        self.assertEqual(m.WIN32_SYS_FEATURES, sorted(set(m.WIN32_SYS_FEATURES)))
+        self.assertEqual(rows, [(f"pigeon-{c}", "") for c in ("cli", "client", "crypto", "directory", "fsio", "key-protection", "libp2p-client", "platform", "sdk", "sqlcipher", "store")])
 
     def test_the_rename_list_has_no_duplicate(self):
         self.assertEqual(len(m.CRYPTO_ALLOWED_RENAMES), len(set(m.CRYPTO_ALLOWED_RENAMES)))
 
     def test_the_vendored_table_is_well_formed(self):
         for row in m.VENDORED_PACKAGES:
+            self.assertRegex(row["sums"], "^[0-9a-f]{64}$")
             paths = []
-            for line in row["files"].strip().splitlines():
+            for line in (Path(m.__file__).parents[2] / row["directory"] / "SHA256SUMS").read_text().splitlines():
                 digest, separator, path = line.partition("  ")
                 self.assertEqual((len(digest), separator), (64, "  "), line)
                 int(digest, 16)
@@ -297,13 +296,14 @@ class Tables(unittest.TestCase):
 
 
 class Vendored(Fresh):
-    """The reviewed copy of a registry crate (the yamux row): every file pinned, nothing else accepted."""
+    """The reviewed copy of a registry crate (the yamux row): `SHA256SUMS` pins every file and the row pins `SHA256SUMS`."""
 
     def tree(self, files):
         for name, text in files.items():
             self.write(f"vendor/crate/{name}", text)
-        listing = "\n".join(f"{hashlib.sha256(text.encode()).hexdigest()}  {name}" for name, text in sorted(files.items()))
-        return {"name": "crate", "version": "1.0.0", "directory": "vendor/crate", "files": listing}
+        listing = "".join(f"{hashlib.sha256(text.encode()).hexdigest()}  {name}\n" for name, text in sorted(files.items()))
+        self.write("vendor/crate/SHA256SUMS", listing)
+        return {"name": "crate", "version": "1.0.0", "directory": "vendor/crate", "sums": hashlib.sha256(listing.encode()).hexdigest()}
 
     def metadata(self, version="1.0.0", folder="vendor/crate", source=None):
         return {"packages": [{"name": "crate", "version": version, "source": source, "manifest_path": str(self.root / folder / "Cargo.toml")}]}
@@ -327,6 +327,31 @@ class Vendored(Fresh):
         problems = self.problems(row, self.metadata())
         self.assertEqual(len(problems), 2, problems)  # the new digest and the missing old one
         self.assertTrue(all("src/lib.rs" in line for line in problems))
+
+    def test_a_changed_line_of_the_list_is_a_problem_also_when_it_fits_the_tree(self):
+        row = self.tree(self.FILES)
+        self.tree({**self.FILES, "src/lib.rs": "// lib!\n"})  # the file and its line change together, the row does not
+        problems = self.problems(row, self.metadata())
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("SHA256SUMS has the sha256", problems[0])
+
+    def test_a_changed_digest_in_the_row_is_a_problem(self):
+        problems = self.problems({**self.tree(self.FILES), "sums": "0" * 64}, self.metadata())
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("not the reviewed 000", problems[0])
+
+    def test_only_the_list_at_the_root_of_the_copy_is_left_out_of_the_tree(self):
+        row = self.tree(self.FILES)
+        for name in ("src/SHA256SUMS", "x  SHA256SUMS"):
+            path = self.write(f"vendor/crate/{name}", "")
+            self.assertEqual(len(self.problems(row, self.metadata())), 1, name)
+            path.unlink()
+
+    def test_a_copy_without_its_list_is_an_error(self):
+        row = self.tree(self.FILES)
+        (self.root / "vendor/crate/SHA256SUMS").unlink()
+        with self.assertRaises(m.Bad):
+            self.problems(row, self.metadata())
 
     def test_a_file_that_is_not_listed_is_a_problem(self):
         row = self.tree(self.FILES)

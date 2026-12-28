@@ -13,7 +13,7 @@ use pigeon_crypto::identity_records::device_list::DeviceStatus;
 
 use super::revoked_keys::floor_implied::Story;
 use super::{Disk, fixture::device, held};
-use crate::test_signing::{live, tombstone};
+use crate::test_support::signing::{live, tombstone};
 
 #[test]
 fn a_floor_learned_from_a_stale_list_survives_a_restart_and_revives_no_compacted_key() {

@@ -19,14 +19,13 @@ use libp2p::{
     Multiaddr, PeerId, StreamProtocol, Swarm, SwarmBuilder,
     core::{Endpoint, transport::PortUse, upgrade::ReadyUpgrade},
     futures::StreamExt as _,
-    noise,
     swarm::{
         ConnectionDenied, ConnectionHandler, ConnectionHandlerEvent, ConnectionId, FromSwarm,
         NetworkBehaviour, SubstreamProtocol, SwarmEvent, THandler, THandlerInEvent,
         THandlerOutEvent, ToSwarm,
         handler::{ConnectionEvent, ProtocolSupport},
     },
-    tcp, yamux,
+    tcp, tls, yamux,
 };
 use pigeon_crypto::node_pow::{PowDifficulty, verify_node_proof};
 use pigeon_node::{
@@ -170,7 +169,7 @@ fn gated(key: &FastKey) -> Swarm<NodeProofGate<Recorder>> {
         .with_tokio()
         .with_tcp(
             tcp::Config::default(),
-            noise::Config::new,
+            tls::Config::new,
             yamux::Config::default,
         )
         .unwrap()

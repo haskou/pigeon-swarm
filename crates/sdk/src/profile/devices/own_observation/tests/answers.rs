@@ -123,7 +123,7 @@ fn a_notice_raised_before_a_restart_is_the_first_event_of_the_next_unlock() {
     let raised = scene.pending_through_the_api();
 
     let scene = scene.restart();
-    let mut events = scene.profile.own_device_events().unwrap();
+    let mut events = scene.profile.own_device_events().unwrap().unwrap();
 
     match events.try_next() {
         Some(OwnDeviceEvent::PendingOwnDeviceListNotices { notices }) => {
@@ -141,7 +141,7 @@ fn an_unlock_with_nothing_pending_reports_nothing() {
     scene.baseline();
 
     let scene = scene.restart();
-    let mut events = scene.profile.own_device_events().unwrap();
+    let mut events = scene.profile.own_device_events().unwrap().unwrap();
 
     assert!(events.try_next().is_none());
 }
@@ -150,8 +150,8 @@ fn an_unlock_with_nothing_pending_reports_nothing() {
 fn the_event_stream_is_handed_out_once() {
     let scene = Scene::new();
 
-    assert!(scene.profile.own_device_events().is_some());
-    assert!(scene.profile.own_device_events().is_none());
+    assert!(scene.profile.own_device_events().unwrap().is_some());
+    assert!(scene.profile.own_device_events().unwrap().is_none());
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn an_answered_change_is_not_reported_again_at_the_next_unlock() {
         .unwrap();
 
     let scene = scene.restart();
-    let mut events = scene.profile.own_device_events().unwrap();
+    let mut events = scene.profile.own_device_events().unwrap().unwrap();
 
     assert!(events.try_next().is_none());
 }

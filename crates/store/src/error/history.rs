@@ -33,4 +33,8 @@ pub enum HistoryError {
     /// A page read asked for no row, or for more rows than a page holds.
     #[error("the history page size is out of range")]
     PageSizeOutOfRange,
+    /// The conversation holds no message at the place that was named: it was
+    /// deleted, or it is a message of another conversation. Nothing was written.
+    #[error("the conversation holds no message at this place")]
+    MessageUnknown,
 }

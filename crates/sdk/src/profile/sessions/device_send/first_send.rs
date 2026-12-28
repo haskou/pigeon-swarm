@@ -19,12 +19,11 @@ use std::sync::Arc;
 
 use pigeon_core::{account::Account, outbound::OutboundConversation};
 use pigeon_crypto::{
-    account::AccountId,
     clock::Clock,
     device::DeviceId,
     error::{CryptoError, DirectoryError},
     identity_records::{device_list::RemoteDevice, fetched::FetchedDeviceList},
-    session::{peer::SessionPeer, record::SessionRecordAddress},
+    session::record::SessionRecordAddress,
 };
 
 use super::{Stored, commit::pin_holder, confirmation::fetched_once, resolve::Resolved};
@@ -33,7 +32,10 @@ use crate::{
     directory::{DirectoryClient, OwnAccount},
     error::SdkError,
     port::DirectoryNode,
-    profile::{Profile, directory::stored_contacts::ReadContact},
+    profile::{
+        Profile,
+        directory::stored_contacts::{NoContact, ReadContact},
+    },
 };
 
 mod contact_fetch;
@@ -110,8 +112,8 @@ impl Profile {
             .holder_of(device_id)
             .ok_or(DirectoryError::DeviceNotActive)?;
         pin_holder(learned.chosen, remote)?;
-        let peer = SessionPeer::new(read.contact.identity_doc_crypto().keys(), &remote)?;
-        match self.stored_session(account, &peer, clock)? {
+        let keys = read.contact.identity_doc_crypto().keys();
+        match self.stored_session(account, keys, &remote, clock)? {
             // No row: the resolution that follows fetches the records itself.
             Stored::Absent => Ok((read, None)),
             Stored::Ready(conversation) => {
@@ -140,7 +142,8 @@ impl Profile {
     /// this open: fetches its `DeviceList` once and returns the contact as
     /// stored after it; a device already fetched costs nothing. The list is
     /// kept in `learned` so no second fetch is asked; a list that gives the id
-    /// of the chosen key to another key is refused (`DeviceNotActive`).
+    /// of the chosen key to another key is refused (`DeviceNotActive`), and so is a contact
+    /// deleted during the fetch (`ProfileNotAContact`).
     async fn list_of_the_first_send<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
@@ -158,10 +161,11 @@ impl Profile {
         let peer = read.contact.account_id_crypto();
         let own = OwnAccount::of_profile(self);
         let list = fetched_once(learned.fetched, directory, peer, &own).await?;
-        let stored = self.accept_answers_into_basis(
+        let stored = self.accept_answers_after_wait(
             Source::Resolved,
             peer,
             &[(read.contact.identity_doc_bytes(), list.bytes())],
+            NoContact::Deleted,
         )?;
         let holder = stored
             .contact
@@ -173,18 +177,17 @@ impl Profile {
         Ok(stored)
     }
 
-    /// Marks the one fetch of the own list that a refused sibling message may
-    /// trigger in this open and says whether this is the first time (spec
-    /// section 3.10.4 point 4). Call it before the request.
-    pub(crate) fn try_first_own_list_fetch(&self) -> bool {
-        self.lists_fetched.try_first_own_fetch()
+    /// Whether the one fetch of the own list that a refused sibling message may
+    /// trigger in this open is still to be made or to end (spec section 3.10.4
+    /// point 4).
+    pub(crate) fn own_list_fetch_is_left(&self) -> bool {
+        self.lists_fetched.own_fetch_is_left()
     }
 
-    /// Marks the one fetch of the list of `account` that a message of one of its
-    /// devices may trigger in this open, and says whether this is the first time
-    /// (ADR 0002 section 2.10, R7 receive side). Call it before the request.
-    pub(crate) fn try_first_receive_list_fetch(&self, account: &AccountId) -> bool {
-        self.lists_fetched.try_first_receive_fetch(account)
+    /// The one fetch of the own list ended: with an answer, or with none in its
+    /// time. One that its caller only stopped waiting for did not end.
+    pub(crate) fn own_list_fetch_ended(&self) {
+        self.lists_fetched.own_fetch_ended();
     }
 
     /// Records, for a test that has no node to serve a list, that a verified list

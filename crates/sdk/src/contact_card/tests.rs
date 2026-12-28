@@ -5,11 +5,14 @@
 use multiaddr::Multiaddr;
 
 use super::*;
-use crate::test_network::fixed_peer_id;
+use crate::test_network::{fixed_peer_id, host_length_of_the_longest_address};
+
+mod text;
 
 fn account() -> AccountId {
     let seed =
-        crate::test_seed::from_provisioning(pigeon_crypto::mothers::provisioning_a()).unwrap();
+        crate::test_support::seed::from_provisioning(pigeon_crypto::mothers::provisioning_a())
+            .unwrap();
     *pigeon_core::account::seed_account_keys(&seed)
         .unwrap()
         .account_id()
@@ -225,24 +228,25 @@ fn refusal_text_never_holds_the_input() {
     }
 }
 
-#[test]
-fn a_card_of_1062_bytes_is_read_and_1063_is_refused() {
-    // Four addresses of 255 bytes: a dns name pads the multiaddr to the bound.
+/// The card of four nodes whose addresses are 255 bytes each, the largest a card can be.
+fn card_of_the_longest_addresses() -> ContactCard {
     let mut addresses = Vec::new();
     for index in 0..4_u8 {
-        let tail = format!("/p2p/{}", fixed_peer_id(index));
-        // The dns name is the one free length: take the one that makes the
-        // binary address exactly 255 bytes (the length prefix of the name is a
-        // varint, so the binary size does not grow by one per character).
-        let text = (1_usize..250)
-            .map(|length| format!("/dns/{}{index}/tcp/4001{tail}", "a".repeat(length)))
-            .find(|text| binary(text).len() == MAX_ADDRESS_BYTES)
-            .expect("a name length that makes a 255-byte address");
+        let id = fixed_peer_id(index);
+        // The digit of the node is the last character of its host.
+        let filler = "a".repeat(host_length_of_the_longest_address(id) - 1);
+        let text = format!("/dns/{filler}{index}/tcp/4001/p2p/{id}");
+        assert_eq!(binary(&text).len(), MAX_ADDRESS_BYTES);
         addresses.push(text);
     }
-    let card = ContactCard::new_crypto(&account(), &addresses).unwrap();
+    ContactCard::new_crypto(&account(), &addresses).unwrap()
+}
+
+#[test]
+fn a_card_of_1062_bytes_is_read_and_1063_is_refused() {
+    let card = card_of_the_longest_addresses();
     let encoded = card.encode();
-    // The spec literal (ADR 0021 section 2.7): four addresses of 255 bytes, each
+    // The spec literal (ADR 0021 section 2.12.1): four addresses of 255 bytes, each
     // with its two-byte length, after the 34 fixed bytes.
     assert_eq!(encoded.len(), 1062);
     assert_eq!(ContactCard::decode(&encoded).unwrap(), card);
@@ -340,4 +344,54 @@ fn random_bytes_never_panic_the_card_decoder() {
 fn an_address_that_is_not_a_node_address_names_no_custodian() {
     assert_eq!(CardNodes::peer_id_bytes("not an address"), None);
     assert_eq!(CardNodes::peer_id_bytes("/ip4/127.0.0.1/tcp/4001"), None);
+}
+
+#[test]
+fn a_card_the_recipient_issued_has_its_nodes_after_the_first_as_intro_nodes_and_the_one_node_when_alone()
+ {
+    let one = [address(1)];
+    let one: Vec<&str> = one.iter().map(String::as_str).collect();
+    let roles = CardNodes::of(&one).unwrap();
+    assert_eq!(roles.intro, one.as_slice());
+
+    let two = [address(1), address(2), address(3)];
+    let two: Vec<&str> = two.iter().map(String::as_str).collect();
+    let roles = CardNodes::of(&two).unwrap();
+    assert_eq!(roles.intro, &two[1..]);
+
+    assert!(matches!(CardNodes::of(&[]), Err(SdkError::NoNodeAddress)));
+}
+
+#[test]
+fn the_nodes_of_a_made_target_are_all_intro_nodes() {
+    let addresses = [address(1), address(2)];
+    let addresses: Vec<&str> = addresses.iter().map(String::as_str).collect();
+    let roles = CardNodes::intro_only(&addresses).unwrap();
+    assert_eq!(roles.intro, addresses.as_slice());
+
+    assert!(matches!(
+        CardNodes::intro_only(&[]),
+        Err(SdkError::NoNodeAddress)
+    ));
+}
+
+#[test]
+fn a_waiting_copy_starts_at_its_custodian_and_goes_on_in_card_order() {
+    let addresses = [address(1), address(2), address(3)];
+    let addresses: Vec<&str> = addresses.iter().map(String::as_str).collect();
+    let nodes = CardNodes::intro_only(&addresses).unwrap();
+    let id_of = |address: &str| CardNodes::peer_id_bytes(address).unwrap();
+    let elsewhere = id_of(&address(4));
+
+    for (custodian, order) in [
+        (Some(id_of(addresses[1])), [1, 0, 2]),
+        (Some(id_of(addresses[0])), [0, 1, 2]),
+        (Some(elsewhere), [0, 1, 2]),
+        (None, [0, 1, 2]),
+    ] {
+        assert_eq!(
+            nodes.starting_at(custodian.as_deref()),
+            order.map(|index| addresses[index])
+        );
+    }
 }

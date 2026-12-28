@@ -1,0 +1,10 @@
+error[E0624]: method `card` is private
+ --> tests/ui/fail/messaging_target_lends_no_card.rs:8:12
+  |
+8 |     target.card().clone()
+  |            ^^^^ private method
+  |
+ ::: src/messaging_target.rs
+  |
+  |     pub(crate) const fn card(&self) -> &ContactCard {
+  |     ----------------------------------------------- private method defined here

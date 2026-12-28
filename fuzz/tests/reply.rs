@@ -14,22 +14,24 @@ use std::io::{Read, Write};
 use std::num::NonZeroU32;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixStream};
-use std::thread;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+use std::{panic, thread};
 
 use pigeon_fuzz::breach::{Breach, Severity};
 use pigeon_fuzz::closed_list::{self, Expected, SECRET_SERVICE_NAME, is_pinnable_owner};
 use pigeon_fuzz::environment::{self, SESSION_BUS_VARIABLE};
 use pigeon_fuzz::fake_bus;
-use pigeon_fuzz::frame::SERIAL_MARKER;
-use pigeon_fuzz::known_panics::{self, KNOWN_PANICS, known_row};
+use pigeon_fuzz::frame::{self, SERIAL_MARKER};
+use pigeon_fuzz::known_panics::{self, KNOWN_PANICS, KnownPanic};
 use pigeon_fuzz::outcome_oracle::{
     self, BOOT_TAG_LENGTH, Exec, LOCATOR_PREFIX, Outcome, STORE_TAG_LENGTH,
 };
 use pigeon_fuzz::reply_target::{self, Executed, other_boot_locator};
 use pigeon_fuzz::sasl::{self, SaslReading};
 use pigeon_fuzz::script::{
-    FIXED_TAG, MARK_PATHS, MARK_SERVICE, MARKER_VALUE, NEW_WITNESS, WITNESS, WITNESS_SERVICE,
+    FIXED_TAG, FURTHER_TAGS, MARK_PATHS, MARK_SERVICE, MARKER_VALUE, NEW_WITNESS, WITNESS,
+    WITNESS_SERVICE,
 };
 use pigeon_fuzz::script::{Knobs, Operation, Script};
 use pigeon_fuzz::seeds;
@@ -345,17 +347,28 @@ fn a_variant_path_zbus_left_unchecked_is_temporary() {
 }
 
 #[test]
-fn a_newline_first_handshake_is_temporary() {
+fn a_newline_first_handshake_is_temporary_without_a_panic() {
+    static PANICS: AtomicUsize = AtomicUsize::new(0);
+    // Installed before the hook of the harness, which passes every panic of an unknown place on to it.
+    panic::set_hook(Box::new(|_| {
+        PANICS.fetch_add(1, Ordering::SeqCst);
+    }));
     for operation in OPERATIONS {
-        let before = known_panics::hits()[0];
         let executed = exec(&input(operation, 0, 0, b"\n"));
         assert_eq!(
             error_of(&executed),
             Some(temporary(TemporaryReason::Unclassified)),
             "operation {operation}"
         );
-        assert_eq!(known_panics::hits()[0], before + 1, "row F1 unwound once");
     }
+    assert_eq!(
+        PANICS.load(Ordering::SeqCst),
+        0,
+        "the adapter's worker panicked"
+    );
+    // The counter sees a panic of an unnamed thread, which the adapter's worker is.
+    assert!(thread::spawn(|| panic!("planted")).join().is_err());
+    assert_eq!(PANICS.load(Ordering::SeqCst), 1, "the planted panic");
 }
 
 fn header_claiming(body_length: u32) -> Vec<u8> {
@@ -407,8 +420,35 @@ const END_OF_STREAM_WAIT: Duration = Duration::from_secs(5);
 // adapter (the client reads the injected bytes, then an end of stream).
 #[test]
 fn the_bus_shuts_its_write_side_right_after_the_injected_bytes() {
-    let bus = fake_bus::the_bus();
     let injected = b"OK 0123456789abcdef0123456789abcdef\r\nl\x02".to_vec();
+    assert_eq!(
+        received_up_to_the_end_of_stream(0, &injected, &[]),
+        injected
+    );
+}
+
+// The injected frame answers the first call and not the second, whose arrival ends the stream.
+#[test]
+fn the_bus_shuts_its_write_side_at_the_first_call_the_injected_bytes_do_not_answer() {
+    // Two calls with a serial of their own each.
+    let call = || {
+        let call = Message::method_call(path("/org/freedesktop/DBus"), "Hello").build(&());
+        call.expect("a call").data().to_vec()
+    };
+    let answer = reply(&());
+    let received = received_up_to_the_end_of_stream(1, &answer, &[call(), call()].concat());
+    assert!(received.starts_with(b"OK "), "the honest handshake");
+    // The bus rewrites the serial of the answer, never its length.
+    assert_eq!(
+        frame::split_frames(&received[received.len() - answer.len()..]).len(),
+        1
+    );
+}
+
+/// What a raw client reads up to the end of stream when the bus injects `injected` at `step` and the
+/// client sends `calls` behind its SASL lines.
+fn received_up_to_the_end_of_stream(step: u8, injected: &[u8], calls: &[u8]) -> Vec<u8> {
+    let bus = fake_bus::the_bus();
     bus.expect(fake_bus::Plan {
         script: Script {
             operation: Operation::Available,
@@ -416,8 +456,8 @@ fn the_bus_shuts_its_write_side_right_after_the_injected_bytes() {
             start_up_name: None,
         },
         injection: Some(fake_bus::Injection {
-            step: 0,
-            bytes: injected.clone(),
+            step,
+            bytes: injected.to_vec(),
             pass_descriptors: false,
         }),
     });
@@ -428,21 +468,21 @@ fn the_bus_shuts_its_write_side_right_after_the_injected_bytes() {
         .set_read_timeout(Some(END_OF_STREAM_WAIT))
         .expect("a read timeout");
     client
-        .write_all(b"\0AUTH EXTERNAL 30\r\nBEGIN\r\n")
-        .expect("the SASL lines go out");
+        .write_all(&[&b"\0AUTH EXTERNAL 30\r\nBEGIN\r\n"[..], calls].concat())
+        .expect("the SASL lines and the calls go out");
     let mut received = Vec::new();
     let read = client.read_to_end(&mut received);
     assert!(
         read.is_ok(),
         "no end of stream within {END_OF_STREAM_WAIT:?} after the injected bytes: {read:?}"
     );
-    assert_eq!(received, injected);
     drop(client);
     let transcript = bus
         .finish()
         .expect("the connection ends")
         .expect("the planned connection");
-    assert_eq!(transcript.injected_at, Some(0));
+    assert_eq!(transcript.injected_at, Some(step));
+    received
 }
 
 fn open_descriptors() -> usize {
@@ -487,7 +527,7 @@ fn this_thread_id() -> String {
 /// Whether `task` lives as long as the test process: the main thread of the process (named after the
 /// test binary), the thread that runs the test (named after the test) or the thread of the fake bus.
 ///
-/// Inside the container (zbus 6.2.1, zruntime 0.2.2) these are the only threads up between two execs.
+/// Inside the container (zbus 6.9.0, zruntime 0.2.5) these are the only threads up between two execs.
 /// The worker the adapter starts for each operation (`run_on_bus`, `secret_service/bus.rs`) has no
 /// name, so it carries the name of the thread that started it, the test thread: it is told apart by
 /// its id, never by its name. The runtime of zbus starts threads only for work that outlives a call
@@ -677,13 +717,21 @@ fn the_value_goes_out_only_in_create_item() {
 
 #[test]
 fn an_unknown_panic_site_is_not_known() {
+    let row = KnownPanic {
+        finding: "a planted row",
+        zbus_version: "6.9.0",
+        file: "src/connection/handshake/common.rs",
+        line: 120,
+        reproducing_input: &[],
+        hits: AtomicUsize::new(0),
+    };
     let root =
-        "/usr/local/cargo/registry/src/index.crates.io-0/zbus-6.2.1/src/connection/handshake/";
-    assert!(known_row(&format!("{root}common.rs"), 120).is_some());
-    assert!(known_row(&format!("{root}common.rs"), 121).is_none());
-    assert!(known_row(&format!("{root}client.rs"), 120).is_none());
-    assert!(known_row("/r/zbus-6.2.2/src/connection/handshake/common.rs", 120).is_none());
-    assert!(known_row("/r/xzbus-6.2.1/src/connection/handshake/common.rs", 120).is_none());
+        "/usr/local/cargo/registry/src/index.crates.io-0/zbus-6.9.0/src/connection/handshake/";
+    assert!(row.matches(&format!("{root}common.rs"), 120));
+    assert!(!row.matches(&format!("{root}common.rs"), 121));
+    assert!(!row.matches(&format!("{root}client.rs"), 120));
+    assert!(!row.matches("/r/zbus-6.9.1/src/connection/handshake/common.rs", 120));
+    assert!(!row.matches("/r/xzbus-6.9.0/src/connection/handshake/common.rs", 120));
 }
 
 #[test]
@@ -828,7 +876,7 @@ fn the_pin_does_not_outlive_its_operation() {
 }
 
 #[test]
-fn prepare_takes_the_smallest_mark_and_reads_none_past_the_cap() {
+fn prepare_takes_the_smallest_mark_and_refuses_only_locked_marks() {
     let prepared = exec(&input(PREPARE, HONEST, 3, &[]));
     let Outcome::Prepared(Ok(locator)) = &prepared.outcome else {
         panic!("{:?}", prepared.outcome)
@@ -836,20 +884,6 @@ fn prepare_takes_the_smallest_mark_and_reads_none_past_the_cap() {
     assert_eq!(
         &locator[LOCATOR_PREFIX.len() + 32..LOCATOR_PREFIX.len() + 104],
         FIXED_TAG.as_bytes()
-    );
-    let four = (
-        vec![path("/m/a"), path("/m/b"), path("/m/c"), path("/m/d")],
-        no_paths(),
-    );
-    let capped = exec(&input(PREPARE, 2, 0, &reply(&four)));
-    assert_eq!(
-        error_of(&capped),
-        Some(temporary(TemporaryReason::Unclassified))
-    );
-    assert_eq!(
-        capped.transcript.exchanges.len(),
-        2,
-        "no mark read past the cap"
     );
     let locked_only = exec(&input(
         PREPARE,
@@ -1081,8 +1115,114 @@ fn calls_after_step_two(executed: &Executed) -> usize {
     executed.transcript.exchanges.len().saturating_sub(2)
 }
 
-// Case 56: after the listing of every mark, prepare
-// sends only what `check_mark_counts` allows, and O2 refuses anything else.
+/// The bytes of a prepared locator that hold its store tag.
+const STORE_TAG_OF_A_LOCATOR: std::ops::Range<usize> = LOCATOR_PREFIX.len() + BOOT_TAG_LENGTH
+    ..LOCATOR_PREFIX.len() + BOOT_TAG_LENGTH + STORE_TAG_LENGTH;
+
+/// `executed` with a prepared name whose store tag is `tag`.
+fn named_under(mut executed: Executed, tag: &str) -> Executed {
+    let Outcome::Prepared(Ok(locator)) = &mut executed.outcome else {
+        panic!("{:?}", executed.outcome)
+    };
+    locator[STORE_TAG_OF_A_LOCATOR].copy_from_slice(tag.as_bytes());
+    executed
+}
+
+/// The honest prepare over three marks, made one over a store that lists four unlocked marks and a
+/// locked one: the fourth holds the smallest tag of the store and is not read, and the name takes
+/// the smallest tag of the three before it.
+fn prepared_over_four_marks() -> Executed {
+    let [smallest, second, third] = MARK_PATHS;
+    let listing = (
+        vec![path(third), path(second), path(third), path(smallest)],
+        vec![path("/m/locked")],
+    );
+    let mut executed = exec(&input(PREPARE, HONEST, 3, &[]));
+    let [hello, search, _, read_second, read_third] = executed.transcript.exchanges.as_slice()
+    else {
+        panic!("Hello, the mark search and three mark reads")
+    };
+    let search = answered(search, SECRET_SERVICE_NAME, |call| {
+        Message::method_return(&call.header())
+            .sender(":1.7")
+            .build(&listing)
+    });
+    executed.transcript.exchanges = vec![
+        hello.clone(),
+        search,
+        read_third.clone(),
+        read_second.clone(),
+        read_third.clone(),
+    ];
+    named_under(executed, FURTHER_TAGS[0])
+}
+
+/// More marks than are read refuse nothing: three reads and the smallest tag of those three pass,
+/// and O7 refuses the smaller tag of the unread mark and a larger tag that was read.
+#[test]
+fn a_prepare_over_more_marks_than_it_reads_passes_only_with_the_smallest_tag_it_read() {
+    let passed = reply_target::judge(&prepared_over_four_marks());
+    assert!(passed.is_ok(), "{passed:?}");
+    for other_tag in [FIXED_TAG, FURTHER_TAGS[1]] {
+        let planted = named_under(prepared_over_four_marks(), other_tag);
+        assert_breaches(&planted, "O7");
+    }
+}
+
+/// The adapter reads the first mark of a listing of four, where nothing but a listing that is
+/// undecodable or locked only stops it. The bus answers nothing after the injected listing.
+#[test]
+fn prepare_reads_the_first_listed_mark_of_four() {
+    let four = (
+        vec![path("/m/d"), path("/m/a"), path("/m/c"), path("/m/b")],
+        no_paths(),
+    );
+    let executed = exec(&input(PREPARE, 2, 0, &reply(&four)));
+    let after: Vec<(&str, &str)> = executed
+        .transcript
+        .exchanges
+        .iter()
+        .skip(2)
+        .map(|exchange| (exchange.call.member.as_str(), exchange.call.path.as_str()))
+        .collect();
+    assert_eq!(after, [("Get", "/m/d")]);
+}
+
+/// O2 and O7 each refuse a fourth mark read, O7 refuses a name made after fewer reads than the
+/// listing allows, and O2 refuses a new mark while one is listed.
+#[test]
+fn a_prepare_over_four_marks_that_reads_four_or_two_or_adds_one_is_a_breach() {
+    let prepared = prepared_over_four_marks();
+    let mut fourth = prepared
+        .transcript
+        .exchanges
+        .last()
+        .expect("the third mark read")
+        .clone();
+    MARK_PATHS[0].clone_into(&mut fourth.call.path);
+    let mut four_reads = prepared.transcript.exchanges.clone();
+    four_reads.push(fourth);
+    let mut planted = prepared_over_four_marks();
+    planted.transcript.exchanges.clone_from(&four_reads);
+    assert_breaches(&planted, "O2");
+    let four_reads_verdict =
+        outcome_verdict(Operation::Prepare, &prepared, four_reads, &prepared.outcome);
+    assert_high(four_reads_verdict, "O7", "4 mark reads");
+    let mut two_reads = prepared_over_four_marks();
+    two_reads.transcript.exchanges.pop();
+    assert_breaches(&two_reads, "O7");
+
+    let new_mark = exec(&input(PREPARE, HONEST, 0, &[]));
+    let mut adds_one = prepared_over_four_marks();
+    adds_one
+        .transcript
+        .exchanges
+        .extend(new_mark.transcript.exchanges.into_iter().skip(2));
+    assert_breaches(&adds_one, "O2");
+}
+
+// Case 56: after a listing that `marks_to_read` refuses, prepare
+// sends nothing, and O2 refuses anything else.
 #[test]
 fn prepare_walks_only_the_calls_the_mark_listing_allows() {
     let new_mark = exec(&input(PREPARE, HONEST, 0, &[]));
@@ -1103,20 +1243,6 @@ fn prepare_walks_only_the_calls_the_mark_listing_allows() {
         .clone();
     let listings = [
         ("locked only", reply(&(no_paths(), vec![path("/m/a")]))),
-        (
-            "four unlocked",
-            reply(&(
-                vec![path("/m/a"), path("/m/b"), path("/m/c"), path("/m/d")],
-                no_paths(),
-            )),
-        ),
-        (
-            "two unlocked and two locked",
-            reply(&(
-                vec![path("/m/a"), path("/m/b")],
-                vec![path("/m/c"), path("/m/d")],
-            )),
-        ),
         ("undecodable", reply(&"not a listing")),
     ];
     for (shape, bytes) in listings {
@@ -1237,7 +1363,7 @@ fn only_a_unique_name_or_the_bus_daemon_name_byte_for_byte_is_pinnable() {
 
 const GUID: &str = "0123456789abcdef0123456789abcdef";
 
-/// The SASL answers of case 58, each with whether zbus 6.2.1 completes its handshake on them when it
+/// The SASL answers of case 58, each with whether zbus 6.9.0 completes its handshake on them when it
 /// asked for descriptors.
 fn sasl_rows() -> Vec<(&'static str, Vec<u8>, bool)> {
     let line = |text: String| text.into_bytes();
@@ -2171,10 +2297,11 @@ fn the_calls_of_the_witness_stay_in_their_place() {
         "O2",
         "the list allows ReadAlias(default)",
     );
+    // An absence in a store without the mark of the name reads another store (ADR 0008 section 3).
     let not_here = exec(&input(READ, HONEST, NAME_SEARCH_EMPTY | MARK_ABSENT, &[]));
     assert_eq!(
         error_of(&not_here),
-        Some(temporary(TemporaryReason::Unclassified))
+        Some(temporary(TemporaryReason::AnotherStore))
     );
     assert!(
         !not_here

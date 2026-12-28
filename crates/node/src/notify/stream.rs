@@ -12,6 +12,9 @@
 //! proof is checked and while a write is pending: a byte that answers no frame
 //! ends the stream (`NodeFrames`). Every other way out drops the stream at once;
 //! only a refused status is followed by a close. No id, key or proof is logged.
+//!
+//! On a connection that named a network, a refused status waits for the floor of
+//! the refusals (ADR 0038 section 2.3).
 
 use std::{
     future::Future,
@@ -34,17 +37,56 @@ use super::{
     hub::{Admitted, NoCapacity},
     serving::NotifyServing,
 };
-use crate::connection_gate::SourceKeys;
+use crate::{
+    connection_gate::SourceKeys,
+    networks::{Answered, Floor, Routed, Settled},
+};
+
+/// What serves the streams of a connection.
+pub(crate) enum Served {
+    /// The service of the public network.
+    Public(NotifyServing),
+    /// For a connection that named a network: the service of a set, which the file of
+    /// the network decides when a member may be asking.
+    Routed(Routed<NotifyServing>),
+}
 
 /// Serves `stream` to its end. The stream and its share of the connection are
-/// dropped when this returns.
-pub(crate) async fn serve(serving: NotifyServing, mut stream: NotifyStream, source: SourceKeys) {
+/// dropped when this returns. A stream of a member ends as soon as the device is no
+/// longer one of a member, and at once when the file could not say whether it is.
+pub(crate) async fn serve(served: Served, stream: NotifyStream, source: SourceKeys) {
+    let route = match served {
+        Served::Public(serving) => return exchange(serving, None, stream, source).await,
+        Served::Routed(route) => route,
+    };
+    let Some(candidate) = route.candidate() else {
+        let floor = route.floor();
+        return exchange(route.refusing().clone(), Some(floor), stream, source).await;
+    };
+    let settled = tokio::task::spawn_blocking(move || route.settle()).await;
+    match settled {
+        Ok(Settled::Answers(serving, None)) => tokio::select! {
+            () = exchange(serving, None, stream, source) => {}
+            () = candidate.gone() => {}
+        },
+        Ok(Settled::Answers(serving, floor)) => exchange(serving, floor, stream, source).await,
+        Ok(Settled::Unread(_)) | Err(_) => {}
+    }
+}
+
+async fn exchange(
+    serving: NotifyServing,
+    floor: Option<Floor>,
+    mut stream: NotifyStream,
+    source: SourceKeys,
+) {
     let kind = stream.kind();
     let (reader, writer) = stream.stream_mut().split();
     let _ = Exchange {
         serving,
         kind,
         source,
+        floor,
         reader,
         writer,
     }
@@ -58,6 +100,9 @@ struct Exchange<R, W> {
     serving: NotifyServing,
     kind: NotifyKind,
     source: SourceKeys,
+    /// The earliest moment of a refusal; `None` on a connection in the public
+    /// network.
+    floor: Option<Floor>,
     reader: R,
     writer: W,
 }
@@ -66,8 +111,16 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Exchange<R, W> {
     async fn run(mut self) -> Option<()> {
         let nonce = self.write_nonce().await?;
         let subscribe = self.read_subscribe().await?;
+        let arrival = tokio::time::Instant::now();
         let mut frames = NodeFrames::new(FrameLimits::protocol(), Instant::now());
         let (status, admitted) = self.decide(&mut frames, subscribe, nonce).await?;
+        let answer = Answered::when(status == SubscribeStatus::Accepted);
+        if let Some(leaves_at) = self
+            .floor
+            .and_then(|floor| floor.leaves_at(arrival, answer))
+        {
+            self.wait_until(&mut frames, leaves_at).await?;
+        }
         self.write_status(&mut frames, status).await?;
         if let Some(admitted) = admitted {
             self.frames(&mut frames, &admitted).await
@@ -142,6 +195,22 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Exchange<R, W> {
                 biased;
                 byte = read_byte(&mut self.reader) => answer(frames, byte)?,
                 joined = &mut job => return joined.ok(),
+            }
+        }
+    }
+
+    /// Waits for `moment` and reads the client half meanwhile: a byte before the
+    /// status ends the stream here too.
+    async fn wait_until(
+        &mut self,
+        frames: &mut NodeFrames,
+        moment: tokio::time::Instant,
+    ) -> Option<()> {
+        loop {
+            tokio::select! {
+                biased;
+                byte = read_byte(&mut self.reader) => answer(frames, byte)?,
+                () = sleep_until(moment) => return Some(()),
             }
         }
     }

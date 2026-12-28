@@ -39,12 +39,13 @@ fn the_signed_message_is_1873_bytes_domain_account_and_the_first_1817_bytes() {
     let identity = identity();
     let bytes = bundle_bytes(&identity);
     let bundle = parse(&bytes);
-    let message = crate::identity_records::linking_bundle::verified::signed_message(
+    let fields = crate::identity_records::linking_bundle::verified::signed_fields(
         &identity.temporary_id(),
         bundle.fields(),
     );
+    let message = [LINKING_BUNDLE_DOMAIN.as_bytes(), &fields].concat();
     assert_eq!(message.len(), 1873);
-    assert_eq!(&message[..24], LINKING_BUNDLE_DOMAIN);
+    assert_eq!(&message[..24], b"pigeon.linking-bundle.v1");
     assert_eq!(&message[24..56], identity.temporary_id().as_bytes());
     assert_eq!(&message[56..], &bytes[..1817]);
 }
@@ -93,7 +94,7 @@ fn a_prekey_signature_by_a_foreign_key_is_refused() {
 fn a_bundle_signed_under_another_domain_is_refused() {
     let identity = identity();
     let fields = fields_of(&identity);
-    let mut other = INTRO_READ_DOMAIN.to_vec();
+    let mut other = INTRO_READ_DOMAIN.as_bytes().to_vec();
     other.extend_from_slice(identity.temporary_id().as_bytes());
     other.extend_from_slice(&fields.signed_part());
     let mut forged = fields.clone();
@@ -108,7 +109,7 @@ fn a_bundle_signed_under_another_domain_is_refused() {
 fn a_bundle_signed_without_the_account_in_the_message_is_refused() {
     let identity = identity();
     let fields = fields_of(&identity);
-    let mut bare = LINKING_BUNDLE_DOMAIN.to_vec();
+    let mut bare = LINKING_BUNDLE_DOMAIN.as_bytes().to_vec();
     bare.extend_from_slice(&fields.signed_part());
     let mut forged = fields.clone();
     forged.bundle_signature = sign_bytes(identity.test_signer(), &bare);

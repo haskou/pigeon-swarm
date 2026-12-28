@@ -4,9 +4,11 @@
 //! revocation is the intended change of its operation, and the keep takes it
 //! only with the revocation witness that the spent authorization makes: a keep
 //! without it, or with a list whose signer recorded another change, is refused
-//! and writes nothing.
+//! and writes nothing. The removal of this device drops its waiting messages in
+//! the same transaction, so a fault in the drop rolls the removal back too.
 
 use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
+use pigeon_core::outbox::state::{CopyKind, DeliveryState, DropReason};
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     error::RecordError,
@@ -14,13 +16,18 @@ use pigeon_crypto::{
         DeviceSet, DeviceStatus,
         observation::{notice::OwnDeviceNoticeKind, observed_set::ObservedKeyState},
     },
+    mothers,
 };
+use pigeon_store::{error::StoreError, outbox::UnsentText};
 
-use super::{Scene, device, new_key};
+use super::{super::rotation_join::drop_fault, Scene, device, new_key};
 use crate::{
     error::{RecordCause, SdkError},
     linking::OfferedListing,
     own_list::RevocationWitness,
+    profile::{CopyRoute, QueueCopy},
+    test_network::sdk_network,
+    test_profile_net::Peer,
 };
 
 /// A profile that kept version 2 of its account: this device and a sibling. The
@@ -329,4 +336,94 @@ fn the_list_the_revocation_keep_stores_revokes_the_key_of_the_witness() {
         kept.device_list_crypto().devices().status(&sibling),
         Some(DeviceStatus::Revoked(_))
     ));
+}
+
+/// The removal of this device and the drop of what waits to be sent are one transaction: when the
+/// drop fails, the device has not learned that it was removed, and the next check learns both.
+#[test]
+fn a_fault_in_the_drop_rolls_the_removal_back_and_the_next_check_learns_and_drops() {
+    let (scene, _sibling, mut devices) = with_a_sibling();
+    let profile = &scene.profile;
+    let sibling = profile
+        .published_records_crypto(&scene.account_id())
+        .unwrap()
+        .unwrap()
+        .device_list_crypto()
+        .active_device(device(2))
+        .unwrap();
+    let copy = QueueCopy::fresh(CopyRoute::Mailbox {
+        network: b"public".to_vec(),
+    });
+    let now = profile.outbox_now().unwrap();
+    profile
+        .queue_copy_for_tests(&sibling, &copy, &[7; 100], now)
+        .unwrap();
+    devices.revoke(&scene.own_key()).unwrap();
+    let list = scene.list(3, &devices);
+    let before = Scene::every_record(profile);
+
+    let fault = drop_fault::set(|| Err(StoreError::BackendFault(None)));
+    let failed = scene.receive(&list);
+    drop(fault);
+
+    assert!(matches!(failed, Err(SdkError::Store(_))), "got {failed:?}");
+    assert!(
+        Scene::every_record(profile) == before,
+        "neither the removal nor the drop is stored"
+    );
+    assert!(profile.refuse_sending_when_removed().is_ok());
+    assert_eq!(
+        profile.copy_state(&copy.id).unwrap(),
+        Some(DeliveryState::Queued(CopyKind::Control))
+    );
+
+    scene.receive(&list).unwrap();
+
+    assert!(matches!(
+        profile.refuse_sending_when_removed(),
+        Err(SdkError::OwnDeviceRemoved)
+    ));
+    assert_eq!(
+        profile.copy_state(&copy.id).unwrap(),
+        Some(DeliveryState::Dropped(DropReason::OwnDeviceRemovedQueued))
+    );
+}
+
+/// The wipe of a removed device ends the copies and leaves the unsent texts: they are the words of
+/// the person, no copy of them is on its way, and the person still reads them. No new one is taken.
+#[test]
+fn a_removed_device_keeps_its_unsent_texts_and_takes_no_new_one() {
+    let scene = Scene::new();
+    let profile = &scene.profile;
+    let peer = Peer::new(mothers::provisioning_b());
+    let (doc, list) = (
+        peer.identity_doc(),
+        peer.device_list(1, &peer.first_devices()),
+    );
+    let account = peer.account_id();
+    profile
+        .add_contact_from_answers(&account, &[(doc.as_slice(), list.as_slice())])
+        .unwrap();
+    let network = sdk_network(b"public");
+    let row = profile
+        .store_unsent(&account, &network, b"still mine", None)
+        .unwrap();
+
+    scene.remove_this_device();
+
+    let read = profile.unsent_texts(&account).unwrap();
+    assert_eq!(read.unreadable, 0);
+    let rows: Vec<_> = read.texts.iter().map(UnsentText::id).collect();
+    assert_eq!(rows, [row]);
+    let before = Scene::every_record(profile);
+    for replaces in [None, Some(&row)] {
+        let refused = profile.store_unsent(&account, &network, b"one more", replaces);
+        assert!(
+            matches!(refused, Err(SdkError::OwnDeviceRemoved)),
+            "{refused:?}"
+        );
+    }
+    assert!(Scene::every_record(profile) == before, "nothing is written");
+    profile.delete_unsent(&row).unwrap();
+    assert!(profile.unsent_texts(&account).unwrap().texts.is_empty());
 }

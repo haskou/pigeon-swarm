@@ -5,7 +5,7 @@
 //! `counterexamples` share. The faults come from the tests, as rules of a
 //! `FaultPlan`.
 
-use crate::support::faulty::{FaultPlan, Op};
+use crate::support::faulty::{FaultPlan, Faulty, Op};
 use crate::support::ids::{lower_devices, lower_key, sdk_account, sdk_device, sdk_key};
 use crate::support::only_node::OnlyNode;
 use pigeon_core::account::Account;
@@ -18,9 +18,9 @@ use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::RecordKind as WireRecordKind;
 use pigeon_sdk::{
-    AccountId, DeviceIdentity, OwnDeviceState, Profile, PublishRequest, ReconcileError, Reconciled,
-    RecordKind, RevocationError, Revoked, VerifiedIdentityDoc, directory::DirectoryClient,
-    own_recheck::check_own_device_list, port::DirectoryConnector,
+    AccountId, DeviceIdentity, OwnDeviceState, OwnExitError, Profile, PublishRequest,
+    ReconcileError, Reconciled, RecordKind, RevocationError, Revoked, VerifiedIdentityDoc,
+    directory::DirectoryClient, own_recheck::check_own_device_list, port::DirectoryConnector,
 };
 
 use super::{NETWORK, device, new_key};
@@ -37,7 +37,7 @@ pub(super) async fn directory_of(
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
     DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
             .await
             .unwrap(),
     )
@@ -171,6 +171,7 @@ impl Scene {
             &profile,
             &crate::support::connector(),
             &OnlyNode,
+            &pigeon_sdk::NetworkId::public(),
             std::slice::from_ref(&address),
             &account_id,
             doc.keys(),
@@ -276,10 +277,22 @@ impl Scene {
         key: &DeviceAuthPublicKey,
         plan: &FaultPlan,
     ) -> Result<Revoked, RevocationError> {
-        let mut directory = through(&self.address, plan).await;
+        let connector = Faulty::new(support::connector(), plan.clone());
+        let nodes = support::public_node(&self.address);
         self.profile
-            .publish_device_revocation(self.authorization(), &mut directory, &sdk_key(key))
+            .revoke_device_in_networks(self.authorization(), &connector, &nodes, &sdk_key(key))
             .await
+            .map(|reach| reach.revoked)
+    }
+
+    /// `A` revokes its own key through the fault in force.
+    pub(super) async fn revoke_own_key(&self, plan: &FaultPlan) -> Result<Revoked, OwnExitError> {
+        let connector = Faulty::new(support::connector(), plan.clone());
+        let nodes = support::public_node(&self.address);
+        self.profile
+            .revoke_own_key_in_networks(self.authorization(), &connector, &nodes)
+            .await
+            .map(|reach| reach.revoked)
     }
 
     /// `A` reconciles behind a fresh authorization through the fault in force.

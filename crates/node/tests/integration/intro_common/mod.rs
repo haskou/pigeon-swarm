@@ -29,9 +29,10 @@ use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
-        ChallengePurpose, ConfirmIntro, IntroBlobName, IntroBlobNames, IntroQueueKey, IntroTicket,
-        PutIntro, ReadIntro, ReserveIntro, intro_confirm_signed_bytes,
+        ChallengePurpose, ConfirmIntro, INTRO_CONFIRM_DOMAIN, IntroBlobName, IntroBlobNames,
+        IntroQueueKey, IntroTicket, PutIntro, ReadIntro, ReserveIntro,
         limits::{ACCOUNT_ID_BYTES, SIGNATURE_BYTES},
+        node_bound_confirm_fields,
     },
 };
 
@@ -247,7 +248,7 @@ impl Harness {
         names: &IntroBlobNames,
     ) -> ConfirmIntro {
         let nonce = self.read_challenge(reader, account, device);
-        let signed = intro_confirm_signed_bytes(
+        let signed = node_bound_confirm_fields(
             &self.node_peer.to_bytes(),
             &queue_key(account, device),
             &nonce,
@@ -258,7 +259,10 @@ impl Harness {
             account_id: [account; ACCOUNT_ID_BYTES],
             device_id: device,
             names: names.clone(),
-            auth_proof: *key.sign_for_tests(&signed).unwrap().as_bytes(),
+            auth_proof: *key
+                .sign_for_tests(INTRO_CONFIRM_DOMAIN, &signed)
+                .unwrap()
+                .as_bytes(),
             challenge_nonce: nonce,
         }
     }

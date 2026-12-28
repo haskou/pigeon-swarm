@@ -113,6 +113,19 @@ fn the_test_cost_derivation_is_argon2id_at_the_test_tuple() {
     assert_eq!(at_three_passes.expose(), &unhex::<32>(AT_T3));
 }
 
+/// The self-test output is vector A of ADR 0002 section 2.9.1 at 1 MiB, made
+/// with `argon2-cffi` and OpenSSL. This module is in no nextest group, so the
+/// test also shows that the small derivation does not ask the group check.
+#[test]
+fn the_known_answer_is_vector_a_at_one_mebibyte() {
+    assert_eq!(
+        known_answer(),
+        Some(unhex::<32>(
+            "00a25649dddfe222ccc5e274c6e01824376754449f71182d45084a020f3b5e19"
+        ))
+    );
+}
+
 /// A refused reservation is an error, not an abort (section 2.4 step 3,
 /// `try_reserve_exact`).
 #[test]

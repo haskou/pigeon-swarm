@@ -50,7 +50,7 @@ async fn new_device_publishing(address: &str) -> NewDevice {
     let identity = TemporaryIdentity::generate(&SystemClock).unwrap();
     let bundle = sign_linking_bundle(&identity, support::now_ms()).unwrap();
     let mut node = crate::support::connector()
-        .connect_linking(address)
+        .connect_linking(&pigeon_sdk::NetworkId::public(), address)
         .await
         .unwrap();
     node.publish_linking_bundle(&bundle).await.unwrap();
@@ -293,7 +293,7 @@ async fn a_typed_check_code_of_another_device_is_refused_and_nothing_is_put() {
         Some(LinkingError::CheckCodeMismatch)
     ));
     let mut node = crate::support::connector()
-        .connect_linking(&address)
+        .connect_linking(&pigeon_sdk::NetworkId::public(), &address)
         .await
         .unwrap();
     assert_eq!(
@@ -325,7 +325,7 @@ async fn the_same_code_cannot_be_provisioned_twice() {
     let refused = linking.offer(&crate::support::connector(), &new.code).await;
     assert_eq!(refused.err(), Some(LinkingError::AlreadyProvisioned));
     let mut node = crate::support::connector()
-        .connect_linking(&address)
+        .connect_linking(&pigeon_sdk::NetworkId::public(), &address)
         .await
         .unwrap();
     assert_eq!(
@@ -388,7 +388,7 @@ async fn a_node_that_refuses_the_ticket_leaves_no_state_and_the_code_usable() {
         .unwrap();
     // The invitation is withdrawn between the offer and the send.
     let mut owner = crate::support::connector()
-        .connect_linking(&address)
+        .connect_linking(&pigeon_sdk::NetworkId::public(), &address)
         .await
         .unwrap();
     owner.close_linking(&new.identity).await.unwrap();

@@ -38,16 +38,14 @@ impl Profile {
     /// password confirmation of spec section 3.2, spent on every path.
     ///
     /// # Errors
-    /// `SendError::OwnProfileUnreadable`, `ExistingDevice::send`'s; nothing is
-    /// sent.
+    /// `SendError::OwnProfileUnreadable`, `SendError::NoMailboxNode` (this open reads no
+    /// mailbox node: the inbox was not opened), `ExistingDevice::send`'s; nothing is sent.
     pub async fn send_linking<N: LinkingNode>(
         &self,
         offer: ConfirmedOffer<N>,
         authorization: UserAuthorization,
     ) -> Result<ProvisioningReceipt, SendError> {
-        let account = self
-            .device_account()
-            .map_err(|_| device_unreadable(SdkError::SeedUnreadable))?;
+        let account = self.unsealed_account().map_err(device_unreadable)?;
         let records = self
             .published_records_crypto(self.account_id())
             .map_err(device_unreadable)?
@@ -99,7 +97,13 @@ impl Profile {
             // gone at load is a local fault, never a mailbox to leave out.
             let mailbox = load_own_mailbox_or_fault(self, &network)
                 .map_err(|error| device_unreadable(SdkError::Store(StoreCause(error))))?;
-            grants.push(CarriedGrant::new(sender, mailbox.write_grant()));
+            // A mailbox that names no node cannot be carried: the new device could not
+            // reach it, and the grants it hands on name it.
+            let node = self
+                .own_grant_node(&mailbox)
+                .map_err(device_unreadable)?
+                .ok_or(SendError::NoMailboxNode)?;
+            grants.push(CarriedGrant::new(sender, mailbox.write_grant(node)));
         }
         Ok(grants)
     }

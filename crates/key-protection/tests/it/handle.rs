@@ -8,6 +8,7 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
+use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_crypto::{
     device_auth::DeviceAuthKey,
     prekey_batch::generate_one_time_prekeys,
@@ -23,6 +24,8 @@ use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_store::{
     database::Database,
     error::{MailboxError, StoreError},
+    network_end::{NetworkEnd, WhenRevocationWaits, end_network_in},
+    own_mailboxes::is_resting,
     received_grants::{GrantOutcome, SenderDeviceAddress},
 };
 
@@ -73,6 +76,9 @@ fn grant_for(mailbox_id: MailboxId, version: u64) -> ReceivedWriteGrant {
     record.extend_from_slice(mailbox_id.as_bytes());
     record.extend_from_slice(&[0x5a; 32]);
     record.extend_from_slice(&version.to_be_bytes());
+    let node = b"node of the grantor";
+    record.push(u8::try_from(node.len()).unwrap());
+    record.extend_from_slice(node);
     WriteGrant::parse(&record).unwrap()
 }
 
@@ -312,7 +318,12 @@ fn a_stored_grant_loads_back_for_its_sender_and_not_under_another_root_key() {
     );
 
     let outcome = key
-        .store_received_grant(profile.database(), &sender(), &grant_for(mailbox_id, 3))
+        .store_received_grant(
+            profile.database(),
+            &sender(),
+            &grant_for(mailbox_id, 3),
+            &|_, _| false,
+        )
         .unwrap();
 
     assert_eq!(outcome, GrantOutcome::Stored);
@@ -338,7 +349,12 @@ fn store_received_grant_in_stores_inside_the_transaction_of_the_caller() {
     let mailbox_id = a_mailbox_id(&profile);
 
     let failed = profile.database().transaction(|transaction| {
-        key.store_received_grant_in(transaction, &sender(), &grant_for(mailbox_id, 2))?;
+        key.store_received_grant_in(
+            transaction,
+            &sender(),
+            &grant_for(mailbox_id, 2),
+            &|_, _| false,
+        )?;
         Err::<(), _>(StoreError::StorageMissingOrPresent)
     });
     assert!(failed.is_err());
@@ -352,7 +368,12 @@ fn store_received_grant_in_stores_inside_the_transaction_of_the_caller() {
     let outcome = profile
         .database()
         .transaction(|transaction| {
-            key.store_received_grant_in(transaction, &sender(), &grant_for(mailbox_id, 2))
+            key.store_received_grant_in(
+                transaction,
+                &sender(),
+                &grant_for(mailbox_id, 2),
+                &|_, _| false,
+            )
         })
         .unwrap();
     assert_eq!(outcome, GrantOutcome::Stored);
@@ -511,6 +532,85 @@ fn a_rotation_of_a_mailbox_that_moved_is_refused() {
         stale,
         Err(StoreError::Mailbox(MailboxError::OwnMailboxChanged))
     ));
+}
+
+/// Ends the use of the network of these tests on the device of `profile`.
+fn end_network(profile: &Profile) {
+    let ended = profile.database().transaction(|transaction| {
+        end_network_in(
+            transaction,
+            &OutboxSettings::default(),
+            &network(),
+            WhenRevocationWaits::Refuse,
+            1_700_000_000,
+        )
+    });
+    assert!(matches!(ended, Ok(NetworkEnd::Ended(_))));
+}
+
+#[test]
+fn a_new_use_wakes_the_same_mailbox_with_a_new_write_key_and_runs_its_closure_in_the_transaction() {
+    let profile = profile();
+    let key = &profile.opened.key;
+    let mailbox = key
+        .create_mailbox(profile.database(), &network(), &clock())
+        .unwrap();
+    end_network(&profile);
+    assert!(matches!(
+        key.create_mailbox(profile.database(), &network(), &clock()),
+        Err(StoreError::Mailbox(MailboxError::NetworkNotInUse))
+    ));
+
+    let woken = key.wake_mailbox_with::<StoreError>(
+        profile.database(),
+        &network(),
+        &clock(),
+        |transaction| {
+            transaction
+                .put_if_absent("wake.marker", b"in the same transaction")
+                .map(drop)
+        },
+    );
+
+    assert_eq!(woken, Ok(Some(2)));
+    let loaded = key
+        .load_mailbox(profile.database(), &network())
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded.mailbox_id(), mailbox.mailbox_id());
+    assert_eq!(loaded.registration_version(), 2);
+    assert_ne!(
+        loaded.write_key().public_key().unwrap(),
+        mailbox.write_key().public_key().unwrap()
+    );
+    assert!(profile.database().get("wake.marker").unwrap().is_some());
+
+    // Nothing rests any more, so the closure does not run.
+    let again = key.wake_mailbox_with(profile.database(), &network(), &clock(), |_| {
+        Err(StoreError::StorageMissingOrPresent)
+    });
+    assert_eq!(again, Ok(None));
+}
+
+#[test]
+fn a_failing_closure_leaves_the_mailbox_at_rest() {
+    let profile = profile();
+    let key = &profile.opened.key;
+    key.create_mailbox(profile.database(), &network(), &clock())
+        .unwrap();
+    end_network(&profile);
+
+    let failed = key.wake_mailbox_with(profile.database(), &network(), &clock(), |_| {
+        Err(StoreError::StorageMissingOrPresent)
+    });
+
+    assert_eq!(failed, Err(StoreError::StorageMissingOrPresent));
+    assert!(is_resting(profile.database(), &network()).unwrap());
+    assert!(
+        key.load_mailbox(profile.database(), &network())
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

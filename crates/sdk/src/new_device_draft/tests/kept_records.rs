@@ -28,7 +28,7 @@ use crate::{
     profile::Profile,
 };
 
-use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
+use crate::test_support::seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
 /// A seed of an account other than the one the tests link.
 fn other_seed() -> Seed {

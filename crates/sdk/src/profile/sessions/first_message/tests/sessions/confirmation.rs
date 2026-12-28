@@ -10,7 +10,6 @@
 //! device, and her directory (`alice.served`) is the node he fetches from.
 
 use crate::identifiers::DeviceId as SdkDeviceId;
-use crate::identifiers::NetworkId as SdkNetworkId;
 use crate::size_class::SizeClass as SdkSizeClass;
 use std::{
     cell::{Cell, RefCell},
@@ -40,7 +39,7 @@ pub(super) fn alices_list(alice: &Party, version: u64, devices: &DeviceSet) -> V
     let identity = alice.account.identity().unwrap();
     let identity_pq = alice.account.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    test_signing::device_list(&signer, version, devices).unwrap()
+    signing::device_list(&signer, version, devices).unwrap()
 }
 
 /// Alice's list at `version` with her key revoked, and a new device holding her
@@ -79,6 +78,7 @@ pub(super) async fn send_through<N: DirectoryNode>(
     to: &Party,
     plaintext: &[u8],
 ) -> Result<Vec<u8>, SdkError> {
+    from.holds_the_contact(to);
     let handle = from.profile.device_account().unwrap();
     from.profile
         .seal_for_device(
@@ -88,7 +88,7 @@ pub(super) async fn send_through<N: DirectoryNode>(
             SdkDeviceId::from_crypto(to.account.device_id()),
             plaintext,
             crate::test_network::SENT_MS,
-            &SdkNetworkId::from_proto(public()),
+            &from.profile.use_for_tests(b"public"),
             SdkSizeClass::MailboxPut,
             clock(),
             None,

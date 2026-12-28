@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
 # The listen check of the e2e flows: one function, sourced by
-# harness/run.sh and by the standalone run.sh of F01, F08a and F09, so a flow
+# harness/run.sh and by the standalone runners of F01 and F08a (solo.sh) and of F09 (run.sh), so a flow
 # run on its own checks the same thing as the harness run. It talks to Docker,
 # which is why it is not in checks.sh (docker-free, covered by selftest.sh).
 # The caller defines `log`, `pass`, `fail` and sources checks.sh first

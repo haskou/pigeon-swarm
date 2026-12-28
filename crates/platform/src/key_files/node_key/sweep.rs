@@ -22,7 +22,7 @@ use rustix::{fs::Dir, io::Errno};
 
 use super::{NodeKeyFile, PROOF_FILE_NAME};
 use crate::data_dir::DataDirError;
-use crate::key_files::temporaries::{NUMBERED_MARK, numbered_path};
+use crate::key_files::temporaries::{NUMBERED_MARK, entry_name, numbered_path};
 use crate::key_files::temporary_path;
 
 /// The temporary that `entry` is, as a path in `directory`, rebuilt from the
@@ -76,13 +76,6 @@ pub(crate) fn sweep_node_key_temporaries(
         }
     }
     first_failure.map_or(Ok(()), Err)
-}
-
-/// The file name of `temporary`, for the error.
-fn entry_name(temporary: &Path) -> String {
-    temporary
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]

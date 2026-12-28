@@ -7,6 +7,7 @@ use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
+    identity_pq::IdentityPqPublicKey,
     identity_records::{
         device_list::{VerifiedDeviceList, reload::StoredRevocations},
         identity_doc::VerifiedIdentityDoc,
@@ -45,17 +46,11 @@ impl StoredContact {
         record: &ContactRecord,
     ) -> Result<Self, SdkError> {
         let identity_pq = record.identity_pq().clone();
-        let identity_doc = VerifiedIdentityDoc::verify(
-            record.identity_doc().bytes(),
-            account_id,
-            Some(&identity_pq),
-            None,
-        )?;
+        let identity_doc =
+            Self::verified_identity_doc(account_id, &identity_pq, record.identity_doc())?;
         let newest =
             VerifiedDeviceList::verify(record.device_list().bytes(), identity_doc.keys(), None)?;
-        if identity_doc.version() != record.identity_doc().version()
-            || newest.version() != record.device_list().version()
-        {
+        if newest.version() != record.device_list().version() {
             return Err(StoreError::Contact(ContactError::ContactMalformed).into());
         }
         let device_list = revoked::reload(newest, record.reload_state())?;
@@ -66,7 +61,31 @@ impl StoredContact {
             identity_doc_bytes: record.identity_doc().bytes().to_vec(),
             device_list,
             device_list_bytes: record.device_list().bytes().to_vec(),
+            username: record.username().cloned(),
         })
+    }
+
+    /// The identity document `stored` of the contact `account_id`, verified
+    /// again: both signatures, the account and the pinned key `identity_pq`.
+    /// Every read of a stored identity document goes through here, also one
+    /// that needs no device list.
+    ///
+    /// # Errors
+    ///
+    /// [`SdkError::PeerRecord`] when the document does not verify;
+    /// [`SdkError::Store`] with `ContactMalformed` when the stored version is
+    /// not the version of the document.
+    pub(crate) fn verified_identity_doc(
+        account_id: &AccountId,
+        identity_pq: &IdentityPqPublicKey,
+        stored: &SignedRecord,
+    ) -> Result<VerifiedIdentityDoc, SdkError> {
+        let document =
+            VerifiedIdentityDoc::verify(stored.bytes(), account_id, Some(identity_pq), None)?;
+        if document.version() != stored.version() {
+            return Err(StoreError::Contact(ContactError::ContactMalformed).into());
+        }
+        Ok(document)
     }
 
     /// What the store keeps for this contact: the versions of the verified
@@ -106,7 +125,8 @@ impl StoredContact {
             SignedRecord::new(self.identity_doc.version(), self.identity_doc_bytes.clone())?,
             SignedRecord::new(self.device_list.version(), self.device_list_bytes.clone())?,
         )
-        .with_reload_state(state)?;
+        .with_reload_state(state)?
+        .with_username(self.username.clone());
         revoked::ensure_rebuilds(&self.device_list, newest, record.reload_state())?;
         Ok(record)
     }
@@ -135,5 +155,13 @@ impl StoredContact {
     /// set alone does not show them.
     pub(crate) fn floor_revoked_since(&self, held: &Self) -> Vec<(DeviceId, DeviceAuthPublicKey)> {
         revoked::dropped_live(&held.device_list, &self.device_list)
+    }
+
+    /// How many device keys this contact's joined list holds live (active,
+    /// standby or pinned) that `held`, the contact this one replaces, holds in
+    /// no state: the devices the contact added since (ADR 0011 section 2.6,
+    /// merge list, point 6.6).
+    pub(crate) fn devices_added_since(&self, held: &Self) -> u32 {
+        revoked::newly_listed(&held.device_list, &self.device_list)
     }
 }

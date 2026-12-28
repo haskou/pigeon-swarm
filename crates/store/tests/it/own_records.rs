@@ -20,4 +20,4 @@ mod versions;
 
 // The own-device notice records (ADR 0027) share this binary's real
 // profile database and its nextest group.
-mod own_device_notices;
+pub(crate) mod own_device_notices;

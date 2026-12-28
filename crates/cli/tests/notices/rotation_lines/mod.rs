@@ -36,10 +36,7 @@ use pigeon_crypto::{
     log_forms::{self, Watched},
 };
 use pigeon_platform::clock::SystemClock;
-use pigeon_sdk::{
-    DeviceFingerprint, Messenger, NetworkId, NodeRoles, Profile, directory::DirectoryClient,
-    port::DirectoryConnector,
-};
+use pigeon_sdk::{DeviceFingerprint, Messenger, NetworkId, NetworkNodes, NodeRoles, Profile};
 
 use crate::{
     kdf_slots::exclusive_memory_lock,
@@ -227,18 +224,14 @@ fn remove_at_the_node(fixture: &Fixture, profile: &Path) {
     let _slot = exclusive_memory_lock();
     let device = reopen(profile, PASSWORD.as_bytes());
     let authorization = device.authorize(PASSWORD.as_bytes()).unwrap();
-    runtime().block_on(async {
-        let mut directory = DirectoryClient::new(
-            crate::notice_support::connector()
-                .connect_directory(&fixture.address)
-                .await
-                .unwrap(),
-        );
-        device
-            .publish_own_key_revocation(authorization, &mut directory)
-            .await
-            .unwrap();
-    });
+    let connector = crate::notice_support::connector();
+    let nodes = [NetworkNodes::new(
+        NetworkId::public(),
+        vec![fixture.address.clone()],
+    )];
+    runtime()
+        .block_on(device.revoke_own_key_in_networks(authorization, &connector, &nodes))
+        .unwrap();
 }
 
 /// The lines of `stdout` that tell of a rotation.

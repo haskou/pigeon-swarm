@@ -14,21 +14,18 @@ use super::{
     AFTER_EVERY_DEADLINE, SEED_B,
     driver::{DEADLINE, TEST_TICK, registered},
     due_scene,
-    queue::Queue,
     scene::{Scene, two_node_roles},
 };
 
 #[tokio::test]
 async fn the_rotation_due_at_the_open_ends_before_the_work_starts() {
     let scene = due_scene();
-    let queue = Queue::default().logging_into(scene.mesh.clone());
 
     let seen_by_the_work = scene
         .messenger()
         .run_with_rotation(
             &SdkNetworkId::from_proto(scene.network.clone()),
             &two_node_roles(),
-            &queue,
             Duration::from_hours(1),
             async { (scene.mesh.registered_versions(), scene.due_rounds()) },
         )
@@ -46,14 +43,12 @@ async fn the_rotation_due_at_the_open_ends_before_the_work_starts() {
 async fn the_rotation_runs_every_tick_beside_the_work_and_stops_when_it_ends() {
     let mut scene = Scene::new(b"public", &[(SEED_B, 1)]);
     scene.revoke_a_sibling();
-    let queue = Queue::default().logging_into(scene.mesh.clone());
 
     let reached = scene
         .messenger()
         .run_with_rotation(
             &SdkNetworkId::from_proto(scene.network.clone()),
             &two_node_roles(),
-            &queue,
             TEST_TICK,
             async {
                 scene.advance(AFTER_EVERY_DEADLINE);
@@ -77,14 +72,12 @@ async fn the_rotation_runs_every_tick_beside_the_work_and_stops_when_it_ends() {
 async fn a_failed_run_at_the_open_does_not_stop_the_work() {
     let mut scene = due_scene();
     scene.remove_this_device();
-    let queue = Queue::default().logging_into(scene.mesh.clone());
 
     let returned = scene
         .messenger()
         .run_with_rotation(
             &SdkNetworkId::from_proto(scene.network.clone()),
             &two_node_roles(),
-            &queue,
             Duration::from_hours(1),
             async { "what the work returned" },
         )

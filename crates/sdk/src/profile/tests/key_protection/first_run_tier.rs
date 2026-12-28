@@ -157,7 +157,7 @@ fn a_recovered_profile_is_t1() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
-    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
     let device_id = DeviceId::new(2).unwrap();
 
     let recovered = with_key_store(&store, || {
@@ -296,7 +296,7 @@ fn a_record_that_fails_on_the_disk_gives_no_t2_under_the_choice() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
-    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
 
     let failed = with_key_store(&store, || {
         Profile::open_in(
@@ -325,7 +325,7 @@ fn a_t1_key_file_write_refused_before_it_writes_lets_the_choice_give_t2() {
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
     let files = Forwarding(OneWriteFails::new(Failure::ListLostAfterTheRecord));
-    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
 
     let refused = create_over(&store, &path, &files).err().unwrap();
     let chosen = with_key_store(&store, || {
@@ -354,7 +354,7 @@ fn once_the_t1_key_file_write_began_the_choice_gives_no_fallback() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
-    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
 
     let failed = with_key_store(&store, || {
         Profile::open_in(
@@ -383,7 +383,7 @@ fn a_failed_t1_key_file_write_gives_no_t2_key_file_under_the_choice() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
-    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
 
     let failed = with_key_store(&store, || {
         Profile::open_in(

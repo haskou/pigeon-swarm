@@ -14,7 +14,9 @@ command line (3.5 or later, for ML-DSA-87) on the host:
        name key        = SHA-256("pigeon.handle-name-key.v1" || u8 len(name) || name)
   3. Records. Each frozen record (signed once by the Rust signer; both signatures are randomized, so
      they are frozen, not recomputed) is parsed with the layout of spec 3.6.4, its fields compared
-     with the rows, its signed bytes rebuilt, its AccountId recomputed from the two carried keys
+     with the rows, its signed bytes rebuilt, its index key computed for the index its kind byte names
+     (3 entry and 4 withdrawal under the full-handle key, 5 entry and 6 withdrawal under the name key;
+     1 and 2 are retired and refused), its AccountId recomputed from the two carried keys
      (and the keys compared with vector 1 of account_id_v2.txt and ml_dsa_87/openssl_frozen.txt).
      The XEdDSA signature is checked by OpenSSL as Ed25519 after the XEdDSA key conversion
      (y = (u - 1) / (u + 1), sign bit from the top bit of the signature); the ML-DSA-87 signature
@@ -58,6 +60,9 @@ NAME_KEY_PREFIX = b"pigeon.handle-name-key.v1"
 ACCOUNT_ID_PREFIX = b"pigeon.account-id.v2"
 PQ_KEY_HASH_PREFIX = b"pigeon.identity-pq-key-hash.v1"
 K_MLDSA87 = b"\x87"
+# The closed list of kind bytes, each with the place of its key in index_keys(): 1 the full-handle
+# key, 2 the name key. 1 and 2, which named no index, are retired.
+INDEX_OF_KIND = {3: 1, 4: 1, 5: 2, 6: 2}
 # Spec 3.6.4, table "Size of the cap".
 NAME_MAX, ACCOUNT, IDENTITY_KEY, PQ_KEY, NETWORK_MAX, CLASSICAL_SIG, PQ_SIG = 24, 32, 33, 2592, 255, 64, 4627
 SUFFIX = 10
@@ -165,7 +170,7 @@ def parse_record(data):
         at += count
         return part
     fields = {"kind": take(1)[0]}
-    assert fields["kind"] in (1, 2), "kind"
+    assert fields["kind"] in INDEX_OF_KIND, "kind"
     fields["name"] = take(take(1)[0])
     fields["account_id"] = take(ACCOUNT)
     fields["identity_public_key"] = take(IDENTITY_KEY)
@@ -228,8 +233,9 @@ def check_record(rows, n, failures):
     account_id = hashlib.sha256(ACCOUNT_ID_PREFIX + fields["identity_public_key"] + K_MLDSA87 + pq_key_hash).digest()
     if account_id != fields["account_id"] or account_id.hex() != accounts["vector1.account_id"]:
         failures.append(prefix + "account_id")
-    if index_keys(fields["name"], account_id)[1].hex() != rows[prefix + "full_handle_key"]:
-        failures.append(prefix + "full_handle_key")
+    index_key = index_keys(fields["name"], account_id)[INDEX_OF_KIND[fields["kind"]]]
+    if index_key.hex() != rows[prefix + "index_key"]:
+        failures.append(prefix + "index_key")
     message = fields["signed_message"]
     changed = message[:-1] + bytes([message[-1] ^ 1])
     ed_key, ed_signature = xeddsa_as_ed25519(fields["identity_public_key"], fields["classical_signature"])
@@ -270,8 +276,9 @@ def main():
     if written != fold_rows():
         failures.append("handle_fold.txt")
     records = sorted({key.split(".")[1] for key in rows if key.startswith("record.")})
-    if not records:
-        failures.append("no record rows")
+    kinds = [int(rows[f"record.{n}.kind"]) for n in records]
+    if kinds != list(INDEX_OF_KIND):
+        failures.append(f"record kinds {kinds}")
     for n in records:
         check_record(rows, n, failures)
     if failures:

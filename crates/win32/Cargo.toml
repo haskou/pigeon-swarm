@@ -40,8 +40,10 @@ multiple_unsafe_ops_per_block = "deny"
 zeroize = { workspace = true }
 
 # The bindings and nothing else: `windows-sys` 0.61.2 is the version already in
-# `Cargo.lock`. The feature list is closed (`WIN32_SYS_FEATURES` of `tools/guards/metadata_check.py`,
-# checked by `[unsafe-leaf]`): one feature per module of the Win32 API the crate calls.
+# `Cargo.lock`, one feature per module of the Win32 API the crate calls. Every `windows-sys`
+# function is an `unsafe` foreign call, so a new feature adds nothing callable outside a
+# reviewed `unsafe` block of this crate, and this manifest is a gate path (ADR 0004 section
+# 13.3, "The Win32 leaf", item 7).
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.61.2"
 default-features = false

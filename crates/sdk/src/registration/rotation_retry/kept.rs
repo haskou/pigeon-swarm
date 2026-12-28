@@ -29,7 +29,7 @@ const PASSWORD: &str = "a password for the kept record tests";
 
 /// The mailbox of a device draft made from `seed`, at version 1, in `network`.
 fn mailbox_of(seed: &[u8; 64], network: &NetworkId) -> OwnMailbox {
-    let seed = crate::test_seed::from_provisioning(seed).expect("a well-formed seed");
+    let seed = crate::test_support::seed::from_provisioning(seed).expect("a well-formed seed");
     let draft: Box<dyn DeviceDraft> = MemoryDrafter::new(PASSWORD, ProfileEnvironment::for_open())
         .expect("a password that can be set")
         .draft(&ProvisionedSeed::new(&seed))
@@ -52,7 +52,7 @@ fn failed_with(mailbox: &OwnMailbox) -> (RotationRegisterRetry, MailboxRegistrat
     let record = sign_record(mailbox).expect("a record");
     retry.failed(
         mailbox.network(),
-        record,
+        Some(record),
         RotationRetryCause::QuotaExceeded,
         SystemTime::UNIX_EPOCH,
     );

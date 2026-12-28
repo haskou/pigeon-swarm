@@ -397,7 +397,8 @@ async fn after_a_restart_a_device_revoked_meanwhile_publishes_nothing() {
 async fn a_seed_of_another_account_is_refused_against_the_profile_binding_and_nothing_is_sent() {
     let scene = Scene::listed(2).await;
     let other =
-        crate::test_seed::from_provisioning(pigeon_crypto::mothers::provisioning_b()).unwrap();
+        crate::test_support::seed::from_provisioning(pigeon_crypto::mothers::provisioning_b())
+            .unwrap();
 
     let outcome = resume_new_device_keys(
         &other,

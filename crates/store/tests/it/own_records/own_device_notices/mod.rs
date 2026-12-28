@@ -14,6 +14,8 @@
 
 mod anchor;
 mod commits;
+mod key_checks;
 mod list_write_marks;
 mod notice_cap;
+pub(crate) mod planted;
 mod support;

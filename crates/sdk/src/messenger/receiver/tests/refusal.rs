@@ -36,8 +36,9 @@ use super::super::refusal::{Refusal, of_inbox_error, of_receive_error};
 use crate::{
     contact_card::ContactCardError,
     error::{
-        AlreadyDisplayedCause, ConfirmCause, CoreCause, CryptoCause, GrantRefusal, PeerBundleCause,
-        RecordCause, RegistrationCause, SdkError, StoreCause, TransportError,
+        AlreadyDisplayedCause, ConfirmCause, CoreCause, CryptoCause, GrantRefusal, NotKept,
+        PeerBundleCause, RecordCause, RegistrationCause, SdkError, StoreCause, TransportError,
+        UnsentRefused,
     },
     linking::{LinkingError, ReplyError},
     profile::{InboxError, ReceiveError},
@@ -64,6 +65,8 @@ fn every_receive_refusal_has_the_class_of_the_holder_table() {
     receive_row(&ReceiveError::RequestCapFull, PERMANENT);
     receive_row(&ReceiveError::RequestSessionTooLarge, PERMANENT);
     receive_row(&ReceiveError::BaseKeysFull, PERMANENT);
+    receive_row(&ReceiveError::StrangerRefused, PERMANENT);
+    receive_row(&ReceiveError::RequestWithoutText, PERMANENT);
 }
 
 #[test]
@@ -118,17 +121,19 @@ fn every_records_refusal_is_classed_by_the_error_it_carries() {
         (SdkError::ObservationOfAnotherAccount, PERMANENT),
         (SdkError::NotServedBack, PERMANENT),
         (SdkError::SessionNotConfirmed, PERMANENT),
-        (
-            SdkError::Registration(RegistrationCause(
-                MailboxRegistrationError::InvalidSignature,
-            )),
-            RETRYABLE,
-        ),
-        (SdkError::RegistrationRefused, RETRYABLE),
-        (SdkError::NoNodeAddress, RETRYABLE),
+    ];
+    for (error, class) in rows {
+        receive_row(&ReceiveError::Records(error), class);
+    }
+}
+
+#[test]
+fn every_records_refusal_of_this_device_is_classed_by_the_error_it_carries() {
+    let rows: Vec<(SdkError, Refusal)> = vec![
         (SdkError::EveryReachableNodeIsACardNode, RETRYABLE),
         (SdkError::IntroNodeLacksKeys, RETRYABLE),
         (SdkError::ReceiverOfAnotherProfile, RETRYABLE),
+        (SdkError::ReceiverOfAnotherNetwork, RETRYABLE),
         (SdkError::ClockUnusable, RETRYABLE),
         (
             SdkError::OwnRecordInvalid(RecordCause(RecordError::InvalidKey)),
@@ -147,6 +152,8 @@ fn every_records_refusal_is_classed_by_the_error_it_carries() {
         (SdkError::OwnKeyStandby, RETRYABLE),
         (SdkError::SeedUnreadable, RETRYABLE),
         (SdkError::FirstRecordsAlreadySigned, RETRYABLE),
+        (SdkError::FirstRecordsNotKept, RETRYABLE),
+        (SdkError::KeptFirstRecordsDoNotMatch, RETRYABLE),
         (SdkError::OwnDeviceRemoved, RETRYABLE),
         (
             SdkError::PollIntervalBelowFloor {
@@ -163,10 +170,41 @@ fn every_records_refusal_is_classed_by_the_error_it_carries() {
             RETRYABLE,
         ),
         (SdkError::VerifiedIdentityChanged, RETRYABLE),
+        (SdkError::ChangedIdentityNotAccepted, RETRYABLE),
         (SdkError::CustodyLedgerMalformed, RETRYABLE),
+        (SdkError::NodeAddressMalformed, RETRYABLE),
+        (SdkError::NotKept(NotKept::NotAccepted), RETRYABLE),
+        (SdkError::NotKept(NotKept::NoInbox), RETRYABLE),
+        (SdkError::NotKept(NotKept::IdentityChanged), RETRYABLE),
+        (SdkError::UnsentRefused(UnsentRefused::NotThere), RETRYABLE),
+        (
+            SdkError::UnsentRefused(UnsentRefused::OtherAccount),
+            RETRYABLE,
+        ),
+        (
+            SdkError::UnsentRefused(UnsentRefused::AlreadyStored),
+            RETRYABLE,
+        ),
     ];
     for (error, class) in rows {
         receive_row(&ReceiveError::Records(error), class);
+    }
+}
+
+#[test]
+fn every_refusal_of_the_registration_at_a_node_is_retryable() {
+    let rows = [
+        SdkError::Registration(RegistrationCause(
+            MailboxRegistrationError::InvalidSignature,
+        )),
+        SdkError::RegistrationRefused,
+        SdkError::RegistrationClosed,
+        SdkError::AccountLimitReached,
+        SdkError::NoNodeAddress,
+        SdkError::GrantNodeInvalid,
+    ];
+    for error in rows {
+        receive_row(&ReceiveError::Records(error), RETRYABLE);
     }
 }
 
@@ -225,7 +263,6 @@ fn every_crypto_refusal_is_classed_as_the_holder_table_says() {
         CryptoError::DuplicateMessage,
         CryptoError::MessageTooLarge,
         CryptoError::InvalidSignature,
-        CryptoError::InvalidDomain,
         CryptoError::PinnedKeyChanged,
         CryptoError::BindingRequired,
         CryptoError::SessionBelowFloor,
@@ -265,6 +302,10 @@ const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
     StoreError::Session(SessionError::BaseKeyListChanged),
     StoreError::Session(SessionError::BaseKeyOwnerChanged),
     StoreError::MessageRequest(MessageRequestError::RequestUnreadable),
+    StoreError::MessageRequest(MessageRequestError::NotARequest),
+    StoreError::MessageRequest(MessageRequestError::RequestTextsLeft),
+    StoreError::MessageRequest(MessageRequestError::StrangerSettingMalformed),
+    StoreError::MessageRequest(MessageRequestError::PageSizeOutOfRange),
     StoreError::KeyFile(KeyFileError::NoProfile),
     StoreError::KeyFile(KeyFileError::AlreadyExists),
     StoreError::KeyFile(KeyFileError::KeyFileMalformed),
@@ -313,6 +354,7 @@ const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
     StoreError::Mailbox(MailboxError::ReceivedGrantConflict),
     StoreError::Mailbox(MailboxError::ReceivedGrantChanged),
     StoreError::Contact(ContactError::CorrespondentMalformed),
+    StoreError::Contact(ContactError::HeardFromMalformed),
     StoreError::Contact(ContactError::TrustMalformed),
     StoreError::Contact(ContactError::TrustChanged),
     StoreError::Session(SessionError::SeenBaseKeyMalformed),
@@ -328,6 +370,7 @@ const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
     StoreError::History(HistoryError::HistoryFull(Scope::Conversation)),
     StoreError::History(HistoryError::HistoryFull(Scope::Profile)),
     StoreError::History(HistoryError::PageSizeOutOfRange),
+    StoreError::History(HistoryError::MessageUnknown),
     StoreError::Outbox(OutboxError::OutboxFull(CapKind::Device)),
     StoreError::Outbox(OutboxError::CopyInvalid),
     StoreError::Outbox(OutboxError::AddressInvalid),
@@ -338,6 +381,9 @@ const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
     })),
     StoreError::Outbox(OutboxError::NotAnEnding),
     StoreError::Outbox(OutboxError::SequenceExhausted),
+    StoreError::Outbox(OutboxError::UnsentNotThere),
+    StoreError::Outbox(OutboxError::UnsentOfAnotherAccount),
+    StoreError::Outbox(OutboxError::UnsentAlreadySent),
     StoreError::KeyRefused,
     StoreError::NoEncryption,
     StoreError::StorageMissingOrPresent,
@@ -402,7 +448,6 @@ fn the_linking_handler_refusals_are_classed_by_what_decides_them() {
         LinkingError::ReplyKeyIsTemporary,
         LinkingError::ReplyKeyKnown,
         LinkingError::ReplyGrantForUnknownNetwork,
-        LinkingError::AnotherDeviceAnswered,
     ] {
         assert_eq!(of_inbox_error(&InboxError::Linking(error)), PERMANENT);
     }

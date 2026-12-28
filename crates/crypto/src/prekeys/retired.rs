@@ -5,11 +5,12 @@
 //! A rotation makes a new signed and Kyber pair and keeps the old one as the
 //! retired pair, so first messages to the old bundle still open. A set holds
 //! at most one retired pair. It is stamped once, with the wall-clock time a
-//! node first confirmed the new bundle, and wiped at the first app open at or
-//! after the stamp plus [`RETIRED_STATIC_PREKEY_GRACE`]. An unstamped pair is
-//! never wiped here: nodes still serve the old bundle, and the caller stamps it
-//! (spec 3.2.1 rows P3 and P4). Every clock doubt keeps it. A set is due for
-//! the next rotation only while it holds no retired pair (row P1).
+//! node first confirmed the new bundle, and never wiped before the stamp plus
+//! [`RETIRED_STATIC_PREKEY_GRACE`]; the caller says when after that. An
+//! unstamped pair is never wiped here: nodes still serve the old bundle, and
+//! the caller stamps it (spec 3.2.1 rows P3 and P4). Every clock doubt keeps
+//! it. A set is due for the next rotation only while it holds no retired pair
+//! (row P1).
 
 use std::mem;
 use std::num::NonZeroU64;
@@ -149,15 +150,37 @@ impl PrivatePrekeys {
         if retired.stamp.is_some() {
             return Ok(false);
         }
-        let now = NonZeroU64::new(epoch_millis(clock)?).ok_or(CryptoError::ClockBeforeEpoch)?;
-        retired.stamp = Some(now);
+        retired.stamp = Some(stamp_at(clock)?);
+        Ok(true)
+    }
+
+    /// Sets the stamp of the retired pair to the time of `clock` when it is later
+    /// than that, and returns whether it did: `false` for no retired pair, an
+    /// unstamped one and a stamp at or before that time. The caller first makes
+    /// sure that the clock is not the one that is wrong (ADR 0014 section 2.6.1).
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::ClockBeforeEpoch`] as for [`Self::stamp_retired`]; nothing
+    /// changes.
+    pub fn bring_back_retired_stamp(&mut self, clock: &dyn Clock) -> Result<bool, CryptoError> {
+        let now = stamp_at(clock)?;
+        let ahead = self
+            .retired
+            .as_mut()
+            .and_then(|retired| retired.stamp.as_mut())
+            .filter(|stamp| **stamp > now);
+        let Some(stamp) = ahead else {
+            return Ok(false);
+        };
+        *stamp = now;
         Ok(true)
     }
 
     /// Wipes the retired pair once the grace period after its stamp has passed
     /// on `clock`, and returns its ids so the caller deletes its seen base keys
-    /// in the transaction that stores this set. Called at app open, after the
-    /// open read its mailboxes and intro queues (ADR 0014 section 2.6.1).
+    /// in the transaction that stores this set. The caller chooses the time
+    /// `clock` shows, by the two rules of ADR 0014 section 2.6.1.
     ///
     /// Wipes nothing, and returns `None`, for an unstamped pair, a clock before
     /// the stamp plus [`RETIRED_STATIC_PREKEY_GRACE`] or without a time, and a
@@ -201,6 +224,19 @@ impl PrivatePrekeys {
                 window_has_passed(self.signed.created_millis(), now, ROTATION_PERIOD_MILLIS)
             })
     }
+
+    /// Whether the current pair was created later than the time of `clock`:
+    /// under a clock that was ahead, or this one is behind. `false` for a clock
+    /// without a time.
+    #[must_use]
+    pub fn current_pair_is_later_than(&self, clock: &dyn Clock) -> bool {
+        epoch_millis(clock).is_ok_and(|now| self.signed.created_millis() > now)
+    }
+}
+
+/// The time of `clock` as a stamp, which is never 0.
+fn stamp_at(clock: &dyn Clock) -> Result<NonZeroU64, CryptoError> {
+    NonZeroU64::new(epoch_millis(clock)?).ok_or(CryptoError::ClockBeforeEpoch)
 }
 
 #[cfg(test)]

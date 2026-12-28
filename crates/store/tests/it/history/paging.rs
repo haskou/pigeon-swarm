@@ -90,7 +90,10 @@ fn a_conversation_larger_than_a_page_is_read_whole_in_pages_of_the_maximum() {
 
     let mut seen = Vec::new();
     let mut cursor = None;
+    let mut pages = 0;
     loop {
+        assert!(pages < borrowed.len(), "the walk has no end");
+        pages += 1;
         let page = read(&profile.database, &account_a(), cursor, MAX_PAGE_ROWS).unwrap();
         assert!(page.messages().len() <= MAX_PAGE_ROWS);
         seen.extend(texts(&page));
@@ -118,6 +121,7 @@ fn a_sent_message_is_given_the_index_of_its_row_in_its_own_conversation() {
                     account,
                     0,
                     text.as_bytes(),
+                    &pigeon_store::history::SentRow::to_one_device(),
                 )
             })
             .unwrap()

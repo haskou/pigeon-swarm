@@ -11,7 +11,7 @@ note: required because it appears within the type `Box<(dyn messenger::receiver:
 note: required because it appears within the type `pigeon_sdk::Receiver<'static, <C as NodeConnector>::Own, <C as NodeConnector>::Outbound>`
   --> src/messenger/receiver.rs
    |
-   | pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
+   | pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode + 'profile> {
    |            ^^^^^^^^
 note: required by a bound in `assert_send`
   --> tests/ui/fail/receiver_is_not_send.rs:7:19
@@ -34,7 +34,7 @@ note: required because it appears within the type `Option<Box<(dyn profile::sess
 note: required because it appears within the type `pigeon_sdk::Receiver<'static, <C as NodeConnector>::Own, <C as NodeConnector>::Outbound>`
   --> src/messenger/receiver.rs
    |
-   | pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
+   | pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode + 'profile> {
    |            ^^^^^^^^
 note: required by a bound in `assert_send`
   --> tests/ui/fail/receiver_is_not_send.rs:7:19
@@ -66,7 +66,131 @@ note: required because it appears within the type `pigeon_sdk::Profile`
 note: required because it appears within the type `pigeon_sdk::Receiver<'static, <C as NodeConnector>::Own, <C as NodeConnector>::Outbound>`
   --> src/messenger/receiver.rs
    |
-   | pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
+   | pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode + 'profile> {
+   |            ^^^^^^^^
+note: required by a bound in `assert_send`
+  --> tests/ui/fail/receiver_is_not_send.rs:7:19
+   |
+ 7 | fn assert_send<T: Send>() {}
+   |                   ^^^^ required by this bound in `assert_send`
+
+error[E0277]: `(dyn Fn() -> Pin<Box<(dyn Future<Output = Result<<C as NodeConnector>::Outbound, SdkError>> + 'static)>> + 'static)` cannot be sent between threads safely
+  --> tests/ui/fail/receiver_is_not_send.rs:11:19
+   |
+11 |     assert_send::<Receiver<'static, C::Own, C::Outbound>>();
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(dyn Fn() -> Pin<Box<(dyn Future<Output = Result<<C as NodeConnector>::Outbound, SdkError>> + 'static)>> + 'static)` cannot be sent between threads safely
+   |
+   = help: the trait `std::marker::Send` is not implemented for `(dyn Fn() -> Pin<Box<(dyn Future<Output = Result<<C as NodeConnector>::Outbound, SdkError>> + 'static)>> + 'static)`
+   = note: required for `std::ptr::Unique<(dyn Fn() -> Pin<Box<(dyn Future<Output = Result<<C as NodeConnector>::Outbound, SdkError>> + 'static)>> + 'static)>` to implement `std::marker::Send`
+note: required because it appears within the type `Box<(dyn Fn() -> Pin<Box<(dyn Future<Output = Result<<C as NodeConnector>::Outbound, SdkError>> + 'static)>> + 'static)>`
+  --> $RUST/alloc/src/boxed.rs
+note: required because it appears within the type `messenger::receiver::renewal::Renewal<'static, <C as NodeConnector>::Outbound>`
+  --> src/messenger/receiver/renewal.rs
+   |
+   | pub(in crate::messenger) struct Renewal<'profile, T> {
+   |                                 ^^^^^^^
+   = note: required for `std::ptr::Unique<messenger::receiver::renewal::Renewal<'static, <C as NodeConnector>::Outbound>>` to implement `std::marker::Send`
+note: required because it appears within the type `Box<messenger::receiver::renewal::Renewal<'static, <C as NodeConnector>::Outbound>>`
+  --> $RUST/alloc/src/boxed.rs
+note: required because it appears within the type `pigeon_sdk::Receiver<'static, <C as NodeConnector>::Own, <C as NodeConnector>::Outbound>`
+  --> src/messenger/receiver.rs
+   |
+   | pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode + 'profile> {
+   |            ^^^^^^^^
+note: required by a bound in `assert_send`
+  --> tests/ui/fail/receiver_is_not_send.rs:7:19
+   |
+ 7 | fn assert_send<T: Send>() {}
+   |                   ^^^^ required by this bound in `assert_send`
+
+error[E0277]: `(dyn Fn() -> Pin<Box<(dyn Future<Output = Result<Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>, SdkError>> + 'static)>> + 'static)` cannot be sent between threads safely
+  --> tests/ui/fail/receiver_is_not_send.rs:11:19
+   |
+11 |     assert_send::<Receiver<'static, C::Own, C::Outbound>>();
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(dyn Fn() -> Pin<Box<(dyn Future<Output = Result<Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>, SdkError>> + 'static)>> + 'static)` cannot be sent between threads safely
+   |
+   = help: the trait `std::marker::Send` is not implemented for `(dyn Fn() -> Pin<Box<(dyn Future<Output = Result<Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>, SdkError>> + 'static)>> + 'static)`
+   = note: required for `std::ptr::Unique<(dyn Fn() -> Pin<Box<(dyn Future<Output = Result<Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>, SdkError>> + 'static)>> + 'static)>` to implement `std::marker::Send`
+note: required because it appears within the type `Box<(dyn Fn() -> Pin<Box<(dyn Future<Output = Result<Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>, SdkError>> + 'static)>> + 'static)>`
+  --> $RUST/alloc/src/boxed.rs
+note: required because it appears within the type `messenger::receiver::renewal::Renewal<'static, Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>>`
+  --> src/messenger/receiver/renewal.rs
+   |
+   | pub(in crate::messenger) struct Renewal<'profile, T> {
+   |                                 ^^^^^^^
+   = note: required for `std::ptr::Unique<messenger::receiver::renewal::Renewal<'static, Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>>>` to implement `std::marker::Send`
+note: required because it appears within the type `Box<messenger::receiver::renewal::Renewal<'static, Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>>>`
+  --> $RUST/alloc/src/boxed.rs
+note: required because it appears within the type `pigeon_sdk::Receiver<'static, <C as NodeConnector>::Own, <C as NodeConnector>::Outbound>`
+  --> src/messenger/receiver.rs
+   |
+   | pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode + 'profile> {
+   |            ^^^^^^^^
+note: required by a bound in `assert_send`
+  --> tests/ui/fail/receiver_is_not_send.rs:7:19
+   |
+ 7 | fn assert_send<T: Send>() {}
+   |                   ^^^^ required by this bound in `assert_send`
+
+error[E0277]: `(dyn Future<Output = Result<<C as NodeConnector>::Outbound, SdkError>> + 'static)` cannot be sent between threads safely
+  --> tests/ui/fail/receiver_is_not_send.rs:11:19
+   |
+11 |     assert_send::<Receiver<'static, C::Own, C::Outbound>>();
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(dyn Future<Output = Result<<C as NodeConnector>::Outbound, SdkError>> + 'static)` cannot be sent between threads safely
+   |
+   = help: the trait `std::marker::Send` is not implemented for `(dyn Future<Output = Result<<C as NodeConnector>::Outbound, SdkError>> + 'static)`
+   = note: required for `std::ptr::Unique<(dyn Future<Output = Result<<C as NodeConnector>::Outbound, SdkError>> + 'static)>` to implement `std::marker::Send`
+note: required because it appears within the type `Box<(dyn Future<Output = Result<<C as NodeConnector>::Outbound, SdkError>> + 'static)>`
+  --> $RUST/alloc/src/boxed.rs
+note: required because it appears within the type `Pin<Box<(dyn Future<Output = Result<<C as NodeConnector>::Outbound, SdkError>> + 'static)>>`
+  --> $RUST/core/src/pin.rs
+note: required because it appears within the type `Option<Pin<Box<(dyn Future<Output = Result<<C as NodeConnector>::Outbound, SdkError>> + 'static)>>>`
+  --> $RUST/core/src/option.rs
+note: required because it appears within the type `messenger::receiver::renewal::Renewal<'static, <C as NodeConnector>::Outbound>`
+  --> src/messenger/receiver/renewal.rs
+   |
+   | pub(in crate::messenger) struct Renewal<'profile, T> {
+   |                                 ^^^^^^^
+   = note: required for `std::ptr::Unique<messenger::receiver::renewal::Renewal<'static, <C as NodeConnector>::Outbound>>` to implement `std::marker::Send`
+note: required because it appears within the type `Box<messenger::receiver::renewal::Renewal<'static, <C as NodeConnector>::Outbound>>`
+  --> $RUST/alloc/src/boxed.rs
+note: required because it appears within the type `pigeon_sdk::Receiver<'static, <C as NodeConnector>::Own, <C as NodeConnector>::Outbound>`
+  --> src/messenger/receiver.rs
+   |
+   | pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode + 'profile> {
+   |            ^^^^^^^^
+note: required by a bound in `assert_send`
+  --> tests/ui/fail/receiver_is_not_send.rs:7:19
+   |
+ 7 | fn assert_send<T: Send>() {}
+   |                   ^^^^ required by this bound in `assert_send`
+
+error[E0277]: `(dyn Future<Output = Result<Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>, SdkError>> + 'static)` cannot be sent between threads safely
+  --> tests/ui/fail/receiver_is_not_send.rs:11:19
+   |
+11 |     assert_send::<Receiver<'static, C::Own, C::Outbound>>();
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(dyn Future<Output = Result<Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>, SdkError>> + 'static)` cannot be sent between threads safely
+   |
+   = help: the trait `std::marker::Send` is not implemented for `(dyn Future<Output = Result<Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>, SdkError>> + 'static)`
+   = note: required for `std::ptr::Unique<(dyn Future<Output = Result<Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>, SdkError>> + 'static)>` to implement `std::marker::Send`
+note: required because it appears within the type `Box<(dyn Future<Output = Result<Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>, SdkError>> + 'static)>`
+  --> $RUST/alloc/src/boxed.rs
+note: required because it appears within the type `Pin<Box<(dyn Future<Output = Result<Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>, SdkError>> + 'static)>>`
+  --> $RUST/core/src/pin.rs
+note: required because it appears within the type `Option<Pin<Box<(dyn Future<Output = Result<Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>, SdkError>> + 'static)>>>`
+  --> $RUST/core/src/option.rs
+note: required because it appears within the type `messenger::receiver::renewal::Renewal<'static, Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>>`
+  --> src/messenger/receiver/renewal.rs
+   |
+   | pub(in crate::messenger) struct Renewal<'profile, T> {
+   |                                 ^^^^^^^
+   = note: required for `std::ptr::Unique<messenger::receiver::renewal::Renewal<'static, Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>>>` to implement `std::marker::Send`
+note: required because it appears within the type `Box<messenger::receiver::renewal::Renewal<'static, Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>>>`
+  --> $RUST/alloc/src/boxed.rs
+note: required because it appears within the type `pigeon_sdk::Receiver<'static, <C as NodeConnector>::Own, <C as NodeConnector>::Outbound>`
+  --> src/messenger/receiver.rs
+   |
+   | pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode + 'profile> {
    |            ^^^^^^^^
 note: required by a bound in `assert_send`
   --> tests/ui/fail/receiver_is_not_send.rs:7:19

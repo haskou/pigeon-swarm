@@ -161,8 +161,6 @@ fn every_policy_and_limit_flag_sets_its_own_field() {
         "--allow-new-identities",
         "--max-identities",
         "118",
-        "--served-network",
-        "70",
         "--prekey-requester-per-hour",
         "119",
         "--prekey-requester-burst",
@@ -206,7 +204,6 @@ fn every_policy_and_limit_flag_sets_its_own_field() {
 
     assert!(config.identity_admission.allow_new_identities);
     assert_eq!(config.identity_admission.max_identities, Some(118));
-    assert_eq!(config.identity_admission.served_networks, ["70"]);
     assert_eq!(config.prekey_requester_per_hour, 119);
     assert_eq!(config.prekey_requester_burst, 120);
     assert_eq!(config.prekey_target_per_hour, 121);
@@ -229,7 +226,7 @@ fn every_policy_and_limit_flag_sets_its_own_field() {
 }
 
 #[test]
-fn a_repeated_listen_peer_or_served_network_flag_collects_every_value() {
+fn a_repeated_listen_or_peer_flag_collects_every_value() {
     let first = format!("/ip4/10.0.0.1/tcp/1/p2p/{}", PeerId::random());
     let second = format!("/ip4/10.0.0.2/tcp/2/p2p/{}", PeerId::random());
     let config = parse(&[
@@ -241,10 +238,6 @@ fn a_repeated_listen_peer_or_served_network_flag_collects_every_value() {
         &first,
         "--peer",
         &second,
-        "--served-network",
-        "70",
-        "--served-network",
-        "71,72",
     ])
     .unwrap();
     assert_eq!(config.listen.len(), 2);
@@ -255,10 +248,6 @@ fn a_repeated_listen_peer_or_served_network_flag_collects_every_value() {
             .map(|peer| peer.addr.to_string())
             .collect::<Vec<_>>(),
         [first, second]
-    );
-    assert_eq!(
-        config.identity_admission.served_networks,
-        ["70", "71", "72"]
     );
 }
 

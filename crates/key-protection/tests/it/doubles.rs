@@ -6,10 +6,10 @@
 use std::os::unix::fs::PermissionsExt;
 
 use pigeon_key_protection::{
+    clean_up::clean_up_under_lock,
     held_lock::FileLock,
     test_support::{
         CountingKeyStore, Crash, NAME_LEN, NAME_PREFIX, Script, TestPorts, UnitKeyStore,
-        clean_up_under_lock,
         file_system::{FileOverrides, Forwarding},
     },
 };

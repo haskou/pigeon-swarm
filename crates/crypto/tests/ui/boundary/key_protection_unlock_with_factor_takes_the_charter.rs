@@ -14,9 +14,10 @@ fn without_charter(
     password: Option<&Password>,
     access: FactorAccess<'_>,
     ram: RamPolicy,
+    raise_starts: &dyn Fn(),
     environment: &UnlockEnvironment<'_>,
 ) {
-    let _ = unlock_with_factor(wrapped, password, access, ram, environment);
+    let _ = unlock_with_factor(wrapped, password, access, ram, raise_starts, environment);
 }
 
 fn main() {

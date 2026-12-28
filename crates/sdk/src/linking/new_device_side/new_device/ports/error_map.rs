@@ -37,7 +37,6 @@ pub(super) fn port_error(error: LinkingError) -> PortError {
         LinkingError::CodeUnknownOrExpired => PortError::CodeUnknownOrExpired,
         LinkingError::BundleFromTheFuture => PortError::BundleFromTheFuture,
         LinkingError::BundleTooOld => PortError::BundleTooOld,
-        LinkingError::AnotherDeviceAnswered => PortError::AnotherDeviceAnswered,
         LinkingError::NotConfirmed => PortError::NotConfirmed,
         LinkingError::NewDeviceOutOfOrder => PortError::NewDeviceOutOfOrder,
         LinkingError::NewDeviceKeys => PortError::NewDeviceKeys,

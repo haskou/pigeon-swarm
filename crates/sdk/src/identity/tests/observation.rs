@@ -20,18 +20,18 @@ use pigeon_proto::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode
 
 use crate::{
     profile::{UserAuthorization, own_observation::OwnDeviceNoticeKind},
-    test_signing::{checkpoint_list, live},
+    test_support::signing::{checkpoint_list, live},
 };
 
 use super::{Created, DirectoryClient, MemoryDirectory, ScriptedNode, TestClock, created_identity};
-use crate::test_seed::publish_request;
+use crate::test_support::seed::publish_request;
 
 /// Signs `DeviceList` bytes for the account of `created`, as another device of
 /// the account would. Every key is first listed at version 1, as in the list
 /// this account published first, so each key keeps one `added_at` in every
 /// list of a test (spec section 3.10.4 point 7.3: a writer copies it).
 fn list_with(created: &Created, version: u64, others: &[(u8, DeviceAuthPublicKey)]) -> Vec<u8> {
-    let seed = crate::test_seed::from_provisioning(created.seed.as_bytes()).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(created.seed.as_bytes()).unwrap();
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
     let own = created.identity.profile.signer().public_key().unwrap();
     let mut entries = vec![live(created.identity.profile.device_id().get(), own, 1)];
@@ -125,10 +125,10 @@ async fn reconcile_after_a_linking_that_did_not_settle_revokes_the_offered_key_a
     let offered = new_key();
     let mut devices = held.device_list_crypto().devices().clone();
     devices.add(DeviceId::new(2).unwrap(), offered).unwrap();
-    let seed = crate::test_seed::from_provisioning(created.seed.as_bytes()).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(created.seed.as_bytes()).unwrap();
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    let offering = crate::test_signing::device_list_with_intent(
+    let offering = crate::test_support::signing::device_list_with_intent(
         &signer,
         2,
         &devices,
@@ -313,7 +313,7 @@ async fn a_list_older_than_the_held_one_with_a_key_never_seen_raises_its_notice(
 #[tokio::test]
 async fn a_removed_device_observes_the_list_that_removed_it_and_then_signs_and_publishes_nothing() {
     let (mut created, mut directory) = published().await;
-    let seed = crate::test_seed::from_provisioning(created.seed.as_bytes()).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(created.seed.as_bytes()).unwrap();
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
     let own = created.identity.profile.signer().public_key().unwrap();
     let mut devices = DeviceSet::new();
@@ -323,7 +323,7 @@ async fn a_removed_device_observes_the_list_that_removed_it_and_then_signs_and_p
     devices.add(DeviceId::new(2).unwrap(), new_key()).unwrap();
     devices.revoke(&own).unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    let removing = crate::test_signing::device_list(&signer, 2, &devices).unwrap();
+    let removing = crate::test_support::signing::device_list(&signer, 2, &devices).unwrap();
 
     let reconciled = created
         .identity

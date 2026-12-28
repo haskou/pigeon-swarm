@@ -10,6 +10,7 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::error::{MailboxError, StoreError};
 
 use super::{OwnMailboxGrant as _, load_own_mailbox_or_fault};
+use crate::grant_node::node_for_tests;
 use crate::mailbox_vault::{MailboxVault as _, tests::mailbox};
 use crate::profile::devices::own_observation::tests::Scene;
 
@@ -31,11 +32,12 @@ fn the_grant_of_a_mailbox_names_its_network_its_id_and_its_version() {
     let scene = scene();
     let own = mailbox(&scene);
 
-    let grant = own.write_grant();
+    let grant = own.write_grant(node_for_tests(1));
 
     assert_eq!(grant.network_id(), &public());
     assert_eq!(grant.mailbox_id(), &own.mailbox_id());
     assert_eq!(grant.registration_version(), own.registration_version());
+    assert_eq!(grant.node(), &node_for_tests(1));
 }
 
 /// Killer: a grant that holds a constant version, not the mailbox's, is
@@ -51,7 +53,7 @@ fn the_grant_of_a_rotated_mailbox_carries_the_new_version() {
         before.registration_version() + 1
     );
 
-    let grant = rotated.write_grant();
+    let grant = rotated.write_grant(node_for_tests(1));
 
     assert_eq!(
         grant.registration_version(),

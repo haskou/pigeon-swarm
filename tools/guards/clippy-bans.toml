@@ -819,13 +819,13 @@ reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix
 
 [[unreachable]]
 member = "pigeon-client"
-units = "bin:pigeon-client lib:pigeon_client test:process_guards"
+units = "bin:pigeon-client lib:pigeon_client test:chat_backend test:panic_hook test:process_guards test:sdk_backend test:start_refusal test:two_profiles"
 path = "rustix::rand::getrandom"
 reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
 
 [[unreachable]]
 member = "pigeon-client"
-units = "bin:pigeon-client lib:pigeon_client test:process_guards"
+units = "bin:pigeon-client lib:pigeon_client test:chat_backend test:panic_hook test:process_guards test:sdk_backend test:start_refusal test:two_profiles"
 path = "rustix::rand::getrandom_uninit"
 reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
 
@@ -897,37 +897,37 @@ reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix
 
 [[unreachable]]
 member = "pigeon-node"
-units = "test:yamux_buffer"
+units = "test:quic_patch test:yamux_buffer"
 path = "rand::rngs::mock::StepRng"
 reason = "exists only in rand 0.9; the unit loads no rand 0.9"
 
 [[unreachable]]
 member = "pigeon-node"
-units = "test:yamux_buffer"
+units = "test:quic_patch test:yamux_buffer"
 path = "rand::thread_rng"
 reason = "exists only in rand 0.9; the unit loads no rand 0.9"
 
 [[unreachable]]
 member = "pigeon-node"
-units = "test:yamux_buffer"
+units = "test:quic_patch test:yamux_buffer"
 path = "rand_core::OsRng"
 reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
 
 [[unreachable]]
 member = "pigeon-node"
-units = "test:yamux_buffer"
+units = "test:quic_patch test:yamux_buffer"
 path = "rand_core::SeedableRng::from_entropy"
 reason = "exists only in rand_core 0.6; the unit loads no rand_core 0.6"
 
 [[unreachable]]
 member = "pigeon-node"
-units = "test:yamux_buffer"
+units = "test:quic_patch test:yamux_buffer"
 path = "rand_core::SeedableRng::from_os_rng"
 reason = "exists only in rand_core 0.9 with feature os_rng; the unit loads no rand_core with it"
 
 [[unreachable]]
 member = "pigeon-node"
-units = "test:yamux_buffer"
+units = "test:quic_patch test:yamux_buffer"
 path = "rand_core::SeedableRng::try_from_os_rng"
 reason = "exists only in rand_core 0.9 with feature os_rng; the unit loads no rand_core with it"
 

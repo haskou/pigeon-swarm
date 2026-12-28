@@ -23,6 +23,7 @@
 )]
 
 use pigeon_sdk::new_device_draft::ProfileEnvironment;
+use pigeon_test_support::login_keychain;
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
@@ -134,6 +135,10 @@ impl CreateIdentity {
     /// on its standard input for the answer. `Err` holds the standard error of
     /// a run that ended without showing a seed (a refused creation).
     fn start_to_the_question(profile: &Path, node_port: u16) -> Result<Self, String> {
+        assert!(
+            !login_keychain::is_the_key_store_of(std::env::consts::OS),
+            "this program would make an item in the login keychain: end the test before"
+        );
         let node = format!("/ip4/127.0.0.1/tcp/{node_port}/p2p/{NODE_PEER}");
         let mut child = Command::new(env!("CARGO_BIN_EXE_pigeon-cli"))
             .env_remove("SSLKEYLOGFILE")
@@ -313,6 +318,10 @@ fn assert_the_outcome_of(stop: KillStop, profile: &Path) {
 
 #[test]
 fn a_killed_create_identity_leaves_no_profile_or_a_whole_one() {
+    if login_keychain::is_the_key_store_of(std::env::consts::OS) {
+        eprintln!("{}", login_keychain::NOT_RUN);
+        return;
+    }
     let _lock = exclusive_memory_lock();
     for stop in KILL_STOPS {
         let directory = tempfile::tempdir().unwrap();

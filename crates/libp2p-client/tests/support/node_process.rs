@@ -43,18 +43,29 @@ mod node_identities;
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The flags of a node that takes new mailboxes, up to 16.
-const MAILBOX_FLAGS: [&str; 4] = ["--mailbox-admission", "open", "--max-mailboxes", "16"];
+pub const MAILBOX_FLAGS: [&str; 4] = ["--mailbox-admission", "open", "--max-mailboxes", "16"];
 
 /// The flags of a node that takes the records of new identities, up to 10, of
-/// the network `public` (`7075626c6963` is `public` in the hexadecimal the
-/// `--served-network` flag takes).
-const IDENTITY_FLAGS: [&str; 5] = [
-    "--allow-new-identities",
-    "--max-identities",
-    "10",
-    "--served-network",
-    "7075626c6963",
-];
+/// the network `public`.
+pub const IDENTITY_FLAGS: [&str; 3] = ["--allow-new-identities", "--max-identities", "10"];
+
+/// The private network that a test node can serve (`--private-network`), its id `n1` in
+/// hexadecimal.
+pub const PRIVATE_NETWORK: &str = "6e31";
+
+/// The key file of [`PRIVATE_NETWORK`]: `pnet.<SHA-256 of the id>.v1`.
+const PRIVATE_NETWORK_KEY_FILE: &str =
+    "pnet.676b8bb84ce7267dd520deca4811c8f10a53e636352f06987f42fe425acedd80.v1";
+
+/// The content of [`PRIVATE_NETWORK_KEY_FILE`], sealed under the test operator key of
+/// [`operator_key_file`]: public test data, never for a real network. No command of the node makes
+/// this file, and no test of a client crate may hold the charter that sealing it takes. The node
+/// opens it at its start and refuses to start when it does not open. To make a new one, call
+/// `pigeon_crypto::node_keys::seal_network_key_for_tests` with that operator key and the id `n1`.
+const PRIVATE_NETWORK_KEY: &[u8; 65] =
+    b"\x01\x03\x02\x6e\x31\x9a\x1c\x6f\xa1\x63\xfb\xfa\xa9\xdf\x74\xce\x39\xd6\xc1\x9f\x27\xc5\
+      \x2a\x24\x73\x89\x99\x23\x03\x6b\x5c\x55\xed\x31\x17\x64\xbc\xab\xf7\x20\x00\xaa\x20\xb0\
+      \xc7\xab\xdf\x1d\x89\x89\x2f\xba\xb8\xde\x83\x7f\xd8\x07\x35\xd8\xeb\xc6\xdc\xaa\xd7";
 
 /// The request rate and burst of the busy presets.
 const BUSY_REQUESTS_PER_SECOND: usize = 200;
@@ -78,27 +89,39 @@ pub fn node_binary() -> &'static Path {
 pub fn operator_key_file() -> (tempfile::TempDir, PathBuf) {
     let directory = pigeon_platform::data_dir::private_tempdir().unwrap();
     let file = directory.path().join("operator-key");
-    pigeon_test_support::files::write(&file, [0x5a_u8; 32]).unwrap();
-    assert!(pigeon_platform::data_dir::set_permission_bits(&file, 0o600).unwrap());
+    write_private(&file, &[0x5a_u8; 32]);
     (directory, file)
 }
 
+/// The number of the next fixture identity: one counter for every node of the process, so the
+/// nodes of a test, whichever way they start, take the fixtures one after the other.
+static NEXT_IDENTITY: AtomicUsize = AtomicUsize::new(0);
+
 /// Puts a fixture identity, with its floor proof, into the empty data directory
-/// `data`: the six fixtures follow one another, so the nodes a test starts (at
-/// most six) have six different `PeerId`s.
+/// `data`: the six fixtures follow one another, so a test that starts at most six
+/// identity numbers gets six different `PeerId`s. A plain node takes one number;
+/// `spawn_on_port` takes two, one for the node and one for its successor.
 pub fn provision_identity(data: &Path) {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let identity =
-        node_identities::ALL[NEXT.fetch_add(1, Ordering::Relaxed) % node_identities::ALL.len()];
+    provision_identity_number(data, NEXT_IDENTITY.fetch_add(1, Ordering::Relaxed));
+}
+
+/// Puts the fixture identity of `number` (modulo the six fixtures) into `data`. Two numbers
+/// that follow one another are two different identities.
+fn provision_identity_number(data: &Path, number: usize) {
+    let identity = node_identities::ALL[number % node_identities::ALL.len()];
     for (name, bytes) in [
         ("node-secret.public.v1", identity.node_secret()),
         ("identity.public.v1", identity.identity()),
         ("node-proof.public.v1", identity.floor_proof().to_vec()),
     ] {
-        let file = data.join(name);
-        pigeon_test_support::files::write(&file, bytes).unwrap();
-        assert!(pigeon_platform::data_dir::set_permission_bits(&file, 0o600).unwrap());
+        write_private(&data.join(name), &bytes);
     }
+}
+
+/// Writes a file that only its owner reads, as the node asks of its key files.
+fn write_private(file: &Path, bytes: &[u8]) {
+    pigeon_test_support::files::write(file, bytes).unwrap();
+    assert!(pigeon_platform::data_dir::set_permission_bits(file, 0o600).unwrap());
 }
 
 /// A `pigeon-node` child process with its own data directory. Killed when
@@ -117,6 +140,10 @@ pub struct NodeProcess {
     operator_key_file: PathBuf,
     /// The flags the node was started with, so a restart serves the same way.
     flags: Vec<String>,
+    /// The address the node listens on, so a restart listens in the same place.
+    listen: String,
+    /// The fixture identity the node started with, so its successor has another one.
+    identity: usize,
 }
 
 /// The pieces of a started child.
@@ -126,16 +153,20 @@ struct Started {
     stderr_lines: mpsc::Receiver<String>,
 }
 
-/// Starts `pigeon-node` on the data directory `data` with `extra` flags, and
-/// pumps both of its streams into `log`.
+/// The listen address of a node that takes any free loopback TCP port.
+const ANY_PORT: &str = "/ip4/127.0.0.1/tcp/0";
+
+/// Starts `pigeon-node` on the data directory `data`, listening on `listen`, with `extra` flags,
+/// and pumps both of its streams into `log`.
 fn start(
     data: &Path,
     operator_key_file: &Path,
+    listen: &str,
     extra: &[String],
     log: &Arc<Mutex<Vec<u8>>>,
 ) -> Started {
     let mut child = Command::new(node_binary())
-        .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
+        .args(["--listen", listen])
         .args(extra)
         .arg("--data-dir")
         .arg(data)
@@ -187,14 +218,65 @@ impl NodeProcess {
 
     /// Starts a node with `extra` flags on a loopback TCP port of its choosing.
     pub fn spawn_with(extra: &[&str]) -> Self {
+        Self::spawn_listening(
+            ANY_PORT,
+            extra,
+            NEXT_IDENTITY.fetch_add(1, Ordering::Relaxed),
+        )
+    }
+
+    /// A loopback TCP port that no process holds at this moment.
+    pub fn free_port() -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    }
+
+    /// Starts a node with `extra` flags on the loopback TCP `port`. A test that wants two nodes
+    /// at one address starts this one and then its [`NodeProcess::successor`]: the second node
+    /// takes the port of the first.
+    pub fn spawn_on_port(port: u16, extra: &[&str]) -> Self {
+        // Two numbers of the one counter: the successor takes the second of the pair.
+        Self::spawn_listening(
+            &format!("/ip4/127.0.0.1/tcp/{port}"),
+            extra,
+            NEXT_IDENTITY.fetch_add(2, Ordering::Relaxed),
+        )
+    }
+
+    /// Stops this node and starts another one, with another `PeerId` and an empty data
+    /// directory, on the same address with the same flags: the node that a client finds at an
+    /// address it knows after the machine behind it was replaced. Panics for a node that did
+    /// not start on a fixed port ([`NodeProcess::spawn_on_port`]).
+    pub fn successor(self) -> Self {
+        assert!(
+            !self.listen.ends_with("/tcp/0"),
+            "only a node on a fixed port has a successor at its address"
+        );
+        let flags: Vec<String> = self.flags.clone();
+        let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
+        let (listen, identity) = (self.listen.clone(), self.identity + 1);
+        // Dropping kills the process and waits for it, which frees the port.
+        drop(self);
+        Self::spawn_listening(&listen, &flags, identity)
+    }
+
+    /// Starts a node with `extra` flags listening on `listen`, with the fixture identity
+    /// `identity`.
+    fn spawn_listening(listen: &str, extra: &[&str], identity: usize) -> Self {
         // The node refuses a data directory that others can reach, and
         // `tempdir()` makes `0777 & !umask`.
         let data = pigeon_platform::data_dir::private_tempdir().unwrap();
-        provision_identity(data.path());
+        provision_identity_number(data.path(), identity);
+        if extra.contains(&PRIVATE_NETWORK) {
+            write_private(
+                &data.path().join(PRIVATE_NETWORK_KEY_FILE),
+                PRIVATE_NETWORK_KEY,
+            );
+        }
         let (operator_key, operator_key_file) = operator_key_file();
         let flags: Vec<String> = extra.iter().map(|flag| (*flag).to_owned()).collect();
         let log = Arc::new(Mutex::new(Vec::new()));
-        let started = start(data.path(), &operator_key_file, &flags, &log);
+        let started = start(data.path(), &operator_key_file, listen, &flags, &log);
         Self {
             child: started.child,
             stdout: started.stdout,
@@ -204,7 +286,36 @@ impl NodeProcess {
             _operator_key: operator_key,
             operator_key_file,
             flags,
+            listen: listen.to_owned(),
+            identity,
         }
+    }
+
+    /// The process id of the node, for a caller that must freeze it from a thread that cannot
+    /// share this value ([`NodeProcess::pause`] needs the value itself).
+    pub fn process_id(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Freezes the node (`SIGSTOP`): its sockets stay open, so a connection to it
+    /// hangs until the client's timeout, as with a node that does not answer. The
+    /// node keeps its address (a restart would make a new peer id).
+    pub fn pause(&self) {
+        self.signal("STOP");
+    }
+
+    /// Lets a node frozen by [`NodeProcess::pause`] run again.
+    pub fn resume(&self) {
+        self.signal("CONT");
+    }
+
+    fn signal(&self, name: &str) {
+        let status = Command::new("kill")
+            .arg(format!("-{name}"))
+            .arg(self.child.id().to_string())
+            .status()
+            .expect("cannot run kill");
+        assert!(status.success(), "kill -{name} failed");
     }
 
     /// A node that admits new mailboxes only with a token, its loopback
@@ -222,23 +333,46 @@ impl NodeProcess {
         // until it is stopped.
         node.address();
         node.stop();
-        let printed = (0..tokens).map(|_| node.issue_token(&limit)).collect();
+        let printed = (0..tokens)
+            .map(|_| node.issue_token(&["--mailbox-admission", "token", "--max-mailboxes", &limit]))
+            .collect();
+        node.restart();
+        let address = node.address();
+        (node, address, printed)
+    }
+
+    /// [`NodeProcess::busy_identities_and_mailboxes`] that serves [`PRIVATE_NETWORK`] too, its
+    /// address, and `tokens` printed tokens for the mailboxes of that network, issued as in
+    /// [`NodeProcess::token_node`]. No account is a member yet ([`NodeProcess::add_member`]).
+    pub fn with_private_mailboxes(tokens: usize) -> (Self, String, Vec<String>) {
+        let limit = format!("{PRIVATE_NETWORK}={}", tokens.max(1));
+        let network = [
+            "--private-network",
+            PRIVATE_NETWORK,
+            "--private-max-mailboxes",
+            &limit,
+        ];
+        let (mut node, _address) = Self::busy_identities_and_mailboxes_with(&network);
+        node.stop();
+        let printed = (0..tokens).map(|_| node.issue_token(&network)).collect();
         node.restart();
         let address = node.address();
         (node, address, printed)
     }
 
     /// Stops the process and waits for it, which releases the data-directory lock.
-    fn stop(&mut self) {
+    pub fn stop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
 
-    /// Starts the process again on the same data directory, with the same flags.
-    fn restart(&mut self) {
+    /// Starts the process again on the same data directory, with the same flags. On a fixed port
+    /// it is the same node at the same address, once [`NodeProcess::address`] returned.
+    pub fn restart(&mut self) {
         let started = start(
             self.data.path(),
             &self.operator_key_file,
+            &self.listen,
             &self.flags,
             &self.log,
         );
@@ -247,16 +381,27 @@ impl NodeProcess {
         self.stderr_lines = started.stderr_lines;
     }
 
-    /// Runs `admission-token issue` of the stopped node and returns the token
-    /// it printed.
-    fn issue_token(&self, limit: &str) -> String {
+    /// Stops the process and starts it again with the flags `extra` instead of the ones it had, on
+    /// the same data directory and the same address.
+    pub fn restart_with(&mut self, extra: &[&str]) {
+        self.stop();
+        self.flags = extra.iter().map(|flag| (*flag).to_owned()).collect();
+        self.restart();
+    }
+
+    /// Runs `admission-token issue` of the stopped node with the flags `network`, for the private
+    /// network that they name or else the public one, and returns the token it printed.
+    fn issue_token(&self, network: &[&str]) -> String {
+        let of_private = ["--network", PRIVATE_NETWORK];
+        let named = network.contains(&PRIVATE_NETWORK).then_some(of_private);
         let output = Command::new(node_binary())
-            .args(["--mailbox-admission", "token", "--max-mailboxes", limit])
+            .args(network)
             .arg("--data-dir")
             .arg(self.data.path())
             .arg("--operator-key-file")
             .arg(&self.operator_key_file)
             .args(["admission-token", "issue"])
+            .args(named.iter().flatten())
             .env("NO_COLOR", "1")
             .env("RUST_LOG", "warn")
             .env_remove("SSLKEYLOGFILE")
@@ -270,6 +415,27 @@ impl NodeProcess {
             .find_map(|line| line.strip_prefix("token "))
             .expect("the issue output has a token line")
             .to_owned()
+    }
+
+    /// Runs `network-member add` as the owner does beside the running node: the account of the
+    /// records in `file` enters [`PRIVATE_NETWORK`]. The node takes the change at its next look.
+    /// Returns what the command printed.
+    pub fn add_member(&self, file: &Path) -> String {
+        let output = Command::new(node_binary())
+            .args(["--private-network", PRIVATE_NETWORK, "--data-dir"])
+            .arg(self.data.path())
+            .arg("--operator-key-file")
+            .arg(&self.operator_key_file)
+            .args(["network-member", "add", "--network", PRIVATE_NETWORK])
+            .arg(file)
+            .env("NO_COLOR", "1")
+            .env("RUST_LOG", "warn")
+            .env_remove("SSLKEYLOGFILE")
+            .stdin(Stdio::null())
+            .output()
+            .expect("cannot run pigeon-node network-member add");
+        assert!(output.status.success(), "network-member add failed");
+        String::from_utf8(output.stdout).expect("the answer is text")
     }
 
     /// A node that takes new mailboxes, and its address.
@@ -322,6 +488,22 @@ impl NodeProcess {
             &[&MAILBOX_FLAGS, &IDENTITY_FLAGS, extra],
             Some(BUSY_REQUESTS_PER_SECOND),
         )
+    }
+
+    /// [`NodeProcess::busy_identities_and_mailboxes`] on a fixed loopback port, for a test that
+    /// stops the node and starts it again where its clients look for it.
+    pub fn busy_identities_and_mailboxes_on_a_fixed_port() -> (Self, String) {
+        let requests = BUSY_REQUESTS_PER_SECOND.to_string();
+        let rate = [
+            "--requests-per-second",
+            &requests,
+            "--request-burst",
+            &requests,
+        ];
+        let flags = [&MAILBOX_FLAGS[..], &IDENTITY_FLAGS, &rate].concat();
+        let node = Self::spawn_on_port(Self::free_port(), &flags);
+        let address = node.address();
+        (node, address)
     }
 
     /// Starts a node with `flag_groups` and, when `requests` is set, that request

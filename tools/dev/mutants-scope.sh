@@ -46,16 +46,14 @@ ms_members() {
     done
 }
 
-# ms_scope_packages <members file>: reads NUL separated changed `.rs` paths on stdin and prints, sorted, each package of the members file
-# (`<package> <dir>` lines) that owns at least one of them: the scope of a gate run is "every changed .rs file of a workspace crate,
-# grouped by package". A path counts for the package whose directory is a whole leading component run (`crates/store/` is not
-# `crates/store-extra/`). The desktop client gets no mutants (its ordinary tests cover it), so a path under `apps/client/` counts for no package.
+# ms_scope_packages <members file>: reads NUL separated changed `.rs` paths on stdin and prints, sorted, each package of the members file (`<package> <dir>` lines) that owns at least one of them: the scope of a
+# gate run is "every changed .rs file of a workspace crate, grouped by package", except the desktop client (`apps/client`), out of scope by decision (its ordinary tests cover it; `exclude_re` cannot do it,
+# cargo-mutants ignores it for its field-deletion mutants). A path counts for the package whose directory is a whole leading component run (`crates/store/` is not `crates/store-extra/`).
 ms_scope_packages() {
     local members=$1 path name dir; local -A hit=()
     while IFS= read -r -d '' path; do
-        [[ $path != apps/client/* ]] || continue
         while read -r name dir; do
-            if [[ $path == "$dir"/* ]]; then hit[$name]=1; fi
+            if [[ $path == "$dir"/* && $dir != apps/client ]]; then hit[$name]=1; fi
         done <"$members"
     done
     if [[ ${#hit[@]} -gt 0 ]]; then printf '%s\n' "${!hit[@]}" | LC_ALL=C sort; fi
@@ -103,19 +101,34 @@ ms_config_check() {
     [[ $problems -eq 0 ]]
 }
 
+# ms_parts <package> <number of mutants>: prints in how many parts a scope with no daemon pass runs: one per 200 mutants, at most 3 (docs/dev.md, "Parts of a long scope"). Never split: the
+# packages whose tests share a fixed name outside a private temp directory, because a test of one part could then fail on a live mutant of another: the Argon2 lock files of pigeon-cli, pigeon-crypto
+# and pigeon-crypto-primitives, the ports 31000 to 31009 of pigeon-node. Status 1 when the count is no number.
+ms_parts() {
+    [[ $2 =~ ^[0-9]+$ ]] || { echo "mutants-scope: '$2' is no number of mutants" >&2; return 1; }
+    local parts=$((($2 + 199) / 200))
+    case $1 in pigeon-cli | pigeon-crypto | pigeon-crypto-primitives | pigeon-node) parts=1 ;; esac
+    echo "$((parts > 3 ? 3 : parts < 1 ? 1 : parts))"
+}
+
 # ms_join <list file> <mutants.out folder>...: the verdict of one package over its passes. A daemon card runs the default and the daemon pass on the same diff
 # (docs/dev.md, "Group-run mutants"); a mutant is red only when no pass killed it by the kill rule of tools/dev/mutants-evidence.py (imported, never copied). A mutant
-# that every pass found unviable is no row. Prints one line per red mutant, `<name>: <pass>=<what it did>; ...`, the pass being the folder name above `mutants.out`.
-# Status 0 no red row, 1 at least one, 2 when nothing can be trusted: an unreadable folder, no mutant at all, a pass whose number of outcomes differs from the lines of the list
-# file (`/target/mut/<package>.list`: a pass that lost rows would read as one that killed them) or passes that listed other mutants. Python is the only way to read
-# `outcomes.json` (no jq in the image).
+# that every pass found unviable is no row. Prints one line per red mutant, `<name>: <pass>=<what it did>; ...`, the pass being the folder name above `mutants.out`; the folders `default.<k>of<n>`
+# (the parts of a split scope) are one pass, `default`.
+# Status 0 no red row, 1 at least one, 2 when nothing can be trusted: an unreadable folder, no mutant at all, a first pass whose mutants are not exactly the names of the list
+# file (`/target/mut/<package>.list`), each as often as there: a lost, a doubled or a foreign mutant, up to 5 printed (a pass that lost rows would read as one that killed them) or a later pass that lists other mutants than the first (the daemon pass tests the survivors of the
+# first, so it holds fewer rows). Python is the only way to read `outcomes.json` (no jq in the image).
+# With `MS_SURVIVORS=1` and one folder it prints the survivors instead, one mutant name per line: the red rows over that pass alone and every caught row whose log has no `Compiling` line (the kill rule
+# of tools/dev/mutants-evidence.py); the daemon pass of a gate run tests exactly these (`just mutants <package> daemon survivors`).
 ms_join() {
     local here
     [[ $# -ge 2 ]] || { echo "mutants-scope: ms_join needs a list file and at least one mutants.out folder" >&2; return 2; }
     here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
     python3 -I -B - "$here/mutants-evidence.py" "$@" <<'PY'
+import collections
 import importlib.util
 import os
+import re
 import sys
 
 spec = importlib.util.spec_from_file_location("mutants_evidence", sys.argv[1])
@@ -123,43 +136,43 @@ evidence = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(evidence)
 
 
-def pass_rows(out):
-    """{(mutant name, n-th time the name occurs): (killed, unviable, what it did)} of one mutants.out folder."""
-    outcomes, texts = evidence.outcome_logs(out)
+NAMES_ONLY = os.environ.get("MS_SURVIVORS") == "1"
+
+
+def pass_rows(outs):
+    """{(mutant name, n-th time the name occurs): (killed, unviable, what it did)} of one pass: one mutants.out folder, or one per part."""
     rows, seen = {}, {}
-    for item in outcomes:
-        scenario = item.get("scenario")
-        if not isinstance(scenario, dict) or "Mutant" not in scenario:
-            continue
-        name = scenario["Mutant"]["name"]
-        seen[name] = seen.get(name, 0) + 1
-        summary = item["summary"]
-        text = texts.get(item.get("log_path"), "")
-        has_fail = bool(evidence.FAIL_LINE.search(text))
-        has_timeout = bool(evidence.TIMEOUT_LINE.search(text))
-        killed = summary == evidence.CAUGHT and has_fail and not has_timeout
-        if summary == evidence.CAUGHT and not has_fail:
-            what = "caught with no FAIL line"
-        elif summary == evidence.CAUGHT and has_timeout:
-            what = "caught with a TIMEOUT line"
-        else:
-            what = summary
-        rows[(name, seen[name])] = (killed, summary == "Unviable", what)
+    for outcomes, texts in map(evidence.outcome_logs, outs):
+        for item in outcomes:
+            scenario = item.get("scenario")
+            if not isinstance(scenario, dict) or "Mutant" not in scenario:
+                continue
+            name = scenario["Mutant"]["name"]
+            seen[name] = seen.get(name, 0) + 1
+            summary = item["summary"]
+            text = texts.get(item.get("log_path"), "")
+            reason = evidence.not_a_kill(summary, text)
+            killed = reason is None and (evidence.COMPILING_MARK in text or not NAMES_ONLY)
+            rows[(name, seen[name])] = (killed, summary == "Unviable", reason)
     return rows
 
 
 try:
-    expected = sum(1 for line in open(sys.argv[2], encoding="utf-8") if line.strip())
-    folders = sys.argv[3:]
-    passes = [(os.path.basename(os.path.dirname(os.path.abspath(out))), pass_rows(out)) for out in folders]
+    expected = collections.Counter(line.rstrip("\n") for line in open(sys.argv[2], encoding="utf-8") if line.strip())
+    folders = {}
+    for out in sys.argv[3:]:
+        label = os.path.basename(os.path.dirname(os.path.abspath(out)))
+        folders.setdefault(re.sub(r"^default\.\d+of\d+$", "default", label), []).append(out)
+    passes = [(label, pass_rows(outs)) for label, outs in folders.items()]
     if not passes[0][1]:
-        raise ValueError("no mutant outcome in " + folders[0])
-    for label, rows in passes:
-        if len(rows) != expected:
-            raise ValueError("the %s pass holds %d mutant outcomes, the list file %d" % (label, len(rows), expected))
+        raise ValueError("no mutant outcome in " + sys.argv[3])
+    names = collections.Counter(name for name, _n in passes[0][1])
+    if names != expected:
+        wrong = ["lost: " + name for name in expected - names] + ["doubled or foreign: " + name for name in names - expected]
+        raise ValueError("%d names of the %s pass are not those of the list file: %s" % (len(wrong), passes[0][0], "; ".join(wrong[:5])))
     first = set(passes[0][1])
     for label, rows in passes[1:]:
-        if set(rows) != first:
+        if not set(rows) <= first:
             raise ValueError("the %s pass lists other mutants than the %s pass" % (label, passes[0][0]))
 except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:
     print("mutants-scope: cannot join the passes: %r" % (error,), file=sys.stderr)
@@ -167,20 +180,20 @@ except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:
 
 red = 0
 for key in sorted(first):
-    rows = [rows[key] for _label, rows in passes]
-    if any(killed for killed, _unviable, _what in rows) or all(unviable for _killed, unviable, _what in rows):
+    held = [(label, rows[key]) for label, rows in passes if key in rows]
+    if any(row[0] for _label, row in held) or all(row[1] for _label, row in held):
         continue
     red += 1
-    print("%s: %s" % (key[0], "; ".join("%s=%s" % (label, row[2]) for (label, _rows), row in zip(passes, rows))))
+    print(key[0] if NAMES_ONLY else "%s: %s" % (key[0], "; ".join("%s=%s" % (label, row[2]) for label, row in held)))
 sys.exit(1 if red else 0)
 PY
 }
 
-# ms_signal_deaths <mutants.out folder>: prints the log of every Unviable mutant whose build a signal ended (rustc, its linker or cargo killed, as by the out-of-memory
-# killer) or crashed rustc (`internal compiler error`, `thread 'rustc' panicked`, `unstable fingerprint`, `query stack during panic`: the incremental cache can cause them): cargo turns either into
-# its own exit 101, so cargo-mutants reads it as a mutant that does not compile and `ms_join` drops it as no row. The signal text is cargo's `(signal: 9, SIGKILL: kill)` or `(signal: 25)`,
-# rustc's `failed: signal: 9 (SIGKILL)`, the C driver's `ld terminated with signal 9` and `Killed signal terminated program cc1`, and nextest's `command ... exited` with no `with code`. Only the sections after `*** mutation diff:` of a cargo-mutants 27.1.0 log are
-# searched (the diff and the mutant name quote source text); a log with no diff section is searched whole. Status 0 none, 1 at least one (run again), 2 unreadable.
+# ms_signal_deaths <mutants.out folder>: prints the log of every Unviable mutant whose build a signal ended (rustc, its linker or cargo killed, as by the out-of-memory killer) or crashed rustc
+# (`internal compiler error`, `thread 'rustc' panicked`, `unstable fingerprint`, `query stack during panic`): cargo turns either into its own exit 101, so cargo-mutants reads it as a mutant that does not
+# compile and `ms_join` drops it as no row. The signal text is cargo's `(signal: 9, SIGKILL: kill)` or `(signal: 25)`, rustc's `failed: signal: 9`, the C driver's `terminated with signal 9` and `signal terminated program`,
+# and nextest's `command ... exited` with no `with code`. Only the sections after `*** mutation diff:` of a cargo-mutants 27.1.0 log are searched (the diff and the name quote source text); a log with no diff
+# section is searched whole. Status 0 none, 1 at least one (run again), 2 unreadable.
 ms_signal_deaths() {
     local here
     [[ $# -eq 1 ]] || { echo "mutants-scope: ms_signal_deaths needs one mutants.out folder" >&2; return 2; }
@@ -285,9 +298,8 @@ ms_any_of() {
 
 # ms_mutated_modules <diff file> <package dir>: prints the nextest filterset of the test modules of the files that the diff changes: for each changed `.rs` file under
 # `<package dir>/src/` that is not a crate root (`lib.rs`, `main.rs`), `test(/^a::b::/)` for `a/b.rs` and `a/b/mod.rs`, sorted, unique, joined with ` | `; nothing (status 0)
-# when no such file changed. Why: the unit tests of a mutated file sit in `a::b::tests` and must start before the other tests of the package (`ms_node_priority`).
-# Status 1, nothing printed, when the diff is not a file, the directory is not a plain relative path, or a changed file under `src/` is not a module path of plain names
-# (the filterset is written into a TOML literal string and a nextest expression, so no other character reaches them).
+# when no such file changed (its unit tests start first, `ms_node_priority`). Status 1, nothing printed, when the diff is not a file, the directory is not a plain relative path, or a changed file under `src/`
+# is not a module path of plain names (the filterset is written into a TOML literal string and a nextest expression, so no other character reaches them).
 ms_mutated_modules() {
     local diff=$1 dir=$2 paths path rel terms=()
     [[ -f $diff ]] || { echo "mutants-scope: $diff is not a diff file" >&2; return 1; }
@@ -322,25 +334,26 @@ ms_changed_tests() {
 }
 
 # ms_node_priority <file> <package> [<modules> [<tests>]]: prints the nextest overrides (`--tool-config-file`) that order a mutant pass; nextest 0.9.149 applies the first match,
-# priority -100 to 100, higher first, other keys from `.config/nextest.toml`. In order: the node-driving tests of <file> (`ms_node_filter`) at -100; the tests of
-# <modules> (`ms_mutated_modules`) of <package> at 100; when `.config/nextest.toml` is in the working directory (the recipe runs at the repository root, the self-test
-# plants have none) the tests of its `argon2-heavy` and `nested-cargo` overrides at -50; the other tests of <tests> (`ms_changed_tests`) of <package> at 90. Why: `--fail-fast` waits for running tests, and production-cost Argon2 and
-# nested cargo builds held the CPU ~28 s of every crypto mutant before its integration killers started; an abort or hang first ends the pass with no FAIL line.
-# Only order, no test excluded. Status 1, nothing printed: a quote in the set or a filter, no heavy filter, a package that is not a plain name, bad <modules>.
+# priority -100 to 100, higher first, other keys from `.config/nextest.toml`. In order: the node-driving tests of <file> (`ms_node_filter`) at -100; when `.config/nextest.toml` is in the
+# working directory (the recipe runs at the repository root) the tests of its `argon2-heavy` and `nested-cargo` overrides at -50, also those of a changed module; of <package>, the tests directly
+# in <modules> (`ms_mutated_modules`) or in their `tests` module at 100, the others below <modules> at 95 and <tests> (`ms_changed_tests`) at 90 (why: docs/dev.md, "Order of the tests of a
+# mutant pass"). Only order, no test excluded. Status 1, nothing printed: a quote in the set or a filter, no heavy filter, a package that is not a plain name, bad <modules>.
 ms_node_priority() {
-    local expression heavy='' package=${2:-} modules=${3:-} tests=${4:-} term='test\(/\^[A-Za-z0-9_]+(::[A-Za-z0-9_]+)*::/\)'
+    local expression direct heavy='' row rows package=${2:-} modules=${3:-} tests=${4:-} term='test\(/\^[A-Za-z0-9_]+(::[A-Za-z0-9_]+)*::/\)'
     expression=$(ms_node_filter "$1") || return 1
     [[ $expression != *"'"* ]] || { echo "mutants-scope: $1 holds a single quote: the filterset is written as a TOML literal string" >&2; return 1; }
     [[ $package =~ ^[A-Za-z0-9_-]+$ ]] || { echo "mutants-scope: the package '$package' is not a plain package name" >&2; return 1; }
     [[ -z $modules || $modules =~ ^$term(\ \|\ $term)*$ ]] || { echo "mutants-scope: the modules '$modules' are not a list of test(/^a::b::/) terms" >&2; return 1; }
     [[ $tests != *"'"* ]] || { echo "mutants-scope: the changed tests hold a single quote: $tests" >&2; return 1; }
+    direct=${modules//'::/)'/'::(tests::)?[^:]+$/)'}
     if [[ -e .config/nextest.toml ]]; then
         heavy=$(python3 -I -B -c 'import sys, tomllib; o = tomllib.load(open(sys.argv[1], "rb"))["profile"]["default"]["overrides"]
 print(" | ".join("(" + " ".join(x["filter"].split()) + ")" for x in o if x.get("test-group") in ("argon2-heavy", "nested-cargo")))' .config/nextest.toml) || return 1
         [[ -n $heavy && $heavy != *"'"* ]] || { echo "mutants-scope: .config/nextest.toml has no heavy-test filter or one holds a single quote" >&2; return 1; }
     fi
-    printf '%s\n' '[[profile.default.overrides]]' "filter = '$expression'" 'priority = -100'
-    [[ -z $modules ]] || printf '%s\n' '[[profile.default.overrides]]' "filter = 'package(=$package) & ($modules)'" 'priority = 100'
-    [[ -z $heavy ]] || printf '%s\n' '[[profile.default.overrides]]' "filter = '$heavy'" 'priority = -50'
-    [[ -z $tests ]] || printf '%s\n' '[[profile.default.overrides]]' "filter = 'package(=$package) & ($tests)'" 'priority = 90'
+    rows=("-100 $expression")
+    [[ -z $heavy ]] || rows+=("-50 $heavy")
+    [[ -z $modules ]] || rows+=("100 package(=$package) & ($direct)" "95 package(=$package) & ($modules)")
+    [[ -z $tests ]] || rows+=("90 package(=$package) & ($tests)")
+    for row in "${rows[@]}"; do printf "[[profile.default.overrides]]\nfilter = '%s'\npriority = %s\n" "${row#* }" "${row%% *}"; done
 }

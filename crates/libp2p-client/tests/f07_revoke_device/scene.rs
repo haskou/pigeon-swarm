@@ -17,7 +17,7 @@
 //!   one accepted contact B, one message in the mailbox and one blob in the intro
 //!   queue of the second device, all sent through `Messenger`;
 //! - the revocation by `Device::First` behind the password gate
-//!   (`Profile::publish_device_revocation`), and the due rotation of the remaining
+//!   (`Profile::revoke_device_in_networks`), and the due rotation of the remaining
 //!   devices, run when the clock of the profile environment passes the deadline
 //!   the product drew (no shortened deadline in product code).
 //!
@@ -339,7 +339,7 @@ impl Scene {
     /// The existing device revokes the second device behind the
     /// password-or-presence gate; the `DeviceList` v+1 reaches every node.
     ///
-    /// Source: the product call `Profile::publish_device_revocation` and the
+    /// Source: the product call `Profile::revoke_device_in_networks` and the
     /// answer of the node to its publication.
     pub async fn revoke_the_second_device(&mut self) {
         Box::pin(self.world.revoke_second()).await;
@@ -442,10 +442,10 @@ impl Scene {
         Box::pin(self.world.contact_opens_late(index)).await
     }
 
-    /// How many contact-device notices the contact holds pending for the second
-    /// device (spec section 3.10.4 point 6), read from the contact's store.
-    pub async fn contact_device_notices(&self) -> usize {
-        self.world.contact_device_notices()
+    /// How many removed devices of the account the contact is shown (spec section
+    /// 3.10.4 point 6), read from the contact's store.
+    pub async fn removed_devices_shown(&self) -> u32 {
+        self.world.removed_devices_shown()
     }
 
     /// The notice the second device raised about itself, read from its profile.

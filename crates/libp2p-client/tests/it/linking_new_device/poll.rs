@@ -25,9 +25,15 @@ struct ReadingLink {
 impl LinkingConnector for ReadingLinks {
     type Node = ReadingLink;
 
-    async fn connect_linking(&self, address: &str) -> Result<ReadingLink, TransportError> {
+    async fn connect_linking(
+        &self,
+        network: &pigeon_sdk::NetworkId,
+        address: &str,
+    ) -> Result<ReadingLink, TransportError> {
         Ok(ReadingLink {
-            inner: crate::support::connector().connect_linking(address).await?,
+            inner: crate::support::connector()
+                .connect_linking(network, address)
+                .await?,
             reads: Arc::clone(&self.reads),
             on_read: Arc::clone(&self.on_read),
         })

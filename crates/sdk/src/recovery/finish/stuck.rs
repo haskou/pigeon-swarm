@@ -25,7 +25,7 @@ use crate::{
     error::{RecordCause, SdkError},
     new_device_draft::resume_new_device_keys,
     own_list::served_shows_revoked as served_list_shows_revoked,
-    port::{DirectoryConnector, DirectoryNode},
+    port::{DirectoryConnector, DirectoryNode, NetworkEntry},
     profile::{
         NodeFaultCause, Profile, ProfileError, RemovalPreview,
         pending_publication::PublicationState,
@@ -34,7 +34,7 @@ use crate::{
         candidate::RecoveryCandidate,
         discard::discard_new_profile,
         error::RecoveryError,
-        gate::GateResult,
+        gate::{GateResult, require_confirmed},
         listing::ListingContext,
         publication::{KeysRequest, ToPublish, publish_device_keys, to_publish},
     },
@@ -72,7 +72,14 @@ impl RecoveryCandidate {
     /// the profile with the seed of this candidate and reads it; nothing is
     /// signed or sent. The preview does not say the publication is stuck beyond
     /// the window, which only a node's answer shows: it says the profile has a
-    /// publication in progress, which is the state the exit applies to.
+    /// publication in progress, which is the state the exit applies to. Ask
+    /// [`preview_removed_device`](Self::preview_removed_device) first: a key that
+    /// the fetched list revokes needs no exit that signs.
+    ///
+    /// A front end must tell the person, before the confirmation, that the exit revokes the key
+    /// for good in every copy of the profile, one that published after the backup included, and
+    /// removes this whole profile, the stored messages included. The preview holds the device and
+    /// five counts only: it says neither, and the counts are not all that goes.
     ///
     /// # Errors
     /// [`RecoveryError::PublicationNotStuck`] when the profile has no publication
@@ -137,13 +144,7 @@ impl RecoveryCandidate {
             &self.seed,
             &self.environment,
         )?;
-        let now = profile.removal_preview()?;
-        if !preview.binds_to(&now) {
-            return Err(RecoveryError::PreviewForAnotherProfile);
-        }
-        if !preview.covers(&now) {
-            return Err(RecoveryError::PreviewOlderThanTheData);
-        }
+        require_confirmed(&preview, &profile)?;
         require_stuck(&profile)?;
         // A profile that kept the revocation of an earlier call is removed: it
         // sends nothing, so there is nothing to prove again either.
@@ -229,7 +230,10 @@ impl RecoveryCandidate {
             return Err(RecoveryError::PublicationNotStuck);
         };
         let node_address = pending.node_address().to_owned();
-        let mut directory = DirectoryClient::new(connector.connect_directory(&node_address).await?);
+        let node = connector
+            .connect_directory(NetworkEntry::public(), &node_address)
+            .await?;
+        let mut directory = DirectoryClient::new(node);
         publish_device_keys(
             &mut directory,
             profile,
@@ -245,8 +249,8 @@ impl RecoveryCandidate {
         Ok(())
     }
 
-    /// The resend of a linked device's profile: the same call the restart of
-    /// the linking tail makes, at the address the record keeps.
+    /// The resend of a linked device's profile, at the address the record keeps. A profile with no
+    /// publication in progress is refused before any connection is made.
     async fn resend_of_a_linked_device<C: DirectoryConnector>(
         &self,
         connector: &C,

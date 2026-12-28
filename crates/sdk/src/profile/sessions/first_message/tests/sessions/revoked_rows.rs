@@ -262,13 +262,13 @@ async fn a_floor_that_omits_the_key_deletes_its_bound_session_as_a_tombstone_doe
     let version = held.device_list_crypto().version() + 1;
     let newcomer = pigeon_crypto::mothers::device_auth_public_key();
     let other_id = alice.account.device_id().get() % 100 + 1;
-    let list = test_signing::checkpoint_list(
+    let list = signing::checkpoint_list(
         &alice.account.identity().unwrap(),
         &alice.account.identity_pq().unwrap(),
         version,
         added_at + 1,
         1,
-        &[test_signing::live(other_id, newcomer, version)],
+        &[signing::live(other_id, newcomer, version)],
     );
 
     let contact = learn(&bob, &alice, &list).unwrap();

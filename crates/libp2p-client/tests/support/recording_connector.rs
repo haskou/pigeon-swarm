@@ -20,7 +20,7 @@ use pigeon_libp2p_client::{
     Libp2pConnector,
     libp2p_node::{ClassN, ClassU, Libp2pNode},
 };
-use pigeon_proto::mailbox_id::MailboxId;
+use pigeon_proto::{directory::RecordKind, mailbox_id::MailboxId};
 use pigeon_sdk::{
     error::TransportError,
     port::{DirectoryConnector, NodeConnector},
@@ -59,6 +59,8 @@ enum IntroPolicy {
     RefuseDevice(DeviceId),
     /// Keep every blob back and answer it as stored.
     Hold,
+    /// Pass every one to the node and lose its answer.
+    LoseAnswers,
 }
 
 /// The switches of a [`Recording`]; each one is a rule of its plan.
@@ -66,6 +68,8 @@ enum IntroPolicy {
 struct Controls {
     intros: IntroPolicy,
     holding_puts: bool,
+    failing_puts: bool,
+    failing_device_lists: bool,
     /// The hooks, each run at one kind of connection.
     hooks: Vec<Rule>,
 }
@@ -79,9 +83,17 @@ impl Controls {
             IntroPolicy::RefuseAll => rules.push(intro.refuses_ticket()),
             IntroPolicy::RefuseDevice(device) => rules.push(intro.to(device).refuses_ticket()),
             IntroPolicy::Hold => rules.push(intro.holds()),
+            IntroPolicy::LoseAnswers => rules.push(intro.lose()),
         }
         if self.holding_puts {
             rules.push(Rule::on(Op::Put).holds());
+        }
+        if self.failing_puts {
+            rules.push(Rule::on(Op::Put).fails(TransportError::TimedOut));
+        }
+        if self.failing_device_lists {
+            let fetch = Rule::on(Op::FetchRecord(RecordKind::DeviceList));
+            rules.push(fetch.fails(TransportError::TimedOut));
         }
         rules
     }
@@ -102,9 +114,15 @@ fn what(op: Option<Op>) -> &'static str {
         Some(Op::ConfirmIntro) => "confirm_intro",
         Some(Op::FetchRecord(_)) => "fetch_record",
         Some(Op::FetchBundle) => "fetch_bundle",
-        Some(Op::PublishRecord(_) | Op::PublishBundle | Op::PublishPrekeys) | None => {
-            "directory_other"
-        }
+        Some(
+            Op::PublishRecord(_)
+            | Op::PublishBundle
+            | Op::PublishPrekeys
+            | Op::PublishHandle
+            | Op::LookupHandle
+            | Op::SearchHandles,
+        )
+        | None => "directory_other",
     }
 }
 
@@ -161,6 +179,11 @@ impl Recording {
         self.set(|controls| controls.intros = IntroPolicy::Hold);
     }
 
+    /// From now on the node takes an intro blob and its answer is lost: the sender sees a time-out.
+    pub fn lose_intro_answers(&self) {
+        self.set(|controls| controls.intros = IntroPolicy::LoseAnswers);
+    }
+
     /// The device and blob of every intro kept back since
     /// [`Recording::hold_intros`], oldest first; they are handed over once.
     pub fn take_held_intros(&self) -> Vec<(RemoteDevice, Vec<u8>)> {
@@ -177,6 +200,23 @@ impl Recording {
     /// was kept, so a test can write it itself, in another order.
     pub fn hold_puts(&self) {
         self.set(|controls| controls.holding_puts = true);
+    }
+
+    /// From now on every `put` ends in a timeout before it reaches the node: the node the
+    /// grant names does not answer.
+    pub fn fail_puts(&self) {
+        self.set(|controls| controls.failing_puts = true);
+    }
+
+    /// From now on a `put` reaches the node again.
+    pub fn pass_puts(&self) {
+        self.set(|controls| controls.failing_puts = false);
+    }
+
+    /// Every fetch of a device list ends in a timeout before it reaches the node while `failing`
+    /// is set: a node that withholds the lists.
+    pub fn fail_device_lists(&self, failing: bool) {
+        self.set(|controls| controls.failing_device_lists = failing);
     }
 
     /// The mailbox and blob of every put kept back since [`Recording::hold_puts`],
@@ -272,19 +312,31 @@ impl NodeConnector for Recording {
     type Own = RecordingOwn;
     type Outbound = RecordingOutbound;
 
-    async fn connect_own(&self, address: &str) -> Result<RecordingOwn, TransportError> {
-        self.shell.connect_own(address).await
+    async fn connect_own(
+        &self,
+        network: &pigeon_sdk::NetworkId,
+        address: &str,
+    ) -> Result<RecordingOwn, TransportError> {
+        self.shell.connect_own(network, address).await
     }
 
-    async fn connect_outbound(&self, address: &str) -> Result<RecordingOutbound, TransportError> {
-        self.shell.connect_outbound(address).await
+    async fn connect_outbound(
+        &self,
+        entry: pigeon_sdk::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<RecordingOutbound, TransportError> {
+        self.shell.connect_outbound(entry, address).await
     }
 }
 
 impl DirectoryConnector for Recording {
     type Node = RecordingDirectory;
 
-    async fn connect_directory(&self, address: &str) -> Result<RecordingDirectory, TransportError> {
-        self.shell.connect_directory(address).await
+    async fn connect_directory(
+        &self,
+        entry: pigeon_sdk::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<RecordingDirectory, TransportError> {
+        self.shell.connect_directory(entry, address).await
     }
 }

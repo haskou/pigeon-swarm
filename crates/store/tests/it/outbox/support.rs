@@ -10,11 +10,11 @@ use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::seed::Seed;
-use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordKeyPrefix};
+use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
 use pigeon_store::outbox::{
-    PendingCopy, QueuedCopy, Route, enqueue_in, finish_in, keep_pending_in,
+    PendingCopy, QueuedCopy, Route, SealedBlob, enqueue_in, finish_in, keep_pending_in,
 };
 
 pub(crate) const SEED_A: &[u8] =
@@ -44,11 +44,6 @@ pub(crate) fn address(seed: &[u8], id: u8, key: DeviceAuthPublicKey) -> SessionR
     SessionRecordAddress::of(&crate::shared::remote_device(seed, id, key)).unwrap()
 }
 
-/// The prefix that holds every address of `key` in the account of `seed`.
-pub(crate) fn key_prefix(seed: &[u8], key: &DeviceAuthPublicKey) -> SessionRecordKeyPrefix {
-    SessionRecordKeyPrefix::of(&account(seed), key)
-}
-
 /// A fresh device key.
 pub(crate) fn key() -> DeviceAuthPublicKey {
     pigeon_crypto::mothers::device_auth_public_key()
@@ -69,7 +64,7 @@ pub(crate) fn copy(id: MessageId, at: u64) -> QueuedCopy {
         at,
         Route::Mailbox { network: vec![1] },
         Attempt::Control,
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap()
 }
@@ -81,7 +76,7 @@ pub(crate) fn copy_of_len(id: MessageId, at: u64, len: usize) -> QueuedCopy {
         at,
         Route::Mailbox { network: vec![1] },
         Attempt::Control,
-        vec![0x5A; len],
+        SealedBlob::for_tests(&vec![0x5A; len]),
     )
     .unwrap()
 }
@@ -143,7 +138,7 @@ pub(crate) fn message_copy(id: MessageId, at: u64, index: u64) -> QueuedCopy {
         Attempt::First {
             history_index: index,
         },
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap()
 }
@@ -154,12 +149,13 @@ pub(crate) fn reseal_copy(id: MessageId, at: u64, index: u64) -> QueuedCopy {
         id,
         at,
         Route::Intro {
+            network: vec![1],
             custodian: vec![9, 9],
         },
         Attempt::Reseal {
             history_index: index,
         },
-        vec![4, 5, 6],
+        SealedBlob::for_tests(&[4, 5, 6]),
     )
     .unwrap()
 }

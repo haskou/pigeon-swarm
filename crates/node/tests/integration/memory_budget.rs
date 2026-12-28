@@ -33,10 +33,9 @@ use common::{
 use libp2p::{
     Multiaddr, PeerId, Swarm, SwarmBuilder,
     futures::StreamExt as _,
-    noise,
     request_response::{self, OutboundFailure, ProtocolSupport},
     swarm::SwarmEvent,
-    tcp, yamux,
+    tcp, tls, yamux,
 };
 use pigeon_crypto::clock::Clock as _;
 use pigeon_net::mailbox_v1::protocol;
@@ -119,7 +118,7 @@ async fn hold_streams(node: &Multiaddr, streams: usize) -> Holder {
             .with_tokio()
             .with_tcp(
                 tcp::Config::default(),
-                noise::Config::new,
+                tls::Config::new,
                 yamux::Config::default,
             )
             .unwrap()

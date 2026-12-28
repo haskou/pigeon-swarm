@@ -1,0 +1,20 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/*
+ * The two font faces of the client, served from the closed list of files of
+ * the app: one variable face of Inter for every weight of the UI text, and
+ * Liberation Mono for codes. This is the only style sheet that loads a file.
+ */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: block;
+  src: url("/fonts/InterVariable.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Liberation Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url("/fonts/LiberationMono-Regular.ttf") format("truetype");
+}

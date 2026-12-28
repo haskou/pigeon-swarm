@@ -5,13 +5,13 @@
 //!
 //! Every check here is the node's check (`CryptoLinkingConfirmVerifier`):
 //! `DeviceAuthSignature::from_bytes`, then `DeviceAuthPublicKey::verify` over
-//! `linking_confirm_signed_bytes`, with real keys and real signatures. The
+//! `node_bound_confirm_fields`, with real keys and real signatures. The
 //! known answer of the bytes themselves is tested in `pigeon-proto`.
 
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::limits::MAX_GET_BLOBS;
 use pigeon_proto::mailbox_v1::{
-    IntroBlobName, IntroBlobNames, IntroQueueKey, linking_confirm_signed_bytes,
+    IntroBlobName, IntroBlobNames, IntroQueueKey, LINKING_CONFIRM_DOMAIN, node_bound_confirm_fields,
 };
 
 use super::confirm_proof::LinkingConfirmProof;
@@ -54,13 +54,13 @@ fn statement(
     nonce: &ChallengeNonce,
     names: &IntroBlobNames,
 ) -> Vec<u8> {
-    linking_confirm_signed_bytes(node, queue, nonce, names).expect("a valid peer id")
+    node_bound_confirm_fields(node, queue, nonce, names).expect("a valid peer id")
 }
 
 /// The node's check, exactly as `CryptoLinkingConfirmVerifier` makes it.
 fn verifies(key: &DeviceAuthPublicKey, statement: &[u8], proof: &[u8; 64]) -> bool {
     DeviceAuthSignature::from_bytes(proof)
-        .and_then(|signature| key.verify(statement, &signature))
+        .and_then(|signature| key.verify(LINKING_CONFIRM_DOMAIN, statement, &signature))
         .is_ok()
 }
 
@@ -201,7 +201,10 @@ fn a_confirm_by_another_device_key_fails() {
 fn a_confirm_by_the_identity_key_instead_of_the_device_key_fails() {
     let identity = identity();
     let signed_bytes = statement(NODE, &queue_of(&identity), &nonce(1), &names(1));
-    let signature = sign_bytes(identity.test_signer(), &signed_bytes);
+    let signature = sign_bytes(
+        identity.test_signer(),
+        &[LINKING_CONFIRM_DOMAIN.as_bytes(), &signed_bytes].concat(),
+    );
     assert!(!verifies(
         identity.device_auth_public_key(),
         &signed_bytes,

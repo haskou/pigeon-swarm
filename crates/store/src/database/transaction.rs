@@ -36,11 +36,10 @@ pub struct Transaction<'database> {
 /// `RawRecords`, so both go through the same handle.
 ///
 /// This is the one raw writer of the crate and it is crate-private: it checks no
-/// name. The public writers of [`Database`] and [`Transaction`] call
-/// `reserved::refuse` first: it closes the sessions, history and outbox
-/// namespaces and the profile format record to writers, and the history, the
-/// outbox and the format record to deleters, so those rows are written only
-/// through the module that owns their meaning.
+/// name. The public writers and deleters of [`Database`] and [`Transaction`]
+/// call `reserved::refuse` first: it refuses the profile format record and the
+/// namespaces that `NAMESPACES` in `database/reserved.rs` closes to that access,
+/// so those rows are written only through the module that owns their meaning.
 pub(crate) trait RawRecords {
     /// As [`Database::get`].
     fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError>;
@@ -148,8 +147,8 @@ impl Transaction<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
-    /// the sessions table, the chat history or the outbox (nothing is written;
+    /// [`StoreError::ReservedRecordName`] when only the module of its table writes `name`: the
+    /// names are in `NAMESPACES` of `database/reserved.rs` (nothing is written;
     /// a closure that returns the error rolls the whole transaction back),
     /// [`StoreError::BackendFault`],
     /// [`StoreError::ContainerAuthentication`], [`StoreError::RecordAuthentication`]
@@ -187,9 +186,8 @@ impl Transaction<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
-    /// the chat history (its rows go only together, with the conversation) or
-    /// of the outbox (its rows end only by the table of the outbox),
+    /// [`StoreError::ReservedRecordName`] when only the module of its table removes `name`: the
+    /// names are in `NAMESPACES` of `database/reserved.rs` (nothing is removed),
     /// [`StoreError::BackendFault`],
     /// [`StoreError::ContainerAuthentication`],
     /// [`StoreError::RecordAuthentication`] when the row does not match its

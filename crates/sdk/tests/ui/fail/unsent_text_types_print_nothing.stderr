@@ -1,0 +1,56 @@
+error[E0277]: `StoredUnsentText` doesn't implement `Debug`
+ --> tests/ui/fail/unsent_text_types_print_nothing.rs:7:22
+  |
+7 |     let _ = format!("{text:?} {texts:?} {accounts:?}");
+  |                      ^^^^^^^^ `StoredUnsentText` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `StoredUnsentText`
+  = note: required for `&StoredUnsentText` to implement `Debug`
+
+error[E0277]: `UnsentTextList` doesn't implement `Debug`
+ --> tests/ui/fail/unsent_text_types_print_nothing.rs:7:31
+  |
+7 |     let _ = format!("{text:?} {texts:?} {accounts:?}");
+  |                               ^^^^^^^^^ `UnsentTextList` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `UnsentTextList`
+  = note: required for `&UnsentTextList` to implement `Debug`
+
+error[E0277]: `AccountsWithUnsent` doesn't implement `Debug`
+ --> tests/ui/fail/unsent_text_types_print_nothing.rs:7:41
+  |
+7 |     let _ = format!("{text:?} {texts:?} {accounts:?}");
+  |                                         ^^^^^^^^^^^^ `AccountsWithUnsent` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `AccountsWithUnsent`
+  = note: required for `&AccountsWithUnsent` to implement `Debug`
+
+error[E0277]: `StoredUnsentText` doesn't implement `std::fmt::Display`
+ --> tests/ui/fail/unsent_text_types_print_nothing.rs:8:22
+  |
+8 |     let _ = format!("{text} {texts} {accounts}");
+  |                      ^^^^^^ `StoredUnsentText` cannot be formatted with the default formatter
+  |
+  = help: the trait `std::fmt::Display` is not implemented for `StoredUnsentText`
+  = note: in format strings you may be able to use `{:?}` (or `{:#?}` for pretty-print) instead
+  = note: required for `&StoredUnsentText` to implement `std::fmt::Display`
+
+error[E0277]: `UnsentTextList` doesn't implement `std::fmt::Display`
+ --> tests/ui/fail/unsent_text_types_print_nothing.rs:8:29
+  |
+8 |     let _ = format!("{text} {texts} {accounts}");
+  |                             ^^^^^^^ `UnsentTextList` cannot be formatted with the default formatter
+  |
+  = help: the trait `std::fmt::Display` is not implemented for `UnsentTextList`
+  = note: in format strings you may be able to use `{:?}` (or `{:#?}` for pretty-print) instead
+  = note: required for `&UnsentTextList` to implement `std::fmt::Display`
+
+error[E0277]: `AccountsWithUnsent` doesn't implement `std::fmt::Display`
+ --> tests/ui/fail/unsent_text_types_print_nothing.rs:8:37
+  |
+8 |     let _ = format!("{text} {texts} {accounts}");
+  |                                     ^^^^^^^^^^ `AccountsWithUnsent` cannot be formatted with the default formatter
+  |
+  = help: the trait `std::fmt::Display` is not implemented for `AccountsWithUnsent`
+  = note: in format strings you may be able to use `{:?}` (or `{:#?}` for pretty-print) instead
+  = note: required for `&AccountsWithUnsent` to implement `std::fmt::Display`

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The contact card, version 2: who to write to and where to reach them (ADR 0021 section 2.7, spec
+//! The contact card, version 2: who to write to and where to reach them (ADR 0021 section 2.12.1, spec
 //! section 4.5). It names no mailbox, because a sender writes to a mailbox only with a grant, and a
 //! first message goes through the intro queue of the device.
 //!
@@ -13,13 +13,20 @@
 //! The account id is a claim: the sender resolves the account through the directory of a card node
 //! and proves that the `IdentityDoc` it is served hashes to the claim before it trusts anything
 //! (`resolve_claimed_account`). Nothing here echoes the input in an error.
+//!
+//! The text form (`PIGEON://CARD/` and Crockford base32) is [`ContactCard::to_text`] and
+//! [`ContactCard::from_text`] (ADR 0021 section 2.12.1).
 
 use libp2p_identity::PeerId;
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 
+mod text;
+
+pub use text::{CARD_TEXT_PREFIX, MAX_CARD_TEXT_BYTES, MAX_CARD_TEXT_INPUT_BYTES};
+
 use crate::{
     error::SdkError,
-    linking_code::{MAX_ADDRESS_BYTES, MIN_ADDRESS_BYTES, canonical_address},
+    linking_code::{CheckCode, MAX_ADDRESS_BYTES, MIN_ADDRESS_BYTES, canonical_address},
 };
 
 /// The version byte of this layout.
@@ -35,7 +42,7 @@ const LENGTH_FIELD_BYTES: usize = 2;
 const FIXED_BYTES: usize = 1 + ACCOUNT_ID_LEN + 1;
 
 /// The largest card: the fixed part and [`MAX_CARD_NODES`] addresses of the
-/// longest size, each with its length field (ADR 0021 section 2.7). Derived from
+/// longest size, each with its length field (ADR 0021 section 2.12.1). Derived from
 /// the bounds, so it cannot drift from them.
 pub const MAX_CARD_BYTES: usize =
     FIXED_BYTES + MAX_CARD_NODES * (LENGTH_FIELD_BYTES + MAX_ADDRESS_BYTES);
@@ -69,6 +76,15 @@ pub enum ContactCardError {
     /// A byte follows the last address.
     #[error("the contact card has bytes after its last address")]
     TrailingBytes,
+    /// The text does not start with the card prefix, `PIGEON://CARD/`.
+    #[error("the text is not a contact card text")]
+    WrongPrefix,
+    /// The text has a character that is not an upper-case symbol of the alphabet.
+    #[error("the contact card text has an invalid symbol")]
+    InvalidSymbol,
+    /// The symbols are not the canonical encoding of any byte string.
+    #[error("the contact card text is not canonical")]
+    InvalidEncoding,
 }
 
 /// One node of a card: its address in the form the transport dials, and the peer
@@ -78,6 +94,19 @@ struct CardNode {
     text: String,
     binary: Vec<u8>,
     peer_id: PeerId,
+}
+
+impl CardNode {
+    /// The node at the multiaddr `binary`, which must be canonical and end in `/p2p/<peer id>`.
+    fn at_binary_address(binary: &[u8]) -> Result<Self, ContactCardError> {
+        let (address, peer_id) =
+            canonical_address(binary).ok_or(ContactCardError::InvalidAddress)?;
+        Ok(Self {
+            text: address.to_string(),
+            binary: binary.to_vec(),
+            peer_id,
+        })
+    }
 }
 
 /// A device's public card. Public data; no secret in it.
@@ -128,6 +157,29 @@ impl ContactCard {
         Self::new_crypto(account_id.as_crypto(), node_addresses)
     }
 
+    /// A card for `account_id` at the multiaddrs `addresses` in binary form, as
+    /// [`ContactCard::node_bytes`] gives them.
+    ///
+    /// # Errors
+    /// The errors of [`ContactCard::new_crypto`].
+    pub(crate) fn at_binary_addresses<'a>(
+        account_id: &AccountId,
+        addresses: impl Iterator<Item = &'a [u8]>,
+    ) -> Result<Self, ContactCardError> {
+        let nodes = addresses
+            .map(CardNode::at_binary_address)
+            .collect::<Result<_, _>>()?;
+        Self::checked(*account_id.as_bytes(), nodes)
+    }
+
+    /// The card without the nodes at the addresses `left_out` accepts, or `None` when no node is
+    /// left.
+    pub(crate) fn without_nodes(self, left_out: impl Fn(&str) -> bool) -> Option<Self> {
+        let mut card = self;
+        card.nodes.retain(|node| !left_out(&node.text));
+        (!card.nodes.is_empty()).then_some(card)
+    }
+
     /// The count and duplicate rules, shared by the writer and the reader.
     fn checked(
         account_id: [u8; ACCOUNT_ID_LEN],
@@ -154,9 +206,22 @@ impl ContactCard {
         &self.account_id
     }
 
+    /// The account number of the account the card names. It is a claim, as
+    /// [`ContactCard::account_bytes`] is: it says which account the card is of, and is no
+    /// proof of who the person is.
+    #[must_use]
+    pub fn account_number(&self) -> CheckCode {
+        CheckCode::of_hash_bytes(&self.account_id)
+    }
+
     /// The node addresses, in card order, as the transport dials them.
     pub fn node_addresses(&self) -> impl Iterator<Item = &str> {
         self.nodes.iter().map(|node| node.text.as_str())
+    }
+
+    /// The node addresses, in card order, as multiaddrs in binary form.
+    pub(crate) fn node_bytes(&self) -> impl Iterator<Item = &[u8]> {
+        self.nodes.iter().map(|node| node.binary.as_slice())
     }
 
     /// The bytes to hand out.
@@ -211,13 +276,7 @@ impl ContactCard {
             let (binary, after) = after
                 .split_at_checked(length)
                 .ok_or(ContactCardError::Truncated)?;
-            let (address, peer_id) =
-                canonical_address(binary).ok_or(ContactCardError::InvalidAddress)?;
-            nodes.push(CardNode {
-                text: address.to_string(),
-                binary: binary.to_vec(),
-                peer_id,
-            });
+            nodes.push(CardNode::at_binary_address(binary)?);
             rest = after;
         }
         let card = Self::checked(account_id, nodes)?;
@@ -228,27 +287,29 @@ impl ContactCard {
     }
 }
 
-/// The nodes of a card by role: the one place that
-/// tells the node of the mailbox from the intro nodes, for the send and for
-/// adding a contact.
+/// The intro nodes of a card or of a made target: the nodes of the directory, the bundle and the
+/// intro queue of the recipient.
+///
+/// A card names no node a `Put` may go to: the node of the recipient's mailbox is the one its
+/// grant names (ADR 0021 section 2.16.1), so a mailbox id is never shown to a node a card chose.
 pub(crate) struct CardNodes<'a> {
-    /// The first node: the one that keeps the mailbox, where a `Put` goes.
-    pub(crate) mailbox: &'a str,
-    /// The nodes of the directory, the bundle and the intro queue: every node
-    /// after the first when the card has two or more, the one node otherwise.
+    /// The nodes of the directory, the bundle and the intro queue: every node after the first when
+    /// the card has two or more (the first holds the mailbox), the one node otherwise.
     pub(crate) intro: &'a [&'a str],
 }
 
 impl<'a> CardNodes<'a> {
-    /// The roles of `addresses`, the node addresses of a card in card order.
+    /// The intro nodes of `addresses`, the node addresses of a card the recipient issued, in card
+    /// order: the first holds the mailbox, so it is an intro node only when it is the only one.
     ///
     /// # Errors
     /// [`SdkError::NoNodeAddress`] for no address (a card always names one).
     pub(crate) fn of(addresses: &'a [&'a str]) -> Result<Self, SdkError> {
-        let mailbox = addresses.first().ok_or(SdkError::NoNodeAddress)?;
+        if addresses.is_empty() {
+            return Err(SdkError::NoNodeAddress);
+        }
         let intro = addresses.get(1..).filter(|rest| !rest.is_empty());
         Ok(Self {
-            mailbox,
             intro: intro.unwrap_or(addresses),
         })
     }
@@ -262,13 +323,33 @@ impl<'a> CardNodes<'a> {
             .map(|(_address, peer)| peer.to_bytes())
     }
 
-    /// The address, among the intro nodes of the card, of the node whose peer
-    /// id is `custodian`.
-    pub(crate) fn custodian_address(&self, custodian: &[u8]) -> Option<&'a str> {
-        self.intro
-            .iter()
-            .copied()
-            .find(|address| Self::peer_id_bytes(address).is_some_and(|bytes| bytes == custodian))
+    /// The intro nodes in the one order in which a waiting copy is offered to them and a text
+    /// behind it is sealed for them (ADR 0021 section 2.6.2, rule 6): the node whose peer id is
+    /// `custodian` first, when it is one of them, then the others in card order. Each is there
+    /// once, because no card names a node twice.
+    pub(crate) fn starting_at(&self, custodian: Option<&[u8]>) -> Vec<&'a str> {
+        let is_custodian = |address: &&str| {
+            custodian.is_some_and(|custodian| {
+                Self::peer_id_bytes(address).is_some_and(|bytes| bytes == custodian)
+            })
+        };
+        let (mut first, others): (Vec<&'a str>, Vec<&'a str>) =
+            self.intro.iter().copied().partition(is_custodian);
+        first.extend(others);
+        first
+    }
+
+    /// Every address of `addresses` as an intro node: a target this device made of a held
+    /// contact names the nodes kept with it or this device's directory node, and no node of the
+    /// mailbox.
+    ///
+    /// # Errors
+    /// [`SdkError::NoNodeAddress`] for no address.
+    pub(crate) fn intro_only(addresses: &'a [&'a str]) -> Result<Self, SdkError> {
+        if addresses.is_empty() {
+            return Err(SdkError::NoNodeAddress);
+        }
+        Ok(Self { intro: addresses })
     }
 }
 

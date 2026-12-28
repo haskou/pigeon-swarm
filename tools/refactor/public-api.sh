@@ -79,12 +79,12 @@ refactor_image() {
   echo "pigeon-refactor:$hash"
 }
 
-# Starts the derived image on the tree $1 with the command "${@:3}"; $2 is the image tag.
+# Starts the derived image on the tree $1 with the command "${@:3}"; $2 is the image tag. A low CPU weight: a gate run may run beside it (docs/dev.md).
 run_image() {
   local root=$1 tag=$2 name=()
   shift 2
   [ -z "${RUN_IMAGE_NAME-}" ] || name=(--name "$RUN_IMAGE_NAME")
-  docker run --rm "${name[@]}" --security-opt no-new-privileges -i \
+  docker run --rm --cpu-shares 64 "${name[@]}" --security-opt no-new-privileges -i \
     -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
     -e DEV_UID="$(id -u)" -e DEV_GID="$(id -g)" \
     -v "$root":/w \
@@ -195,7 +195,8 @@ keys_plants() {
   copy=$(mktemp -d)
   bad=0
   [ -e "${plants[0]}" ] || { keys_red "no plant in $KEYS_DIR/plants"; return 1; }
-  tar -C /w --exclude=./.git -cf - . | tar -C "$copy" -xf -
+  # Without target/: an e2e flow beside this check rewrites its report there, and tar ends red on a file that changes while it reads.
+  tar -C /w --exclude=./.git --exclude=./target -cf - . | tar -C "$copy" -xf -
   cp "$copy/crates/keys/src/lib.rs" "$copy/lib.rs.green"
   for plant in "${plants[@]}"; do
     name=$(basename "$plant" .rs)

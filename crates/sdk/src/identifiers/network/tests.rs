@@ -37,3 +37,9 @@ fn network_ids_are_ordered_byte_wise_and_print_as_the_lower_id() {
         format!("{:?}", ProtoNetworkId::new(b"a".to_vec()).unwrap())
     );
 }
+
+#[test]
+fn only_the_public_id_is_public() {
+    assert!(NetworkId::public().is_public());
+    assert!(!NetworkId::new(b"n1".to_vec()).unwrap().is_public());
+}

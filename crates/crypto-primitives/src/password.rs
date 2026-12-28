@@ -138,6 +138,21 @@ impl fmt::Display for PasswordKeyError {
 
 impl std::error::Error for PasswordKeyError {}
 
+/// The Argon2id output of the start-up self-test (ADR 0001 section 2.15):
+/// vector A of ADR 0002 section 2.9.1 at 1 MiB. It takes no argument and its
+/// inputs are published, so it never sees a password or a salt of a profile,
+/// and the 256 MiB floor of a [`Cost`] is unchanged. `None` when the matrix is
+/// refused or Argon2 refuses its inputs, which is a failed self-test.
+#[must_use]
+pub fn known_answer() -> Option<[u8; 32]> {
+    const PASSWORD: &[u8] = b"correct horse battery staple";
+    const SALT: [u8; SALT_LEN] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+    const VECTOR_MEMORY_KIB: u32 = 1024;
+    argon2id_core(PASSWORD, &SALT, VECTOR_MEMORY_KIB, PASSES)
+        .ok()
+        .map(|output| *output.expose())
+}
+
 /// Derives the password key of `password` (the NFKC bytes) and `salt` at
 /// `cost`.
 ///
@@ -178,7 +193,8 @@ pub(crate) fn argon2id(
 }
 
 /// Steps 3 to 6 at `memory_kib` and `passes`, with `p` = 4, and no group
-/// check: the product reaches it only through [`argon2id`], at `t` = 3.
+/// check: the product reaches it only through [`argon2id`] and
+/// [`known_answer`], at `t` = 3.
 fn argon2id_core(
     password: &[u8],
     salt: &[u8],

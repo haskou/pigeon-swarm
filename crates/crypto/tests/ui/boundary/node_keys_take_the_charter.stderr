@@ -1,7 +1,7 @@
 error[E0061]: this function takes 2 arguments but 1 argument was supplied
-  --> tests/ui/boundary/node_keys_take_the_charter.rs:21:5
+  --> tests/ui/boundary/node_keys_take_the_charter.rs:24:5
    |
-21 |     draw_operator_key(&mut block);
+24 |     draw_operator_key(&mut block);
    |     ^^^^^^^^^^^^^^^^^ ---------- argument #1 of type `&pigeon_node_charter::NodeCharter` is missing
    |
 note: function defined here
@@ -11,13 +11,13 @@ note: function defined here
    |        ^^^^^^^^^^^^^^^^^
 help: provide the argument
    |
-21 |     draw_operator_key(/* &NodeCharter */, &mut block);
+24 |     draw_operator_key(/* &NodeCharter */, &mut block);
    |                       +++++++++++++++++++
 
 error[E0061]: this function takes 2 arguments but 1 argument was supplied
-  --> tests/ui/boundary/node_keys_take_the_charter.rs:22:13
+  --> tests/ui/boundary/node_keys_take_the_charter.rs:25:13
    |
-22 |     let _ = OperatorKey::from_file_block(LockedBytes::<32>::zeroed());
+25 |     let _ = OperatorKey::from_file_block(LockedBytes::<32>::zeroed());
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ --------------------------- argument #1 of type `&pigeon_node_charter::NodeCharter` is missing
    |
 note: associated function defined here
@@ -27,13 +27,13 @@ note: associated function defined here
    |            ^^^^^^^^^^^^^^^
 help: provide the argument
    |
-22 |     let _ = OperatorKey::from_file_block(/* &NodeCharter */, LockedBytes::<32>::zeroed());
+25 |     let _ = OperatorKey::from_file_block(/* &NodeCharter */, LockedBytes::<32>::zeroed());
    |                                          +++++++++++++++++++
 
 error[E0061]: this function takes 4 arguments but 3 arguments were supplied
-  --> tests/ui/boundary/node_keys_take_the_charter.rs:23:13
+  --> tests/ui/boundary/node_keys_take_the_charter.rs:26:13
    |
-23 |     let _ = seal_new_node_secret(key, instance, clock);
+26 |     let _ = seal_new_node_secret(key, instance, clock);
    |             ^^^^^^^^^^^^^^^^^^^^ --- argument #1 of type `&pigeon_node_charter::NodeCharter` is missing
    |
 note: function defined here
@@ -43,13 +43,13 @@ note: function defined here
    |        ^^^^^^^^^^^^^^^^^^^^
 help: provide the argument
    |
-23 |     let _ = seal_new_node_secret(/* &NodeCharter */, key, instance, clock);
+26 |     let _ = seal_new_node_secret(/* &NodeCharter */, key, instance, clock);
    |                                  +++++++++++++++++++
 
 error[E0061]: this function takes 5 arguments but 4 arguments were supplied
-  --> tests/ui/boundary/node_keys_take_the_charter.rs:24:13
+  --> tests/ui/boundary/node_keys_take_the_charter.rs:27:13
    |
-24 |     let _ = seal_new_identity_seed(key, secret, instance, clock);
+27 |     let _ = seal_new_identity_seed(key, secret, instance, clock);
    |             ^^^^^^^^^^^^^^^^^^^^^^ --- argument #1 of type `&pigeon_node_charter::NodeCharter` is missing
    |
 note: function defined here
@@ -59,13 +59,13 @@ note: function defined here
    |        ^^^^^^^^^^^^^^^^^^^^^^
 help: provide the argument
    |
-24 |     let _ = seal_new_identity_seed(/* &NodeCharter */, key, secret, instance, clock);
+27 |     let _ = seal_new_identity_seed(/* &NodeCharter */, key, secret, instance, clock);
    |                                    +++++++++++++++++++
 
 error[E0061]: this function takes 4 arguments but 3 arguments were supplied
-  --> tests/ui/boundary/node_keys_take_the_charter.rs:25:13
+  --> tests/ui/boundary/node_keys_take_the_charter.rs:28:13
    |
-25 |     let _ = open_node_secret(key, instance, bytes);
+28 |     let _ = open_node_secret(key, instance, bytes);
    |             ^^^^^^^^^^^^^^^^ --- argument #1 of type `&pigeon_node_charter::NodeCharter` is missing
    |
 note: function defined here
@@ -75,13 +75,13 @@ note: function defined here
    |        ^^^^^^^^^^^^^^^^
 help: provide the argument
    |
-25 |     let _ = open_node_secret(/* &NodeCharter */, key, instance, bytes);
+28 |     let _ = open_node_secret(/* &NodeCharter */, key, instance, bytes);
    |                              +++++++++++++++++++
 
 error[E0061]: this function takes 4 arguments but 3 arguments were supplied
-  --> tests/ui/boundary/node_keys_take_the_charter.rs:26:13
+  --> tests/ui/boundary/node_keys_take_the_charter.rs:29:13
    |
-26 |     let _ = open_identity_seed(key, instance, bytes);
+29 |     let _ = open_identity_seed(key, instance, bytes);
    |             ^^^^^^^^^^^^^^^^^^ --- argument #1 of type `&pigeon_node_charter::NodeCharter` is missing
    |
 note: function defined here
@@ -91,13 +91,13 @@ note: function defined here
    |        ^^^^^^^^^^^^^^^^^^
 help: provide the argument
    |
-26 |     let _ = open_identity_seed(/* &NodeCharter */, key, instance, bytes);
+29 |     let _ = open_identity_seed(/* &NodeCharter */, key, instance, bytes);
    |                                +++++++++++++++++++
 
 error[E0061]: this function takes 2 arguments but 1 argument was supplied
-  --> tests/ui/boundary/node_keys_take_the_charter.rs:27:13
+  --> tests/ui/boundary/node_keys_take_the_charter.rs:30:13
    |
-27 |     let _ = NodeHedgeKey::derive(secret);
+30 |     let _ = NodeHedgeKey::derive(secret);
    |             ^^^^^^^^^^^^^^^^^^^^ ------ argument #1 of type `&pigeon_node_charter::NodeCharter` is missing
    |
 note: associated function defined here
@@ -107,5 +107,37 @@ note: associated function defined here
    |            ^^^^^^
 help: provide the argument
    |
-27 |     let _ = NodeHedgeKey::derive(/* &NodeCharter */, secret);
+30 |     let _ = NodeHedgeKey::derive(/* &NodeCharter */, secret);
    |                                  +++++++++++++++++++
+
+error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+  --> tests/ui/boundary/node_keys_take_the_charter.rs:31:13
+   |
+31 |     let _ = open_network_key(key, network, bytes);
+   |             ^^^^^^^^^^^^^^^^ --- argument #1 of type `&pigeon_node_charter::NodeCharter` is missing
+   |
+note: function defined here
+  --> src/node_keys.rs
+   |
+   | pub fn open_network_key(
+   |        ^^^^^^^^^^^^^^^^
+help: provide the argument
+   |
+31 |     let _ = open_network_key(/* &NodeCharter */, key, network, bytes);
+   |                              +++++++++++++++++++
+
+error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+  --> tests/ui/boundary/node_keys_take_the_charter.rs:32:13
+   |
+32 |     let _ = seal_network_key_for_tests(key, network, LockedBytes::<32>::zeroed());
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^ --- argument #1 of type `&pigeon_node_charter::NodeCharter` is missing
+   |
+note: function defined here
+  --> src/node_keys.rs
+   |
+   | pub fn seal_network_key_for_tests(
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: provide the argument
+   |
+32 |     let _ = seal_network_key_for_tests(/* &NodeCharter */, key, network, LockedBytes::<32>::zeroed());
+   |                                        +++++++++++++++++++

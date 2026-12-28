@@ -10,6 +10,10 @@
 //! connection before it asks SQLite for the write lock, so a test knows the write is
 //! in the state it wants without a sleep.
 //!
+//! Two more are at the end of a write: the answer of its commit ([`commit`]), which a
+//! test replaces by an error, and the moment after it, before the account is read again
+//! ([`after_commit`]).
+//!
 //! The hooks are per thread, because a store runs on the thread of its caller.
 
 /// Called by a store right before it checks the signatures of a record. In a
@@ -24,15 +28,30 @@ pub(in crate::records) const fn reached() {}
 #[inline]
 pub(in crate::records) const fn decided() {}
 
+/// Commits `transaction`.
+#[cfg(not(test))]
+#[inline]
+pub(in crate::records) fn commit(transaction: rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+    transaction.commit()
+}
+
+/// Called after a commit, before the members in memory read the account again. In a
+/// build that is not a test it does nothing.
+#[cfg(not(test))]
+#[inline]
+pub(in crate::records) const fn after_commit() {}
+
 #[cfg(test)]
 pub(in crate::records) use hooked::{
-    Installed, decided, install, install_after_decision, install_when_writer_held, reached,
-    writer_held,
+    FailedCommit, Installed, after_commit, commit, decided, fail_the_next_commit, install,
+    install_after_commit, install_after_decision, install_when_writer_held, reached, writer_held,
 };
 
 #[cfg(test)]
 mod hooked {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
+
+    use rusqlite::{Transaction, ffi};
 
     type Hook = Box<dyn Fn()>;
 
@@ -40,6 +59,8 @@ mod hooked {
         static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
         static AFTER_DECISION: RefCell<Option<Hook>> = const { RefCell::new(None) };
         static WRITER_HELD: RefCell<Option<Hook>> = const { RefCell::new(None) };
+        static AFTER_COMMIT: RefCell<Option<Hook>> = const { RefCell::new(None) };
+        static FAILED_COMMIT: Cell<Option<FailedCommit>> = const { Cell::new(None) };
     }
 
     /// Runs the hook in `slot`, if any. The hook is taken out while it runs, so a
@@ -69,6 +90,40 @@ mod hooked {
         run(&WRITER_HELD);
     }
 
+    /// Called after a commit, before the members in memory read the account again.
+    pub(in crate::records) fn after_commit() {
+        run(&AFTER_COMMIT);
+    }
+
+    /// What the file holds after a commit that answers an error.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(in crate::records) enum FailedCommit {
+        /// The change.
+        Landed,
+        /// The state before it.
+        RolledBack,
+    }
+
+    /// Makes the next commit of this thread answer an error.
+    pub(in crate::records) fn fail_the_next_commit(outcome: FailedCommit) {
+        FAILED_COMMIT.set(Some(outcome));
+    }
+
+    /// Commits `transaction`, unless a test asked for a failure.
+    pub(in crate::records) fn commit(transaction: Transaction<'_>) -> rusqlite::Result<()> {
+        let Some(outcome) = FAILED_COMMIT.take() else {
+            return transaction.commit();
+        };
+        match outcome {
+            FailedCommit::Landed => transaction.commit()?,
+            FailedCommit::RolledBack => transaction.rollback()?,
+        }
+        Err(rusqlite::Error::SqliteFailure(
+            ffi::Error::new(ffi::SQLITE_IOERR),
+            None,
+        ))
+    }
+
     /// The installed hook of the current thread; dropping it removes the hook.
     #[must_use = "the hook is removed when this is dropped"]
     pub(in crate::records) struct Installed(&'static std::thread::LocalKey<RefCell<Option<Hook>>>);
@@ -90,6 +145,12 @@ mod hooked {
     pub(in crate::records) fn install_after_decision(hook: impl Fn() + 'static) -> Installed {
         AFTER_DECISION.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
         Installed(&AFTER_DECISION)
+    }
+
+    /// Makes `hook` run every time a write on this thread was committed.
+    pub(in crate::records) fn install_after_commit(hook: impl Fn() + 'static) -> Installed {
+        AFTER_COMMIT.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+        Installed(&AFTER_COMMIT)
     }
 
     /// Makes `hook` run every time a thread-local caller of

@@ -1,0 +1,10 @@
+error[E0624]: method `into_profile` is private
+ --> tests/ui/fail/opened_account_lends_no_profile.rs:6:30
+  |
+6 |     let _profile = confirmed.into_profile();
+  |                              ^^^^^^^^^^^^ private method
+  |
+ ::: src/identity/opened_account.rs
+  |
+  |     pub(crate) fn into_profile(self) -> Profile {
+  |     ------------------------------------------- private method defined here

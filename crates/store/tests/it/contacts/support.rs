@@ -102,6 +102,26 @@ pub(crate) fn revoked_key(id: u8) -> RevokedKey {
     (DeviceId::new(id).unwrap(), device_auth_public_key())
 }
 
+/// `count` revoked keys in the stored order, under the ids 1 to 127 in turn.
+pub(crate) fn revoked(count: usize) -> Vec<RevokedKey> {
+    let mut keys: Vec<RevokedKey> = (1..=127_u8).cycle().take(count).map(revoked_key).collect();
+    keys.sort_by_key(|(_, key)| key.serialize());
+    keys
+}
+
+/// Sets bit 255 of `key` in the stored contact of `account`: the right type byte and length, not
+/// canonical. The order of the keys stays, because random keys differ before the last byte.
+pub(crate) fn damage_key(profile: &Profile, account: &AccountId, (_, key): &RevokedKey) {
+    let bytes = key.serialize();
+    edited(profile, account, |record| {
+        let at = record
+            .windows(bytes.len())
+            .position(|window| window == bytes)
+            .unwrap();
+        record[at + bytes.len() - 1] |= 0x80;
+    });
+}
+
 /// `record` with `keys` as its revoked set; the other parts of its state stay.
 pub(crate) fn with_revoked(record: ContactRecord, keys: &[RevokedKey]) -> ContactRecord {
     Holding::of(&record)

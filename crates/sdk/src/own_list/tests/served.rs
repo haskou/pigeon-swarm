@@ -107,7 +107,11 @@ async fn a_publication_with_a_spent_authorization_of_another_device_signs_nothin
         &mut bench.directory,
         &bench.scene.profile,
         &subject,
-        OwnListOperation::DeviceRevocation(spent, second),
+        OwnListOperation::DeviceRevocation {
+            spent,
+            key: second,
+            served: &[],
+        },
     )
     .await;
 
@@ -119,7 +123,7 @@ async fn a_publication_with_a_spent_authorization_of_another_device_signs_nothin
         &mut bench.directory,
         &bench.scene.profile,
         &subject,
-        OwnListOperation::OwnKeyRevocation(spent),
+        OwnListOperation::OwnKeyRevocation { spent, served: &[] },
     )
     .await;
     assert!(matches!(own, Err(OwnListError::WrongWitness)));

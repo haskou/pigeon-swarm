@@ -12,7 +12,7 @@ const MALFORMED: StoreError = StoreError::Contact(ContactError::ContactDeviceNot
 
 /// Bytes of one notice that names a device: subject, id, key and time.
 const DEVICE_ENTRY: usize = 43;
-/// Bytes of the aggregate: subject, count and time.
+/// Bytes of an aggregate: subject, count and time.
 const AGGREGATE_ENTRY: usize = 13;
 
 /// `count` entries with different real keys, in ascending key order.
@@ -28,31 +28,59 @@ fn ascending(count: usize) -> Vec<Entry> {
     entries
 }
 
+/// The aggregate of `count` devices.
+fn aggregate(count: u32) -> Aggregate {
+    Aggregate {
+        count,
+        raised_at_unix_seconds: 1_800_000_000,
+    }
+}
+
 /// `count` device notices and no aggregate.
 fn devices(count: usize) -> Notices {
     Notices {
         devices: ascending(count),
-        aggregate: None,
+        ..Notices::default()
     }
 }
 
-/// `count` device notices and the aggregate of `removed`.
-fn with_aggregate(count: usize, removed: u32) -> Notices {
+/// `count` device notices and the aggregate of `removed` devices.
+fn with_removed(count: usize, removed: u32) -> Notices {
     Notices {
-        devices: ascending(count),
-        aggregate: Some(Aggregate {
-            count: removed,
-            raised_at_unix_seconds: 1_800_000_000,
-        }),
+        removed: Some(aggregate(removed)),
+        ..devices(count)
     }
 }
 
-/// The aggregate entry of `removed` as the encoder lays it out.
-fn aggregate_bytes(removed: u32) -> Vec<u8> {
-    let mut bytes = vec![0x02];
-    bytes.extend_from_slice(&removed.to_be_bytes());
+/// `count` device notices and the aggregate of `added` devices.
+fn with_added(count: usize, added: u32) -> Notices {
+    Notices {
+        added: Some(aggregate(added)),
+        ..devices(count)
+    }
+}
+
+/// `count` device notices and both aggregates.
+fn with_both(count: usize, removed: u32, added: u32) -> Notices {
+    Notices {
+        added: Some(aggregate(added)),
+        ..with_removed(count, removed)
+    }
+}
+
+/// The entry of an aggregate of `count` devices as the encoder lays it out after `subject`.
+fn aggregate_bytes(subject: u8, count: u32) -> Vec<u8> {
+    let mut bytes = vec![subject];
+    bytes.extend_from_slice(&count.to_be_bytes());
     bytes.extend_from_slice(&1_800_000_000_u64.to_be_bytes());
     bytes
+}
+
+/// A record of one device notice and the entries `aggregates`, as they are.
+fn one_device_then(aggregates: &[Vec<u8>]) -> Vec<u8> {
+    let mut record = counted(encode(&devices(1)), 1 + aggregates.len());
+    record.extend(aggregates.concat());
+    record
 }
 
 /// `record` with its count field set to `count`.
@@ -62,31 +90,40 @@ fn counted(mut record: Vec<u8>, count: usize) -> Vec<u8> {
 }
 
 #[test]
-fn a_record_reads_back_as_it_was_written() {
-    for notices in [devices(5), with_aggregate(5, 7), with_aggregate(0, 1)] {
+fn every_shape_of_a_record_reads_back_as_it_was_written() {
+    for notices in [
+        devices(5),
+        with_removed(5, 7),
+        with_removed(0, 1),
+        with_added(5, 7),
+        with_added(0, 1),
+        with_both(5, 7, 9),
+        with_both(0, 1, 2),
+    ] {
         assert_eq!(decode(&encode(&notices)).unwrap(), notices);
     }
 }
 
 #[test]
-fn the_record_layout_is_format_count_then_subject_id_key_and_time_then_the_aggregate() {
-    let notices = with_aggregate(2, 0x0102_0304);
+fn the_record_layout_is_format_count_the_named_devices_the_removed_count_and_the_added_one() {
+    let notices = with_both(2, 0x0102_0304, 0x0506_0708);
     let first = &notices.devices[0];
 
     let record = encode(&notices);
 
-    assert_eq!(record.len(), 3 + 2 * DEVICE_ENTRY + AGGREGATE_ENTRY);
-    assert_eq!(&record[..3], &[0x02, 0x00, 0x03]);
+    assert_eq!(record.len(), 3 + 2 * DEVICE_ENTRY + 2 * AGGREGATE_ENTRY);
+    assert_eq!(&record[..3], &[0x03, 0x00, 0x04]);
     assert_eq!(&record[3..5], &[0x01, first.device_id.get()]);
     assert_eq!(&record[5..38], first.key.serialize().as_slice());
     assert_eq!(&record[38..46], &first.raised_at_unix_seconds.to_be_bytes());
     assert_eq!(record[46], 0x01);
-    assert_eq!(&record[89..], aggregate_bytes(0x0102_0304).as_slice());
+    assert_eq!(&record[89..102], aggregate_bytes(0x02, 0x0102_0304));
+    assert_eq!(&record[102..], aggregate_bytes(0x03, 0x0506_0708));
 }
 
 #[test]
 fn another_format_byte_is_refused() {
-    for format in [0x00, 0x01, 0x03] {
+    for format in [0x00, 0x01, 0x02, 0x04] {
         let mut record = encode(&devices(1));
         record[0] = format;
 
@@ -96,51 +133,59 @@ fn another_format_byte_is_refused() {
 
 #[test]
 fn a_record_of_zero_entries_is_refused() {
-    assert_eq!(decode(&[0x02, 0x00, 0x00]), Err(MALFORMED));
+    assert_eq!(decode(&[0x03, 0x00, 0x00]), Err(MALFORMED));
 }
 
 #[test]
 fn a_record_shorter_than_its_header_is_refused() {
     assert_eq!(decode(&[]), Err(MALFORMED));
-    assert_eq!(decode(&[0x02, 0x00]), Err(MALFORMED));
+    assert_eq!(decode(&[0x03, 0x00]), Err(MALFORMED));
 }
 
 #[test]
-fn a_record_at_the_cap_reads_and_one_over_the_cap_is_refused() {
-    let full = with_aggregate(MAX_REVOKED_KEYS, 3);
-    assert_eq!(MAX_ENTRIES, MAX_REVOKED_KEYS + 1);
-    assert_eq!(decode(&encode(&full)).unwrap(), full);
+fn the_largest_record_has_44_061_bytes_and_one_entry_more_is_refused() {
+    let full = with_both(MAX_REVOKED_KEYS, 3, 5);
+    let record = encode(&full);
+    assert_eq!(MAX_ENTRIES, MAX_REVOKED_KEYS + 2);
+    assert_eq!(record.len(), 44_061);
+    assert_eq!(decode(&record).unwrap(), full);
 
-    // The writer never makes these records; the counts are set by hand.
-    let mut over = encode(&with_aggregate(MAX_REVOKED_KEYS + 1, 3));
-    over = counted(over, MAX_ENTRIES + 1);
-    let devices_over = counted(encode(&devices(MAX_REVOKED_KEYS + 1)), MAX_REVOKED_KEYS + 1);
-
-    assert_eq!(decode(&over), Err(MALFORMED), "1 026 entries");
-    assert_eq!(
-        decode(&devices_over),
-        Err(MALFORMED),
-        "1 025 device notices"
-    );
+    // The writer never makes these records: each names one device too many.
+    for (over, what) in [
+        (with_both(MAX_REVOKED_KEYS + 1, 3, 5), "1 027 entries"),
+        (with_removed(MAX_REVOKED_KEYS + 1, 3), "1 026 entries"),
+        (with_added(MAX_REVOKED_KEYS + 1, 5), "1 026 entries, added"),
+        (devices(MAX_REVOKED_KEYS + 1), "1 025 entries"),
+    ] {
+        assert_eq!(decode(&encode(&over)), Err(MALFORMED), "{what}");
+    }
 }
 
 #[test]
 fn a_count_that_does_not_match_the_length_is_refused_before_any_entry_is_read() {
-    for notices in [devices(2), with_aggregate(2, 1)] {
-        let longer_count = counted(encode(&notices), 4);
-        let shorter_count = counted(
-            encode(&notices),
-            2 - usize::from(notices.aggregate.is_none()),
-        );
+    for (notices, count) in [
+        (devices(2), 2),
+        (with_removed(2, 1), 3),
+        (with_added(2, 1), 3),
+        (with_both(2, 1, 1), 4),
+    ] {
+        assert!(decode(&encode(&notices)).is_ok(), "control");
+        for wrong in [count - 1, count + 1] {
+            let record = counted(encode(&notices), wrong);
 
-        assert_eq!(decode(&longer_count), Err(MALFORMED));
-        assert_eq!(decode(&shorter_count), Err(MALFORMED));
+            assert_eq!(decode(&record), Err(MALFORMED), "{count} as {wrong}");
+        }
     }
 }
 
 #[test]
 fn bytes_after_the_last_entry_are_refused() {
-    for notices in [devices(2), with_aggregate(2, 1)] {
+    for notices in [
+        devices(2),
+        with_removed(2, 1),
+        with_added(2, 1),
+        with_both(2, 1, 1),
+    ] {
         let mut record = encode(&notices);
         record.push(0);
 
@@ -150,51 +195,75 @@ fn bytes_after_the_last_entry_are_refused() {
 
 #[test]
 fn an_aggregate_with_a_count_of_zero_is_refused() {
-    let record = encode(&with_aggregate(1, 0));
-
-    assert_eq!(decode(&record), Err(MALFORMED));
-    assert!(decode(&encode(&with_aggregate(1, 1))).is_ok(), "1 reads");
+    for zero in [
+        with_removed(1, 0),
+        with_added(1, 0),
+        with_both(1, 0, 1),
+        with_both(1, 1, 0),
+    ] {
+        assert_eq!(decode(&encode(&zero)), Err(MALFORMED));
+    }
+    assert!(decode(&encode(&with_both(1, 1, 1))).is_ok(), "1 reads");
 }
 
 #[test]
-fn a_second_aggregate_is_refused() {
-    let mut record = counted(encode(&with_aggregate(1, 2)), 3);
-    record.extend_from_slice(&aggregate_bytes(5));
+fn a_second_aggregate_of_one_kind_is_refused() {
+    let (removed, added) = (aggregate_bytes(0x02, 2), aggregate_bytes(0x03, 5));
+    let both = one_device_then(&[removed.clone(), added.clone()]);
+    assert!(decode(&both).is_ok(), "control");
+
+    for twice in [removed, added] {
+        let record = one_device_then(&[twice.clone(), twice]);
+
+        assert_eq!(decode(&record), Err(MALFORMED));
+    }
+}
+
+#[test]
+fn three_aggregates_are_refused() {
+    let (removed, added) = (aggregate_bytes(0x02, 2), aggregate_bytes(0x03, 5));
+
+    let record = one_device_then(&[removed, added.clone(), added]);
 
     assert_eq!(decode(&record), Err(MALFORMED));
 }
 
 #[test]
-fn an_aggregate_that_is_not_last_is_refused() {
-    let last = encode(&with_aggregate(1, 2));
-    // The same entries with the aggregate first.
-    let mut first = last[..3].to_vec();
-    first.extend_from_slice(&last[3 + DEVICE_ENTRY..]);
-    first.extend_from_slice(&last[3..3 + DEVICE_ENTRY]);
+fn the_added_devices_are_last() {
+    let (removed, added) = (aggregate_bytes(0x02, 2), aggregate_bytes(0x03, 5));
 
-    assert!(decode(&last).is_ok());
-    assert_eq!(decode(&first), Err(MALFORMED));
+    let record = one_device_then(&[added, removed]);
+
+    assert_eq!(decode(&record), Err(MALFORMED));
+}
+
+#[test]
+fn an_aggregate_before_a_device_notice_is_refused() {
+    for last in [with_removed(1, 2), with_added(1, 2)] {
+        let last = encode(&last);
+        let mut first = last[..3].to_vec();
+        first.extend_from_slice(&last[3 + DEVICE_ENTRY..]);
+        first.extend_from_slice(&last[3..3 + DEVICE_ENTRY]);
+
+        assert!(decode(&last).is_ok());
+        assert_eq!(decode(&first), Err(MALFORMED));
+    }
 }
 
 #[test]
 fn another_subject_byte_is_refused() {
-    for subject in [0x00, 0x03, 0xFF] {
+    for subject in [0x00, 0x02, 0x03, 0x04, 0xFF] {
         let mut device = encode(&devices(1));
         device[3] = subject;
-        let mut aggregate = encode(&with_aggregate(0, 1));
-        aggregate[3] = subject;
 
         assert_eq!(decode(&device), Err(MALFORMED), "device {subject}");
+    }
+    for subject in [0x00, 0x01, 0x04, 0xFF] {
+        let mut aggregate = encode(&with_removed(0, 1));
+        aggregate[3] = subject;
+
         assert_eq!(decode(&aggregate), Err(MALFORMED), "aggregate {subject}");
     }
-    // Each subject byte in the place of the other.
-    let mut device = encode(&devices(1));
-    device[3] = 0x02;
-    let mut aggregate = encode(&with_aggregate(0, 1));
-    aggregate[3] = 0x01;
-
-    assert_eq!(decode(&device), Err(MALFORMED));
-    assert_eq!(decode(&aggregate), Err(MALFORMED));
 }
 
 #[test]
@@ -206,7 +275,7 @@ fn keys_out_of_order_or_repeated_are_refused() {
     for out_of_order in [entries, repeated] {
         let notices = Notices {
             devices: out_of_order,
-            aggregate: None,
+            ..Notices::default()
         };
         assert_eq!(decode(&encode(&notices)), Err(MALFORMED));
     }

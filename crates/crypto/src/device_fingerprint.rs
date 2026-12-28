@@ -13,7 +13,6 @@
 //! fingerprints. Notes: ADR 0001 section 2.7.4, `device_fingerprint.rs`.
 
 use std::fmt;
-use std::fmt::Write as _;
 
 use pigeon_proto::crockford;
 use sha2::{Digest as _, Sha256};
@@ -40,13 +39,6 @@ const BITS_PER_SYMBOL: usize = 5;
 
 /// Bits in one byte.
 const BITS_PER_BYTE: usize = 8;
-
-/// Symbols in one written group, as the handle suffix is written (ADR 0001
-/// section 2.10.1 rule 4).
-const SYMBOLS_PER_GROUP: usize = 4;
-
-/// Separator between two groups of the text.
-const GROUP_SEPARATOR: char = '-';
 
 // The symbols cover the bytes exactly, so no symbol carries padding bits.
 const _: () =
@@ -89,13 +81,7 @@ impl fmt::Display for DeviceFingerprint {
     /// Four groups of four upper-case symbols separated by `-` (ADR 0001
     /// section 2.10 rule 4).
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (position, symbol) in crockford::encode(&self.0).chars().enumerate() {
-            if position > 0 && position % SYMBOLS_PER_GROUP == 0 {
-                formatter.write_char(GROUP_SEPARATOR)?;
-            }
-            formatter.write_char(symbol)?;
-        }
-        Ok(())
+        crockford::write_grouped(formatter, &self.0)
     }
 }
 

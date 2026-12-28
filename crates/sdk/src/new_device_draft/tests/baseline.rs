@@ -26,7 +26,7 @@ use crate::{
     profile::{Profile, own_observation::OwnDeviceEvent},
 };
 
-use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
+use crate::test_support::seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
 fn key_larger_than(key: &DeviceAuthPublicKey) -> DeviceAuthPublicKey {
     loop {
@@ -42,7 +42,7 @@ fn key_larger_than(key: &DeviceAuthPublicKey) -> DeviceAuthPublicKey {
 fn signed(seed: &Seed, version: u64, devices: &DeviceSet) -> (VerifiedDeviceList, Vec<u8>) {
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    let bytes = crate::test_signing::device_list(&signer, version, devices).unwrap();
+    let bytes = crate::test_support::signing::device_list(&signer, version, devices).unwrap();
     let list = VerifiedDeviceList::verify(&bytes, signer.keys(), None).unwrap();
     (list, bytes)
 }
@@ -131,7 +131,8 @@ fn a_relinked_device_takes_the_old_key_tombstone_into_its_baseline_and_a_late_pr
         scene.seed.identity_pq().unwrap(),
     );
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    let bytes = crate::test_signing::device_list(&signer, LISTED_VERSION - 2, &late).unwrap();
+    let bytes =
+        crate::test_support::signing::device_list(&signer, LISTED_VERSION - 2, &late).unwrap();
 
     profile
         .observe_received_own_list(&account_id, signer.keys(), &bytes)
@@ -186,7 +187,7 @@ fn a_key_anyone_else_listed_between_provisioning_and_activation_raises_a_notice_
             SdkDeviceAuthPublicKey::from_crypto(sneaked)
         ))
     );
-    let mut events = profile.own_device_events().unwrap();
+    let mut events = profile.own_device_events().unwrap().unwrap();
     assert!(matches!(
         events.try_next(),
         Some(OwnDeviceEvent::PendingOwnDeviceListNotices { .. })

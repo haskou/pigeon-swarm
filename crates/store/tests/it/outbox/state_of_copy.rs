@@ -6,10 +6,10 @@
 use pigeon_core::outbox::state::CopyKind;
 use pigeon_core::outbox::state::{DeliveryState, DropReason, Trigger};
 use pigeon_store::outbox::{
-    delivery_state, drop_address_in, drop_key_in, finish_in, prune_terminal_in, state_of_copy,
+    delivery_state, drop_address_in, drop_keys_in, finish_in, prune_terminal_in, state_of_copy,
 };
 
-use super::support::{NOW, SEED_A, SEED_B, address, copy, enqueue, id, key, key_prefix, settings};
+use super::support::{NOW, SEED_A, SEED_B, account, address, copy, enqueue, id, key, settings};
 use crate::shared::Profile;
 
 #[test]
@@ -41,11 +41,17 @@ fn a_copy_whose_key_was_revoked_reads_as_dropped_where_the_read_by_address_finds
     let old_holder = address(SEED_A, 1, revoked);
     let new_holder = address(SEED_A, 1, successor);
     enqueue(&profile.database, &all, &old_holder, &copy(id(1, 0), NOW)).unwrap();
-    let prefix = key_prefix(SEED_A, &revoked);
     profile
         .database
         .transaction(|transaction| {
-            drop_key_in(transaction, &all, &prefix, DropReason::Revoked, NOW + 1)
+            drop_keys_in(
+                transaction,
+                &all,
+                &account(SEED_A),
+                &[revoked],
+                DropReason::Revoked,
+                NOW + 1,
+            )
         })
         .unwrap();
 

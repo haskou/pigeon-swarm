@@ -25,7 +25,7 @@ use pigeon_crypto::mailbox_read_proof::MailboxReadProof;
 use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
 use pigeon_crypto::mailbox_write_proof::{
-    BLOB_DIGEST_LEN, BlobDigest, MailboxWriteProof, PutSigner, WRITE_PROOF_SIGNED_LEN,
+    BLOB_DIGEST_LEN, BlobDigest, MailboxWriteProof, PutSigner, WRITE_PROOF_FIELDS_LEN,
     WRITE_PROOF_STORED_LEN,
 };
 use pigeon_crypto::received_write_key::ReceivedWriteKey;
@@ -33,13 +33,14 @@ use pigeon_crypto::secret_payload::{SecretPayload, SecretPayloadError};
 use pigeon_crypto::session::Session;
 use pigeon_crypto::session::binding::{BindingError, PendingBinding};
 use pigeon_crypto::write_grant::{
-    MAX_WRITE_GRANT_LEN, ReceivedWriteGrant, WRITE_GRANT_VERSION, WriteGrant, WriteGrantError,
+    GrantNode, MAX_GRANT_NODE_LEN, MAX_WRITE_GRANT_LEN, ReceivedWriteGrant, WRITE_GRANT_VERSION,
+    WriteGrant, WriteGrantError,
 };
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::{
-    IntroBlobNames, IntroQueueKey, MailboxBlobDigest, MailboxBlobDigests,
+    IntroBlobNames, IntroQueueKey, MAILBOX_PUT_DOMAIN, MailboxBlobDigest, MailboxBlobDigests,
 };
 
 #[test]
@@ -72,14 +73,17 @@ fn the_write_proof_functions_have_the_documented_signatures() {
         &MailboxId,
         &BlobDigest,
     ) -> Result<(), MailboxProofError> = MailboxWriteProof::verify;
-    let _: fn(&MailboxId, u64, &BlobDigest) -> [u8; WRITE_PROOF_SIGNED_LEN] =
-        MailboxWriteProof::signed_bytes;
+    let _: fn(&MailboxId, u64, &BlobDigest) -> [u8; WRITE_PROOF_FIELDS_LEN] =
+        MailboxWriteProof::signed_fields;
     let _: fn(&MailboxWriteProof) -> [u8; WRITE_PROOF_STORED_LEN] =
         MailboxWriteProof::to_stored_bytes;
     let _: fn(&MailboxWriteProof) -> u64 = MailboxWriteProof::timestamp_ms;
     let _: for<'a> fn(&'a MailboxWriteProof) -> &'a MailboxSignature = MailboxWriteProof::signature;
     assert_eq!(BLOB_DIGEST_LEN, 32);
-    assert_eq!(WRITE_PROOF_SIGNED_LEN, 93);
+    assert_eq!(
+        MAILBOX_PUT_DOMAIN.as_bytes().len() + WRITE_PROOF_FIELDS_LEN,
+        93
+    );
     assert_eq!(WRITE_PROOF_STORED_LEN, 72);
 }
 
@@ -95,7 +99,7 @@ fn the_read_proof_functions_have_the_documented_signatures() {
         &ChallengeNonce,
     ) -> Result<(), MailboxProofError> = MailboxReadProof::verify;
     let _: fn(&[u8], &MailboxId, &ChallengeNonce) -> Result<Vec<u8>, MailboxProofError> =
-        MailboxReadProof::signed_bytes;
+        MailboxReadProof::signed_fields;
     let _: for<'a> fn(&'a MailboxReadProof) -> &'a [u8; MAILBOX_SIGNATURE_LEN] =
         MailboxReadProof::as_bytes;
 }
@@ -127,7 +131,7 @@ fn the_intro_read_proof_functions_have_the_documented_signatures() {
         &ChallengeNonce,
     ) -> Result<(), MailboxProofError> = IntroReadProof::verify_for_account_bytes;
     let _: fn(&[u8], &AccountId, DeviceId, &ChallengeNonce) -> Result<Vec<u8>, MailboxProofError> =
-        IntroReadProof::signed_bytes;
+        IntroReadProof::signed_fields;
     let _: for<'a> fn(&'a IntroReadProof) -> &'a [u8; SIGNATURE_LEN] = IntroReadProof::as_bytes;
 }
 
@@ -149,7 +153,7 @@ fn the_mailbox_confirm_proof_functions_have_the_documented_signatures() {
         u64,
         &MailboxBlobDigests,
     ) -> Result<(), MailboxProofError> = MailboxConfirmProof::verify;
-    let _: fn(&MailboxId, u64, &MailboxBlobDigests) -> Vec<u8> = MailboxConfirmProof::signed_bytes;
+    let _: fn(&MailboxId, u64, &MailboxBlobDigests) -> Vec<u8> = MailboxConfirmProof::signed_fields;
     let _: for<'a> fn(&'a MailboxConfirmProof) -> &'a [u8; MAILBOX_SIGNATURE_LEN] =
         MailboxConfirmProof::as_bytes;
     let _: fn(&BlobDigest) -> MailboxBlobDigest = confirm_digest;
@@ -182,7 +186,7 @@ fn the_intro_confirm_proof_functions_have_the_documented_signatures() {
         DeviceId,
         &ChallengeNonce,
         &IntroBlobNames,
-    ) -> Result<Vec<u8>, MailboxProofError> = IntroConfirmProof::signed_bytes;
+    ) -> Result<Vec<u8>, MailboxProofError> = IntroConfirmProof::signed_fields;
     let _: for<'a> fn(&'a IntroConfirmProof) -> &'a [u8; SIGNATURE_LEN] =
         IntroConfirmProof::as_bytes;
 }
@@ -206,7 +210,8 @@ fn the_secret_payload_functions_have_the_documented_signatures() {
 
 #[test]
 fn the_write_grant_functions_have_the_documented_signatures() {
-    let _: fn(NetworkId, MailboxId, &MailboxWriteKey, u64) -> WriteGrant = WriteGrant::new;
+    let _: fn(NetworkId, MailboxId, &MailboxWriteKey, u64, GrantNode) -> WriteGrant =
+        WriteGrant::new;
     let _: fn(&WriteGrant) -> usize = WriteGrant::encoded_len;
     // The one export: into a payload that only a session can encrypt.
     let _: fn(&WriteGrant, &mut SecretPayload) -> Result<(), SecretPayloadError> =
@@ -218,10 +223,13 @@ fn the_write_grant_functions_have_the_documented_signatures() {
     let _: for<'a> fn(&'a WriteGrant) -> &'a NetworkId = WriteGrant::network_id;
     let _: for<'a> fn(&'a WriteGrant) -> &'a MailboxId = WriteGrant::mailbox_id;
     let _: fn(&WriteGrant) -> u64 = WriteGrant::registration_version;
+    let _: for<'a> fn(&'a WriteGrant) -> &'a GrantNode = WriteGrant::node;
     // The received grant: built from typed parts, never raw bytes; it takes the
     // key itself, so building it makes no second copy.
-    let _: fn(NetworkId, MailboxId, ReceivedWriteKey, u64) -> ReceivedWriteGrant =
+    let _: fn(NetworkId, MailboxId, ReceivedWriteKey, u64, GrantNode) -> ReceivedWriteGrant =
         ReceivedWriteGrant::new;
+    let _: fn(&[u8]) -> Result<GrantNode, WriteGrantError> = GrantNode::new;
+    let _: for<'a> fn(&'a GrantNode) -> &'a [u8] = GrantNode::as_bytes;
     let _: fn(&ReceivedWriteGrant) -> usize = ReceivedWriteGrant::encoded_len;
     let _: fn(&ReceivedWriteGrant, &mut SecretPayload) -> Result<(), SecretPayloadError> =
         ReceivedWriteGrant::append_to;
@@ -230,9 +238,11 @@ fn the_write_grant_functions_have_the_documented_signatures() {
     let _: for<'a> fn(&'a ReceivedWriteGrant) -> &'a NetworkId = ReceivedWriteGrant::network_id;
     let _: for<'a> fn(&'a ReceivedWriteGrant) -> &'a MailboxId = ReceivedWriteGrant::mailbox_id;
     let _: fn(&ReceivedWriteGrant) -> u64 = ReceivedWriteGrant::registration_version;
+    let _: for<'a> fn(&'a ReceivedWriteGrant) -> &'a GrantNode = ReceivedWriteGrant::node;
     let _: for<'a> fn(&'a ReceivedWriteGrant) -> &'a ReceivedWriteKey =
         ReceivedWriteGrant::write_key;
-    assert_eq!(MAX_WRITE_GRANT_LEN, 329);
+    assert_eq!(MAX_WRITE_GRANT_LEN, 585);
+    assert_eq!(MAX_GRANT_NODE_LEN, 255);
     assert_eq!(WRITE_GRANT_VERSION, 1);
 }
 

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Storing a received grant: the layout, replacement by a higher version and the canonical names.
 
-use super::support::{fresh_mailbox_id, record_name, sender};
+use super::support::{fresh_mailbox_id, record_name, sender, store};
 use crate::mailbox_common::{
-    error_of, file_contains, network, new_database, real_keys, received_grant, reopen,
+    error_of, file_contains, network, new_database, real_keys, received_grant, received_grant_at,
+    reopen,
 };
 use pigeon_store::error::{MailboxError, StoreError};
 use pigeon_store::received_grants::{
-    GrantOutcome, SenderDeviceAddress, held, held_version, load, store,
+    GrantOutcome, SenderDeviceAddress, held, held_version, held_with_nodes, load,
 };
 
 #[test]
@@ -24,6 +25,7 @@ fn an_account_without_grants_holds_none() {
     );
     assert_eq!(held_version(&database, &from, &public).unwrap(), None);
     assert_eq!(held(&database).unwrap().len(), 0);
+    assert_eq!(held_with_nodes(&database).unwrap().len(), 0);
 }
 
 #[test]
@@ -50,6 +52,11 @@ fn a_stored_grant_loads_back_after_a_restart_with_a_working_key() {
         received.write_key().public_key().unwrap()
     );
     assert_eq!(held_version(&database, &from, &public).unwrap(), Some(3));
+    assert_eq!(
+        held_with_nodes(&database).unwrap(),
+        vec![(from.clone(), public.clone(), loaded.node().clone())],
+        "the listing names the node of the record with no key opened"
+    );
     assert_eq!(held(&database).unwrap(), vec![(from, public)]);
 }
 
@@ -70,9 +77,9 @@ fn the_record_follows_the_documented_layout_and_the_file_holds_it_only_encrypted
         .to_vec();
     drop(database);
 
-    assert_eq!(record.len(), 135);
+    assert_eq!(record.len(), 136 + b"node-a".len());
     assert_eq!(
-        record[0], 2,
+        record[0], 3,
         "the format of the received kind (ADR 0012 V20)"
     );
     assert_eq!(&record[1..33], mailbox_id.as_bytes());
@@ -82,13 +89,42 @@ fn the_record_follows_the_documented_layout_and_the_file_holds_it_only_encrypted
         &received.write_key().public_key().unwrap().serialize()
     );
     assert!(
-        !file_contains(&path, &record[74..]),
+        !file_contains(&path, &record[74..135]),
         "sealed received key in the file"
     );
     assert!(
         !file_contains(&path, from.as_str().as_bytes()),
         "sender address in the file"
     );
+}
+
+#[test]
+fn a_node_of_one_byte_and_one_of_255_bytes_both_load_back_with_their_node() {
+    for node in [vec![7_u8], vec![9_u8; 255]] {
+        let (root_key, database_key, wrapped) = real_keys("received grants password");
+        let directory = tempfile::tempdir().unwrap();
+        let (path, database) = new_database(&directory, &database_key);
+        let (from, public) = (sender('a', 'b'), network(b"public"));
+        let mailbox_id = fresh_mailbox_id(&root_key);
+        let received = received_grant_at(&public, mailbox_id, 3, &node);
+
+        store(&database, &root_key, &from, &received).unwrap();
+        let record_len = database
+            .get(&record_name(&from, b"public"))
+            .unwrap()
+            .unwrap()
+            .len();
+        drop(database);
+
+        assert_eq!(
+            record_len,
+            135 + 1 + node.len(),
+            "fixed part, length byte, node"
+        );
+        let database = reopen(&path, &root_key, &wrapped);
+        let loaded = load(&database, &root_key, &from, &public).unwrap().unwrap();
+        assert_eq!(loaded.node().as_bytes(), node.as_slice());
+    }
 }
 
 #[test]

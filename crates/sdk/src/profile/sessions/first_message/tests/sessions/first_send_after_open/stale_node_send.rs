@@ -35,7 +35,7 @@ use crate::{
     error::TransportError,
     messenger::Delivery,
     port::{DirectoryConnector, DirectoryNode, NodeConnector, ViaClient},
-    test_mesh::Mesh,
+    test_support::mesh::Mesh,
 };
 
 /// The directory of one node that every connection of the connector shares: what
@@ -84,16 +84,18 @@ impl NodeConnector for StaleNode {
 
     fn connect_own(
         &self,
+        network: &crate::NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<Self::Own, TransportError>> + Send {
-        self.mesh.connect_own(address)
+        self.mesh.connect_own(network, address)
     }
 
     fn connect_outbound(
         &self,
+        entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + Send {
-        self.mesh.connect_outbound(address)
+        self.mesh.connect_outbound(entry, address)
     }
 }
 
@@ -102,6 +104,7 @@ impl DirectoryConnector for StaleNode {
 
     fn connect_directory(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         _address: &str,
     ) -> impl Future<Output = Result<SharedDirectory, TransportError>> + Send {
         std::future::ready(Ok(SharedDirectory(Arc::clone(&self.directory))))
@@ -211,7 +214,7 @@ async fn a_stale_node_lets_a_send_reach_a_revoked_key_until_it_serves_the_revoki
     );
 
     // The node now serves the list that revokes the key: the next send of the
-    // same open delivers nothing to it.
+    // same open is refused, with the list kept so the revocation is learned.
     let revoking = revoking_list(&bob, FIRST_VERSION + 1);
     let mut publisher = DirectoryClient::new(SharedDirectory(Arc::clone(&directory)));
     publisher
@@ -229,10 +232,12 @@ async fn a_stale_node_lets_a_send_reach_a_revoked_key_until_it_serves_the_revoki
             &SdkNetworkId::from_proto(public()),
             b"after the revocation",
         )
-        .await
-        .unwrap();
+        .await;
 
-    assert!(after.devices().is_empty(), "{:?}", after.devices());
+    assert!(
+        matches!(after, Err(crate::error::SdkError::NoActiveDevice)),
+        "a list with no active device is an error, not an empty report: {after:?}"
+    );
     assert_eq!(
         mesh.intro_recipients().len(),
         1,
@@ -274,17 +279,19 @@ async fn a_product_send_whose_list_revokes_the_device_confirms_none_of_its_messa
         .unwrap();
     let card = ContactCard::new_crypto(&bob.account_id(), &[address]).unwrap();
 
-    let report = messenger
+    let refused = messenger
         .send(
             &mut inbox,
             &card,
             &SdkNetworkId::from_proto(public()),
             b"to a revoked key",
         )
-        .await
-        .unwrap();
+        .await;
 
-    assert!(report.devices().is_empty(), "{:?}", report.devices());
+    assert!(
+        matches!(refused, Err(crate::error::SdkError::NoActiveDevice)),
+        "{refused:?}"
+    );
     assert_eq!(mesh.intro_attempts(), 0, "no intro was sent");
     assert!(
         alice.profile.lists_fetched.confirm(&bob.remote()).is_none(),

@@ -87,6 +87,13 @@ disallowed-methods = [
   { path = "rustix::rand::getrandom_uninit", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
   { path = "libc::getrandom", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
   { path = "libc::getentropy", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "rand_pcg::Lcg128Xsl64::new", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_pcg::Lcg128Xsl64::from_state", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_pcg::Lcg128CmDxsm64::new", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_pcg::Lcg128CmDxsm64::from_state", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_pcg::Lcg64Xsh32::new", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_pcg::Lcg64Xsh32::from_state", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_pcg::Mcg128Xsl64::new", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
   # ---- crate-specific entries: edit only below this line ----
   # ---- file bans: begin (hand-written; the cases of tools/guards/tests/clippy_bans.rs read this block) ----
   { path = "std::fs::write", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
@@ -120,6 +127,7 @@ disallowed-methods = [
   { path = "pigeon_platform::profile_lock::ProfileLock::staging_promotion", reason = "mints the promotion of the staging database onto the database path from a lock; only pigeon_store renames it, after its refusals" },
   { path = "pigeon_platform::key_files::promote_staging", reason = "renames the staging database onto the database path, replacing a database on unix; only pigeon_store calls it, after refusing a database file" },
   { path = "pigeon_store::database::Database::create", reason = "creates a database file at a spelled path; build the staging database with KeyFiles::create_staging_database under the profile lock" },
+  { path = "pigeon_store::database::Database::open", reason = "opens a profile database at a spelled path, with no profile lock and no judged directory; open it with KeyFiles::open_database under the profile lock" },
   # ---- file bans: end ----
   # ---- attempt bans: begin (hand-written; the cases of tools/guards/tests/clippy_bans.rs read this block with the file bans block) ----
   { path = "pigeon_platform::key_files::record_attempt", reason = "writes a name into the attempt list of a profile and mints the recorded attempt; only pigeon_store records an attempt, under the profile lock" },
@@ -128,7 +136,91 @@ disallowed-methods = [
   { path = "pigeon_platform::key_files::remove_attempts_anyway", reason = "drops attempt names from the attempt list of a profile with no answer of the store, so their items are never removed; only pigeon_store drops an entry this way, after its locator, boot and store checks under the profile lock" },
   { path = "pigeon_platform::key_files::RecordedAttempt::lock_mut", reason = "reborrows the profile lock a recorded attempt holds; only pigeon_store builds the staging database and runs a clean-up under it" },
   # ---- attempt bans: end ----
+  # ---- webview bans: begin (hand-written; the calls of the runtime copy that open a channel, a file route or a window) ----
+  { path = "dioxus_desktop::Config::with_custom_head", reason = "the page head is constant text of the runtime copy; a custom head is a script or style channel (docs/security/desktop-client.md rule 5)" },
+  { path = "dioxus_desktop::Config::with_custom_index", reason = "the index page is constant text of the runtime copy (docs/security/desktop-client.md rule 5)" },
+  { path = "dioxus_desktop::Config::with_custom_protocol", reason = "one more channel between the page and the process; the closed list of docs/security/desktop-client.md rule 5 has none to add" },
+  { path = "dioxus_desktop::Config::with_asynchronous_custom_protocol", reason = "one more channel between the page and the process; the closed list of docs/security/desktop-client.md rule 5 has none to add" },
+  { path = "dioxus_desktop::Config::with_custom_event_handler", reason = "receives every event of the window system, with the addresses the system asks the app to open (docs/security/desktop-client.md rules 5 and 37)" },
+  { path = "dioxus_desktop::Config::with_navigation_handler", reason = "a navigation handler can allow an address; with none every navigation but the first load is denied (docs/security/desktop-client.md rule 3)" },
+  { path = "dioxus_desktop::Config::with_disable_context_menu", reason = "the context menu of the webview stays off in every build (docs/security/desktop-client.md rule 7)" },
+  { path = "dioxus_desktop::Config::with_content_security_policy", reason = "the client keeps the default policy of the runtime copy and never passes another (docs/security/desktop-client.md rule 4)" },
+  { path = "dioxus_desktop::Config::with_resource_directory", reason = "the page loads only the embedded assets; no directory is served (docs/security/desktop-client.md rule 6)" },
+  { path = "dioxus_desktop::Config::with_data_directory", reason = "the webview keeps no data on disk (docs/security/desktop-client.md section 2.6)" },
+  { path = "dioxus_desktop::DesktopService::new_window", reason = "the client has one window; every window is one more page with every channel (docs/security/desktop-client.md rule 1)" },
+  { path = "dioxus_desktop::DesktopService::print", reason = "hands what the window shows to the system (docs/security/desktop-client.md rule 5)" },
+  { path = "dioxus_desktop::DesktopService::register_asset_handler", reason = "one more channel between the page and the process; the closed list of docs/security/desktop-client.md rule 5 has none to add" },
+  { path = "dioxus_desktop::DesktopService::create_wry_event_handler", reason = "receives every event of the window system (docs/security/desktop-client.md rules 5 and 37)" },
+  { path = "dioxus_desktop::use_asset_handler", reason = "one more channel between the page and the process; the closed list of docs/security/desktop-client.md rule 5 has none to add" },
+  { path = "dioxus_desktop::use_wry_event_handler", reason = "receives every event of the window system (docs/security/desktop-client.md rules 5 and 37)" },
+  { path = "dioxus_desktop::Config::with_disable_drag_drop_handler", reason = "the drag-and-drop callback hands the process the paths of files dragged over the window; it stays off (docs/security/desktop-client.md rule 8)" },
+  { path = "dioxus_desktop::Config::with_menu", reason = "the menu bar of the runtime copy is the reviewed list of rule 29; another menu adds items that act on the page (docs/security/desktop-client.md rule 29)" },
+  { path = "dioxus_desktop::tao::window::Window::set_content_protection", reason = "the window is kept out of screen captures always; nothing switches that off after it opens (docs/security/desktop-client.md rule 36, SEC-35)" },
+  { path = "dioxus_desktop::Config::with_exits_when_last_window_closes", reason = "closing the last window quits the app: an app that goes on with no window is unlocked while the person believes it is closed (docs/security/desktop-client.md rule 31)" },
+  { path = "dioxus_desktop::Config::with_close_behaviour", reason = "closing the last window quits the app: an app that goes on with no window is unlocked while the person believes it is closed (docs/security/desktop-client.md rule 31)" },
+  { path = "dioxus_desktop::DesktopService::set_close_behavior", reason = "closing the last window quits the app: an app that goes on with no window is unlocked while the person believes it is closed (docs/security/desktop-client.md rule 31)" },
+  # ---- webview bans: end ----
+  { path = "pigeon_sdk::contact_card::ContactCard::new", reason = "the client builds no contact card: a card names the node a message is written to, and a made one would name a node the contact did not; a contact held without its own card is written to at the target the library makes of it (target_of_contact), and a card comes only from the one the contact issued, read with ContactCard::from_text" },
+  { path = "pigeon_sdk::contact_card::ContactCard::decode", reason = "a card is read only from its text form, with ContactCard::from_text, whose size limit and one canonical spelling are the library's; a second reader of the card bytes would be a second form of the same card" },
+  # ---- form and read bans: begin (hand-written; the client test the_form_and_read_bans_hold_every_accessor reads this block) ----
+  { path = "dioxus::prelude::FormData::value", reason = "the text of a field crosses to the process only through FormData::values, whose copy forms.rs moves into a wiping SecretText; this accessor builds an unwiped String of the typed text (docs/security/desktop-client.md rule 15)" },
+  { path = "dioxus::prelude::FormData::valid", reason = "the text of a field crosses to the process only through FormData::values, whose copy forms.rs moves into a wiping SecretText; this accessor builds an unwiped String of the typed text (docs/security/desktop-client.md rule 15)" },
+  { path = "dioxus::prelude::FormData::parsed", reason = "the text of a field crosses to the process only through FormData::values, whose copy forms.rs moves into a wiping SecretText; this accessor builds an unwiped String of the typed text (docs/security/desktop-client.md rule 15)" },
+  { path = "dioxus::prelude::FormData::checked", reason = "the text of a field crosses to the process only through FormData::values, whose copy forms.rs moves into a wiping SecretText; this accessor builds an unwiped String of the typed text (docs/security/desktop-client.md rule 15)" },
+  { path = "dioxus::prelude::FormData::get", reason = "the text of a field crosses to the process only through FormData::values, whose copy forms.rs moves into a wiping SecretText; this accessor builds an unwiped String of the typed text (docs/security/desktop-client.md rule 15)" },
+  { path = "dioxus::prelude::FormData::get_first", reason = "the text of a field crosses to the process only through FormData::values, whose copy forms.rs moves into a wiping SecretText; this accessor builds an unwiped String of the typed text (docs/security/desktop-client.md rule 15)" },
+  { path = "dioxus::prelude::FormData::parsed_values", reason = "the text of a field crosses to the process only through FormData::values, whose copy forms.rs moves into a wiping SecretText; this accessor builds an unwiped String of the typed text (docs/security/desktop-client.md rule 15)" },
+  { path = "std::fs::read", reason = "the client reads files only through pigeon-platform (rule 19); a read here would be a new input nobody reviewed" },
+  { path = "std::fs::read_to_string", reason = "the client reads files only through pigeon-platform (rule 19); a read here would be a new input nobody reviewed" },
+  { path = "std::fs::read_dir", reason = "the client reads files only through pigeon-platform (rule 19); a read here would be a new input nobody reviewed" },
+  { path = "std::fs::read_link", reason = "the client reads files only through pigeon-platform (rule 19); a read here would be a new input nobody reviewed" },
+  { path = "std::fs::File::open", reason = "the client reads files only through pigeon-platform (rule 19); a read here would be a new input nobody reviewed" },
+  { path = "std::path::Path::read_dir", reason = "the client reads files only through pigeon-platform (rule 19); a read here would be a new input nobody reviewed" },
+  { path = "std::path::Path::read_link", reason = "the client reads files only through pigeon-platform (rule 19); a read here would be a new input nobody reviewed" },
+  # ---- form and read bans: end ----
+  # ---- log sink bans: begin (hand-written; the crates of other sinks are banned in the root deny.toml) ----
+  { path = "tracing::subscriber::set_default", reason = "the client has one log sink, the capped subscriber over stderr that main installs once with tracing::subscriber::set_global_default; this call is a second sink or a second way to install one (docs/security/desktop-client.md rule 32)" },
+  { path = "tracing::dispatcher::set_global_default", reason = "the client has one log sink, the capped subscriber over stderr that main installs once with tracing::subscriber::set_global_default; this call is a second sink or a second way to install one (docs/security/desktop-client.md rule 32)" },
+  { path = "tracing::dispatcher::set_default", reason = "the client has one log sink, the capped subscriber over stderr that main installs once with tracing::subscriber::set_global_default; this call is a second sink or a second way to install one (docs/security/desktop-client.md rule 32)" },
+  { path = "tracing_subscriber::util::SubscriberInitExt::init", reason = "the client has one log sink, the capped subscriber over stderr that main installs once with tracing::subscriber::set_global_default; this call is a second sink or a second way to install one (docs/security/desktop-client.md rule 32)" },
+  { path = "tracing_subscriber::util::SubscriberInitExt::try_init", reason = "the client has one log sink, the capped subscriber over stderr that main installs once with tracing::subscriber::set_global_default; this call is a second sink or a second way to install one (docs/security/desktop-client.md rule 32)" },
+  { path = "tracing_subscriber::util::SubscriberInitExt::set_default", reason = "the client has one log sink, the capped subscriber over stderr that main installs once with tracing::subscriber::set_global_default; this call is a second sink or a second way to install one (docs/security/desktop-client.md rule 32)" },
+  { path = "tracing_subscriber::fmt::init", reason = "the client has one log sink, the capped subscriber over stderr that main installs once with tracing::subscriber::set_global_default; this call is a second sink or a second way to install one (docs/security/desktop-client.md rule 32)" },
+  { path = "tracing_subscriber::fmt::try_init", reason = "the client has one log sink, the capped subscriber over stderr that main installs once with tracing::subscriber::set_global_default; this call is a second sink or a second way to install one (docs/security/desktop-client.md rule 32)" },
+  { path = "tracing_subscriber::fmt::SubscriberBuilder::init", reason = "the client has one log sink, the capped subscriber over stderr that main installs once with tracing::subscriber::set_global_default; this call is a second sink or a second way to install one (docs/security/desktop-client.md rule 32)" },
+  { path = "tracing_subscriber::fmt::SubscriberBuilder::try_init", reason = "the client has one log sink, the capped subscriber over stderr that main installs once with tracing::subscriber::set_global_default; this call is a second sink or a second way to install one (docs/security/desktop-client.md rule 32)" },
+  { path = "tracing_log::LogTracer::init", reason = "the client has one log sink, the capped subscriber over stderr that main installs once with tracing::subscriber::set_global_default; this call is a second sink or a second way to install one (docs/security/desktop-client.md rule 32)" },
+  { path = "tracing_log::LogTracer::init_with_filter", reason = "the client has one log sink, the capped subscriber over stderr that main installs once with tracing::subscriber::set_global_default; this call is a second sink or a second way to install one (docs/security/desktop-client.md rule 32)" },
+  { path = "tracing::dispatcher::with_default", reason = "the client has one log sink, the capped subscriber over stderr that main installs once with tracing::subscriber::set_global_default; this call is a second sink or a second way to install one (docs/security/desktop-client.md rule 32)" },
+  { path = "tracing_log::log_tracer::Builder::init", reason = "the client has one log sink, the capped subscriber over stderr that main installs once with tracing::subscriber::set_global_default; this call is a second sink or a second way to install one (docs/security/desktop-client.md rule 32)" },
+  { path = "log::set_logger", reason = "the client has one log sink, the capped subscriber over stderr that main installs once with tracing::subscriber::set_global_default; this call is a second sink or a second way to install one (docs/security/desktop-client.md rule 32)" },
+  { path = "log::set_boxed_logger", reason = "the client has one log sink, the capped subscriber over stderr that main installs once with tracing::subscriber::set_global_default; this call is a second sink or a second way to install one (docs/security/desktop-client.md rule 32)" },
+  # ---- log sink bans: end ----
+  # ---- exit bans: begin (hand-written; the client tests the_exit_ban_is_a_crate_entry and a_process_exit_is_refused_by_clippy read this block) ----
+  { path = "std::process::exit", reason = "ends the process at once, so the exit cleanup of SQLCipher and OpenSSL could run while a store thread of an open account lives; return from main after every handle is closed (ADR 0028 section 2.9, Shutdown and drop order)" },
+  # ---- exit bans: end ----
+  # ---- opening bans: begin (hand-written; the client test the_opening_bans_are_crate_entries reads this block) ----
+  { path = "pigeon_sdk::handle::Handle::spawn", reason = "a session starts only with Handle::spawn_confirmed, which takes a profile whose first publication a node confirmed, so an account that no node confirmed never opens as a normal account (docs/security/desktop-client.md rule 23a)" },
+  { path = "pigeon_sdk::messenger::Messenger::new", reason = "a session starts only with Handle::spawn_confirmed, which takes a profile whose first publication a node confirmed, so an account that no node confirmed never opens as a normal account (docs/security/desktop-client.md rule 23a)" },
+  { path = "pigeon_sdk::profile::Profile::open_existing_in", reason = "the client opens a profile only with OpenedAccount::open_in, which reads the state of the first publication, so an account that no node confirmed never opens as a normal account (docs/security/desktop-client.md rule 23a)" },
+  { path = "pigeon_sdk::profile::Profile::open_existing_anyway_in", reason = "the client opens a profile only with OpenedAccount::open_in, which reads the state of the first publication, so an account that no node confirmed never opens as a normal account (docs/security/desktop-client.md rule 23a)" },
+  { path = "pigeon_sdk::profile::Profile::open_or_create", reason = "the client opens a profile only with OpenedAccount::open_in, which reads the state of the first publication, so an account that no node confirmed never opens as a normal account (docs/security/desktop-client.md rule 23a)" },
+  { path = "pigeon_sdk::profile::Profile::open_or_create_in", reason = "the client opens a profile only with OpenedAccount::open_in, which reads the state of the first publication, so an account that no node confirmed never opens as a normal account (docs/security/desktop-client.md rule 23a)" },
+  { path = "pigeon_sdk::profile::Profile::open_or_create_as_device_in", reason = "the client opens a profile only with OpenedAccount::open_in, which reads the state of the first publication, so an account that no node confirmed never opens as a normal account (docs/security/desktop-client.md rule 23a)" },
+  # ---- opening bans: end ----
   # ---- the rows of crates/sdk/clippy.toml that keep the root key, the device key, the seed and the key protection inside their crates: this crate reaches pigeon-platform and pigeon-sdk (ADR 0004 section 8) ----
+  # ---- client peer key bans: begin (hand-written; ADR 0018 section 8 row O3, held by tests/client_key_bans.rs of crates/libp2p-client) ----
+  { path = "libp2p::SwarmBuilder::with_existing_identity", reason = "takes a key that another connection may have shown; a client connection makes its own with with_new_identity (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::Keypair::ed25519_from_bytes", reason = "builds the key of a client from stored or derived bytes; the key of a connection is new, random and never stored (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::Keypair::from_protobuf_encoding", reason = "builds the key of a client from stored or derived bytes; the key of a connection is new, random and never stored (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::ed25519::Keypair::try_from_bytes", reason = "builds the key of a client from stored or derived bytes; the key of a connection is new, random and never stored (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::ed25519::SecretKey::try_from_bytes", reason = "builds the key of a client from stored or derived bytes; the key of a connection is new, random and never stored (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::Keypair::to_protobuf_encoding", reason = "hands out the private key of a connection, which lives in memory only and is written nowhere (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::Keypair::try_into_ed25519", reason = "hands out the private key of a connection, which lives in memory only and is written nowhere (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::Keypair::derive_secret", reason = "hands out the private key of a connection, which lives in memory only and is written nowhere (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::ed25519::Keypair::to_bytes", reason = "hands out the private key of a connection, which lives in memory only and is written nowhere (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::ed25519::Keypair::secret", reason = "hands out the private key of a connection, which lives in memory only and is written nowhere (ADR 0018 section 3.1)" },
+  # ---- client peer key bans: end ----
 ]
 disallowed-types = [
   { path = "rand_core::OsRng", reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)" },
@@ -136,4 +228,8 @@ disallowed-types = [
   { path = "rand::rngs::ThreadRng", reason = "a user-space or mock generator never supplies a security value (ADR 0013 section 3.1 rule 4)" },
   { path = "rand::rngs::mock::StepRng", reason = "a user-space or mock generator never supplies a security value (ADR 0013 section 3.1 rule 4)" },
   # ---- crate-specific entries: edit only below this line ----
+  # ---- client peer key bans: begin (hand-written; see the methods array) ----
+  { path = "libp2p_identity::ed25519::Keypair", reason = "names the inner key, whose conversions (`From`, `TryInto`, `AsRef`) move private bytes with no method of the list; a client keeps the key inside the swarm (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::ed25519::SecretKey", reason = "names the inner key, whose conversions (`From`, `TryInto`, `AsRef`) move private bytes with no method of the list; a client keeps the key inside the swarm (ADR 0018 section 3.1)" },
+  # ---- client peer key bans: end ----
 ]

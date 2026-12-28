@@ -129,7 +129,7 @@ impl Scene {
             &identity,
             &identity_pq,
             DEVICE_LIST_DOMAIN,
-            &message[DEVICE_LIST_DOMAIN.len()..],
+            &message[DEVICE_LIST_DOMAIN.as_bytes().len()..],
         )
         .unwrap();
         let bytes = Signed {

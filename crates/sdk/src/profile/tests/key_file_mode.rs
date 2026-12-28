@@ -53,7 +53,7 @@ fn a_failed_unlock_leaves_a_widened_key_file_widened() {
     if !widen_permission_bits(&key_file).unwrap() {
         return;
     }
-    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
 
     let refused = Profile::open_in(
         &path,

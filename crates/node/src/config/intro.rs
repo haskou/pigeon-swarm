@@ -5,9 +5,11 @@
 //! rates of the intro limiter, validated together with `--max-total-bytes` and
 //! `--max-blobs-per-mailbox` at start-up.
 //!
-//! Without `--intro-budget-bytes` the budget is 1/16 of `--max-total-bytes`; a
-//! quota under 256 MiB gives a budget under the 16 MiB floor, and the node
-//! refuses to start until the operator sets the budget.
+//! Without `--intro-budget-bytes` the budget is 1/16 of `--max-total-bytes`, and with a
+//! private network at least 128 MiB, so the share of each network holds its floor
+//! ([`Config::raised_intro_budget`](super::Config::raised_intro_budget)). A quota under
+//! 256 MiB gives less than the 16 MiB floor in either case, and the node refuses to start
+//! until the operator sets the budget.
 
 use clap::{Arg, ArgMatches, value_parser};
 
@@ -25,8 +27,8 @@ use crate::intro::{
 #[derive(Clone, Debug)]
 pub struct IntroArgs {
     /// Bytes of the intro storage budget, separate from the mailbox quota.
-    /// At least 16 MiB. Default: 1/16 of
-    /// `--max-total-bytes`.
+    /// At least 16 MiB, and 128 MiB with a private network. Default: 1/16 of
+    /// `--max-total-bytes`, raised to 128 MiB with a private network.
     pub intro_budget_bytes: Option<u64>,
 
     /// Bytes of the intro budget reserved for temporary linking queues. At
@@ -93,7 +95,8 @@ impl IntroArgs {
                 "INTRO_BUDGET_BYTES",
                 "PIGEON_INTRO_BUDGET_BYTES",
                 "Bytes of the intro storage budget, separate from the mailbox quota. At least \
-                 16 MiB. Default: 1/16 of `--max-total-bytes`",
+                 16 MiB, and 128 MiB with a private network. Default: 1/16 of \
+                 `--max-total-bytes`, raised to 128 MiB with a private network",
             )
             .value_parser(value_parser!(u64)),
             option(
@@ -224,23 +227,18 @@ impl IntroArgs {
         ExpirySweepInterval::from_secs(self.intro_expiry_sweep_secs)
     }
 
-    /// The limits of the intro queues, validated as a set.
-    /// `network_quota_bytes` is `--max-total-bytes` and `max_blobs_per_queue`
-    /// is `--max-blobs-per-mailbox`.
+    /// The limits of the intro queues of one network, validated as a set, with
+    /// its part of the budget and the reserve in it. `max_blobs_per_queue` is
+    /// `--max-blobs-per-mailbox`.
     ///
     /// # Errors
     /// [`IntroLimitsError`] naming the value that is refused.
     pub fn limits(
         &self,
-        network_quota_bytes: u64,
+        budget_bytes: u64,
+        linking_reserve_bytes: u64,
         max_blobs_per_queue: u32,
     ) -> Result<IntroLimits, IntroLimitsError> {
-        let budget_bytes = self
-            .intro_budget_bytes
-            .unwrap_or_else(|| IntroLimits::default_budget(network_quota_bytes));
-        let linking_reserve_bytes = self
-            .intro_linking_reserve_bytes
-            .unwrap_or_else(|| IntroLimits::default_reserve(budget_bytes));
         IntroLimits::new(IntroSettings {
             budget_bytes,
             linking_reserve_bytes,

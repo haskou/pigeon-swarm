@@ -12,7 +12,8 @@ use super::{TargetRefused, TargetVerdict, clear, target_verdict};
 
 /// The line every refusal prints: no path, no name
 /// of the refused target, no secret.
-const REFUSAL_LINE: &str = "this platform is not supported yet: Pigeon Swarm runs only on Linux";
+const REFUSAL_LINE: &str =
+    "this platform is not supported yet: Pigeon Swarm runs only on Linux and macOS";
 
 #[test]
 fn linux_is_admitted() {
@@ -25,8 +26,8 @@ fn windows_is_refused() {
 }
 
 #[test]
-fn macos_is_refused() {
-    assert_eq!(target_verdict("macos", "unix"), TargetVerdict::Refused);
+fn macos_is_admitted() {
+    assert_eq!(target_verdict("macos", "unix"), TargetVerdict::Admitted);
 }
 
 #[test]
@@ -64,8 +65,8 @@ fn every_other_unix_target_is_refused() {
     }
 }
 
-/// The admitted name is compared byte for byte: no case folding, no prefix,
-/// no trimming.
+/// The admitted name `linux` is compared byte for byte: no case folding, no
+/// prefix, no trimming.
 #[test]
 fn the_os_name_is_compared_byte_for_byte() {
     for os in [
@@ -77,6 +78,17 @@ fn the_os_name_is_compared_byte_for_byte() {
         "linuxx",
         "linu",
         "gnu/linux",
+    ] {
+        assert_eq!(target_verdict(os, "unix"), TargetVerdict::Refused, "{os:?}");
+    }
+}
+
+/// The second admitted name is compared byte for byte too: the Darwin kernel
+/// name, another case or a trailing space is not `macos`.
+#[test]
+fn the_macos_name_is_compared_byte_for_byte() {
+    for os in [
+        "MacOS", "darwin", "macos ", "MACOS", " macos", "macos\0", "macosx", "maco",
     ] {
         assert_eq!(target_verdict(os, "unix"), TargetVerdict::Refused, "{os:?}");
     }
@@ -118,9 +130,9 @@ fn a_refused_verdict_clears_nothing() {
 
 /// The build that runs these tests: the predicate sees the real constants in
 /// the order (OS, FAMILY), and the clearance of this build is given.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
-fn this_linux_build_is_admitted_and_cleared() {
+fn this_linux_or_macos_build_is_admitted_and_cleared() {
     assert_eq!(
         target_verdict(std::env::consts::OS, std::env::consts::FAMILY),
         TargetVerdict::Admitted

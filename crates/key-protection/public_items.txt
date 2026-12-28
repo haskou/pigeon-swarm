@@ -95,6 +95,7 @@ field ports::Ports.first_run_choice:FirstRunChoice
 field ports::Ports.kdf_cost:KdfCost
 field ports::Ports.memory:&'a dyn MemoryProbe
 field ports::Ports.os_keychain:&'a T1Store
+field ports::Ports.raise_starts:&'a dyn Fn()
 field ports::Ports.upgrade_gate:&'a UpgradeGate
 field ports::Ports.wall_clock:&'a dyn Clock
 field remove_anyway::ForgetReport.dropped:usize
@@ -113,6 +114,7 @@ field staged::Failed.error:StoreError
 field staged::Failed.left:Left
 fn binding::check_account(database:&Database,account_id:&AccountId)->Result<(),KeyProtectionError>
 fn change::change_password(files:&KeyFiles<'_>,lock:&mut dyn FileLock,typed:&PasswordChange<'_,str>,opened:Protection,ports:&Ports<'_>)->Result<(),KeyProtectionError>
+fn clean_up::clean_up_under_lock(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>)
 fn clean_up::clear_incomplete_creation(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>)->Result<Clearing,ClearingError>
 fn confirm::confirm_password(database_path:&Path,database:&Database,password:&[u8],ports:&Ports<'_>)->Result<(AccountId,ListingGrant<PasswordAct>),KeyProtectionError>
 fn draft::new_draft(password:&str,seed:&Seed,ports:&Ports<'_>)->Result<Draft,KeyProtectionError>
@@ -125,8 +127,8 @@ fn handle::RootKeyHandle::replace_prekeys(&self,database:&Database,registration_
 fn handle::RootKeyHandle::replace_prekeys_in(&self,transaction:&Transaction<'_>,registration_id:RegistrationId,device_id:DeviceId,expected_sealed:&[u8],new_set:&PrivatePrekeys)->Result<(),StoreError>
 fn handle::RootKeyHandle::sealed_prekeys(&self,database:&Database,registration_id:RegistrationId,device_id:DeviceId)->Result<Option<HeldPrekeys>,StoreError>
 fn handle::RootKeyHandle::store_new_device_state(&self,database:&Database,device_key:&DeviceAuthKey,registration_id:RegistrationId)->Result<DeviceState,StoreError>
-fn handle::RootKeyHandle::store_received_grant(&self,database:&Database,sender:&SenderDeviceAddress,grant:&ReceivedWriteGrant)->Result<GrantOutcome,StoreError>
-fn handle::RootKeyHandle::store_received_grant_in(&self,transaction:&Transaction<'_>,sender:&SenderDeviceAddress,grant:&ReceivedWriteGrant)->Result<GrantOutcome,StoreError>
+fn handle::RootKeyHandle::store_received_grant(&self,database:&Database,sender:&SenderDeviceAddress,grant:&ReceivedWriteGrant,same_node:SameNode<'_>)->Result<GrantOutcome,StoreError>
+fn handle::RootKeyHandle::store_received_grant_in(&self,transaction:&Transaction<'_>,sender:&SenderDeviceAddress,grant:&ReceivedWriteGrant,same_node:SameNode<'_>)->Result<GrantOutcome,StoreError>
 fn handle::RootKeyHandle::uniform_below(&self,purpose:UniformUse,bound:NonZeroU64,clock:&dyn Clock)->Result<u64,CryptoError>
 fn handle::mailbox::RootKeyHandle::advance_sealed(&self,sealed:&SealedMailbox,write_key:&MailboxWriteKey)->Result<SealedMailbox,StoreError>
 fn handle::mailbox::RootKeyHandle::create_mailbox(&self,database:&Database,network:&NetworkId,clock:&dyn Clock)->Result<OwnMailbox,StoreError>
@@ -137,6 +139,7 @@ fn handle::mailbox::RootKeyHandle::load_mailbox(&self,database:&Database,network
 fn handle::mailbox::RootKeyHandle::open_sealed(&self,sealed:&SealedMailbox,network:&NetworkId)->Result<OwnMailbox,StoreError>
 fn handle::mailbox::RootKeyHandle::rotate_mailbox_with(&self,database:&Database,mailbox:&OwnMailbox,clock:&dyn Clock,also:impl FnOnce(&Transaction<'_>,&Advance)->Result<(),StoreError>)->Result<OwnMailbox,StoreError>
 fn handle::mailbox::RootKeyHandle::seal_mailbox(&self,mailbox_key:&MailboxKey,write_key:&MailboxWriteKey,version:u64)->Result<SealedMailbox,StoreError>
+fn handle::mailbox::RootKeyHandle::wake_mailbox_with<E:From<StoreError>>(&self,database:&Database,network:&NetworkId,clock:&dyn Clock,also:impl FnOnce(&Transaction<'_>)->Result<(),E>)->Result<Option<u64>,E>
 fn handle::mailbox::SealedMailbox::is(&self,mailbox:&OwnMailbox)->bool
 fn handle::mailbox::SealedMailbox::mailbox_id(&self)->MailboxId
 fn handle::seed::RootKeyHandle::bind_with_seed(&self,database:&Database,seed:&Seed)->Result<(),StoreError>
@@ -152,6 +155,7 @@ fn remove_anyway::forget_key_store_attempts<E:std::error::Error+'static>(databas
 fn set_up::begin_linked_t1<'lock>(files:&KeyFiles<'_>,lock:&'lock mut ProfileLock,draft:&DraftKeys<'_>,ports:&Ports<'_>)->Result<KeyFileTier<'lock>,KeyProtectionError>
 fn staged::create_staged<M:Borrow<DatabaseKey>,E>(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>,begin:impl FnOnce(&mut ProfileLock)->Result<(KeyFileTier<'_>,M),E>,fill:impl FnOnce(&Database,&M)->Result<(),StoreError>)->Result<M,StagedFailure<E>>
 fn t1_store::T1Store::of_this_target()->Self
+fn t1_store::T1Store::remove_key_file_alone(&self,files:&KeyFiles<'_>,lock:&mut ProfileLock)->Result<Option<ProfileRemoved>,StoreError>
 fn t1_store::T1Store::remove_profile(&self,files:&KeyFiles<'_>,lock:&mut ProfileLock)->Result<ProfileRemoved,StoreError>
 impl FileLock for held_lock::HeldLock
 impl From<ClearingError> for clean_up::StoreError
@@ -237,9 +241,9 @@ test-support fn test_support::CountingKeyStore::plant_item(&self,name:&[u8],valu
 test-support fn test_support::CountingKeyStore::set_script(&self,script:Script)
 test-support fn test_support::TestPorts::ports(&self)->Ports<'_>
 test-support fn test_support::TestPorts::with_memory(mut self,memory:Box<dyn MemoryProbe>)->Self
+test-support fn test_support::TestPorts::with_raise_starts(mut self,raise_starts:Box<dyn Fn()+Send+Sync>)->Self
 test-support fn test_support::TestPorts::with_store(store:Box<dyn FactorSource>)->Self
 test-support fn test_support::a_locked_store()->CountingKeyStore
-test-support fn test_support::clean_up_under_lock(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>)
 test-support impl Default for test_support::TestPorts
 test-support impl FactorSource for test_support::CountingKeyStore
 test-support impl FactorSource for test_support::UnitKeyStore
@@ -308,6 +312,7 @@ variant error::KeyProtectionError::Store(StoreError)
 variant error::KeyProtectionError::TargetRefused(TargetRefused)
 variant open::OpenIntent::CreateNew
 variant open::OpenIntent::OpenExisting
+variant open::OpenIntent::OpenExistingTryingAnyway
 variant open::OpenIntent::OpenOrCreate
 variant remove_anyway::ForgetFailure::Attempts(KeyProtectionError)
 variant remove_anyway::ForgetFailure::Confirm(E)

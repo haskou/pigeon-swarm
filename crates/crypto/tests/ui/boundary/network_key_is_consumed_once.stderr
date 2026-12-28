@@ -1,0 +1,15 @@
+error[E0382]: use of moved value: `network_key`
+ --> tests/ui/boundary/network_key_is_consumed_once.rs:8:13
+  |
+6 | fn twice(network_key: NetworkKey) {
+  |          ----------- move occurs because `network_key` has type `NetworkKey`, which does not implement the `Copy` trait
+7 |     let _ = network_key.with_pnet_key_bytes(|bytes| bytes[0]);
+  |                         ------------------------------------- `network_key` moved due to this method call
+8 |     let _ = network_key.with_pnet_key_bytes(|bytes| bytes[1]);
+  |             ^^^^^^^^^^^ value used here after move
+  |
+note: `pigeon_crypto::node_keys::NetworkKey::with_pnet_key_bytes` takes ownership of the receiver `self`, which moves `network_key`
+ --> src/node_keys.rs
+  |
+  |     pub fn with_pnet_key_bytes<R>(self, build: impl FnOnce(&[u8; 32]) -> R) -> R {
+  |                                   ^^^^

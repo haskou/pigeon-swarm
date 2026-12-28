@@ -247,11 +247,11 @@ fn signature_checks(counts: WorkCounts) -> (u32, u32) {
     )
 }
 
-const BOTH_SOURCES: [Source; 2] = [Source::Served, Source::Attached];
+const EVERY_SOURCE: [Source; 3] = [Source::Served, Source::Resolved, Source::Attached];
 
 #[test]
 fn identical_records_cost_no_signature_check_not_even_the_identity_doc() {
-    for source in BOTH_SOURCES {
+    for source in EVERY_SOURCE {
         let scene = Scene::new();
 
         let (decision, counts) = scene.route(source, &scene.doc, &scene.list);
@@ -266,7 +266,7 @@ fn identical_records_cost_no_signature_check_not_even_the_identity_doc() {
 
 #[test]
 fn a_lower_list_that_teaches_nothing_costs_no_signature_check() {
-    for source in BOTH_SOURCES {
+    for source in EVERY_SOURCE {
         let scene = Scene::new();
         let lower = scene
             .alice
@@ -304,7 +304,7 @@ fn a_lower_list_with_both_signatures_corrupted_that_teaches_nothing_costs_no_sig
 
 #[test]
 fn an_equal_version_fork_that_teaches_nothing_is_no_equivocation_and_costs_no_signature_check() {
-    for source in BOTH_SOURCES {
+    for source in EVERY_SOURCE {
         let scene = Scene::new();
         let fork = scene.alice.device_list(3, &scene.alice.first_devices());
         let junk = device_list_with_broken(
@@ -315,7 +315,14 @@ fn an_equal_version_fork_that_teaches_nothing_is_no_equivocation_and_costs_no_si
         for served in [&fork, &junk] {
             let (decision, counts) = scene.route(source, &scene.doc, served);
 
-            assert_eq!(decision.err(), Some(not_newer(3, 3)), "{source:?}");
+            if source == Source::Resolved {
+                // A send goes on from the held list.
+                let accepted = decision.ok().unwrap();
+                assert_eq!(accepted.contact.device_list_bytes(), scene.list);
+                assert_eq!(accepted.refusal, None);
+            } else {
+                assert_eq!(decision.err(), Some(not_newer(3, 3)), "{source:?}");
+            }
             assert_eq!(signature_checks(counts), NO_SIGNATURE_CHECK, "{source:?}");
         }
     }
@@ -338,7 +345,7 @@ fn a_non_canonical_re_encoding_of_the_held_list_is_refused_before_any_signature(
 
 #[test]
 fn a_lower_list_that_teaches_a_revocation_is_learned_after_one_dual_verification() {
-    for source in BOTH_SOURCES {
+    for source in EVERY_SOURCE {
         let scene = Scene::new();
 
         let (decision, counts) = scene.route(source, &scene.doc, &scene.teaching_list());
@@ -382,7 +389,7 @@ fn a_forged_newer_list_costs_one_classical_signature_check_and_no_post_quantum_o
 
 #[test]
 fn an_equal_version_fork_that_teaches_is_learned_and_reported_after_both_signatures() {
-    for source in BOTH_SOURCES {
+    for source in EVERY_SOURCE {
         let scene = Scene::new();
         let fork = scene
             .alice
@@ -472,7 +479,7 @@ fn refused_docs(scene: &Scene) -> Vec<(&'static str, Vec<u8>, SdkError)> {
 
 #[test]
 fn a_refused_identity_doc_does_not_stop_its_list_when_the_contact_is_held() {
-    for source in BOTH_SOURCES {
+    for source in EVERY_SOURCE {
         let scene = Scene::new();
         for (name, doc, refusal) in refused_docs(&scene) {
             let (decision, _) = scene.route(source, &doc, &scene.teaching_list());
@@ -480,9 +487,9 @@ fn a_refused_identity_doc_does_not_stop_its_list_when_the_contact_is_held() {
             let accepted = decision.ok().unwrap_or_else(|| {
                 panic!("{name} doc via {source:?}: the list should still be routed")
             });
-            if source == Source::Attached && name == "older" {
-                // The sender's view can be older than the contact's: the held
-                // doc stands in and nothing is refused.
+            if source != Source::Served && name == "older" {
+                // The sender, or the node of a private network, can be behind the
+                // contact: the held doc stands in and nothing is refused.
                 assert_eq!(accepted.refusal, None);
             } else {
                 assert_eq!(accepted.refusal, Some(refusal), "{name} via {source:?}");
@@ -504,6 +511,51 @@ fn a_refused_identity_doc_with_a_list_that_teaches_nothing_is_a_plain_refusal() 
     let (decision, _) = scene.route(Source::Served, &doc, &scene.list);
 
     assert_eq!(decision.err(), Some(refusal));
+}
+
+/// A node of a private network can hold an older document than the public node: a send goes on
+/// with the held one, once the older one verified.
+#[test]
+fn a_send_goes_on_with_the_held_doc_when_the_node_serves_an_older_one() {
+    let scene = Scene::new();
+    let older = scene.alice.identity_doc(1, &[PUBLIC]);
+
+    let (decision, counts) = scene.route(Source::Resolved, &older, &scene.list);
+
+    let accepted = decision.ok().unwrap();
+    assert_eq!(accepted.refusal, None);
+    assert_eq!(accepted.contact.identity_doc_bytes(), scene.doc);
+    assert_eq!(accepted.contact.device_list_bytes(), scene.list);
+    assert_eq!(signature_checks(counts), (1, 1), "the older doc, in full");
+}
+
+#[test]
+fn an_older_doc_with_one_bad_half_or_another_pinned_key_stops_a_send() {
+    let scene = Scene::new();
+    let older = scene.alice.identity_doc(1, &[PUBLIC]);
+    for part in [Part::Classical, Part::PostQuantum] {
+        let broken = identity_doc_with_broken(&older, part);
+
+        let (decision, _) = scene.route(Source::Resolved, &broken, &scene.list);
+
+        assert_eq!(decision.err(), Some(bad_signature()));
+    }
+    let rogue = rogue_identity_doc(&scene.alice, &Person::new(MALLORY_SEED), 1);
+
+    let (decision, _) = scene.route(Source::Resolved, &rogue, &scene.list);
+
+    let wrong_account = SdkError::PeerRecord(RecordCause(RecordError::WrongAccount));
+    assert_eq!(decision.err(), Some(wrong_account));
+}
+
+#[test]
+fn another_doc_for_the_held_version_stops_a_send_as_an_equivocation() {
+    let scene = Scene::new();
+    let fork = scene.alice.identity_doc(2, &[PUBLIC, OTHER]);
+
+    let (decision, _) = scene.route(Source::Resolved, &fork, &scene.list);
+
+    assert_eq!(decision.err(), Some(equivocation(RecordKind::IdentityDoc)));
 }
 
 #[test]

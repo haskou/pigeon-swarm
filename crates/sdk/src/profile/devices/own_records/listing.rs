@@ -9,7 +9,9 @@
 //! leaves, so it is the fact "a request may have left"; no error variant
 //! changes it. Only [`Profile::confirm_listing`] clears it, on a verified
 //! served list that shows this key as the only non-revoked holder of its id.
-//! While set, the profile opens only for the recovery that made it
+//! While set, and while a profile a recovery made has kept no list yet (the
+//! recovery ended before its first keep, so no node lists the device), the
+//! profile opens only for the recovery that made it
 //! ([`OpenMode::OpenUnconfirmed`](crate::profile::OpenMode::OpenUnconfirmed)),
 //! else with
 //! [`ProfileError::ListingUnconfirmed`](crate::profile::ProfileError::ListingUnconfirmed).
@@ -34,7 +36,10 @@ use pigeon_store::own_records::{self, Observed};
 use super::PublishedRecords;
 use crate::{
     error::{RecordCause, SdkError},
-    profile::{Profile, devices::own_observation::ByteKeep},
+    profile::{
+        Profile,
+        devices::{own_observation::ByteKeep, recovery_mark},
+    },
 };
 
 impl Profile {
@@ -161,8 +166,10 @@ impl Profile {
 
     /// Refuses a profile whose listing is unconfirmed: it is not a usable
     /// identity (no send, receive, linking or revocation). Errors:
-    /// `ProfileError::ListingUnconfirmed` when the mark is set,
-    /// `ProfileError::Store` when the record is damaged.
+    /// `ProfileError::ListingUnconfirmed` when the mark is set, or when a
+    /// recovery made the profile and it kept no list;
+    /// `ProfileError::StoredRecordMalformed` (`RecoveryMark`) and
+    /// `ProfileError::Store` when a record is damaged.
     pub(crate) fn refuse_unconfirmed_listing(&self) -> Result<(), crate::profile::ProfileError> {
         refuse_unconfirmed_listing(&self.database)
     }
@@ -173,8 +180,12 @@ impl Profile {
 pub(in crate::profile) fn refuse_unconfirmed_listing(
     database: &pigeon_store::database::Database,
 ) -> Result<(), crate::profile::ProfileError> {
-    let unconfirmed =
-        own_records::load(database)?.is_some_and(|records| records.listing_unconfirmed());
+    let unconfirmed = match own_records::load(database)? {
+        Some(records) => records.listing_unconfirmed(),
+        // A first or a linked device also keeps no list for a while; only a
+        // recovery that ended before its first keep is refused.
+        None => recovery_mark::is_set(database)?,
+    };
     if unconfirmed {
         Err(crate::profile::ProfileError::ListingUnconfirmed)
     } else {

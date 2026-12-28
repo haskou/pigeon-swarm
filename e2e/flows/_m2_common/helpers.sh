@@ -148,6 +148,27 @@ m2_put_file() {
   if [ "$mp_rc" -ne 0 ]; then cat "$F01_DIR/put-cp.log" >&2; die "$mp_flow: cannot put $mp_name in the volume $mp_volume"; fi
 }
 
+# m2_add_member <flow> <short name> <network id> <file>: `network-member add` of the owner beside the
+# running node <short name>: a one-off container with the data volume and the operator key of the
+# node, and the one file <file> of the profile volume. Leaves stdout and stderr in
+# $F01_DIR/member-<short name> and sets F01_RC.
+m2_add_member() {
+  if [ "$#" -ne 4 ]; then echo "m2_add_member: usage: m2_add_member <flow> <short name> <network id> <file>" >&2; exit 2; fi
+  mam_volume=$(m2_volume "$2")
+  mam_container=$(m2_container member)
+  mam_dir="$F01_DIR/member-$2"
+  mkdir -p "$mam_dir"
+  F01_RC=0
+  docker run --rm --name "$mam_container" --network none \
+    --read-only --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 128 --memory 256m \
+    -v "$mam_volume:/data" \
+    --mount "type=volume,src=$mam_volume-key,dst=$F01_KEY_MOUNT,volume-subpath=operator-key,readonly" \
+    --mount "type=volume,src=$F01_PROFILE_VOLUME,dst=/run/member,volume-subpath=$4,readonly" \
+    -e "PIGEON_OPERATOR_KEY_FILE=$F01_KEY_MOUNT" -e "PIGEON_PRIVATE_NETWORKS=$3" \
+    "$F01_NODE_IMAGE" network-member add --network "$3" /run/member >"$mam_dir/stdout" 2>"$mam_dir/stderr" || F01_RC=$?
+  log "$1: network-member add on $2 exited $F01_RC"
+}
+
 # m2_containers [container]...: every container of the run that holds a /data
 # directory (the stand-in and the six nodes), then the given ones.
 m2_containers() {
@@ -189,7 +210,7 @@ m2_cleanup_owned() {
 # none), and the private network secret. Places: the logs of every container, the
 # /data of every container, the capture. The network secret is looked for in every
 # log, in the capture and on the disk of the outsiders, never on the disks of the
-# members, which hold it. A control plants one copy of each canary in a place of
+# members, which hold it under a seal. A control plants one copy of each canary in a place of
 # each kind, and the scan must find it (exit 1).
 m2_scan() {
   ms_flow=$1; ms_containers=$2; ms_forms=$3; ms_net=$4; ms_outsiders=$5; shift 5
@@ -295,17 +316,16 @@ m2_read_run() {
   cat "$F01_DIR/$4/stdout"
 }
 
-# m2_start_nodes <flow> <served networks> <short names> [docker run argument]...: removes the
+# m2_start_nodes <flow> <short names> [docker run argument]...: removes the
 # container of each node (a space-separated list) and starts it again on its own volume with
-# the options of the test: the DHT peer, new identities, the served networks (a comma
-# separated list) and the extra arguments.
+# the options of the test: the DHT peer, new identities and the extra arguments.
 m2_start_nodes() {
-  if [ "$#" -lt 3 ]; then echo "m2_start_nodes: usage: m2_start_nodes <flow> <served networks> <short names> [docker run argument]..." >&2; exit 2; fi
-  msn_flow=$1; msn_served=$2; msn_names=$3; shift 3
+  if [ "$#" -lt 2 ]; then echo "m2_start_nodes: usage: m2_start_nodes <flow> <short names> [docker run argument]..." >&2; exit 2; fi
+  msn_flow=$1; msn_names=$2; shift 2
   for msn_short in $msn_names; do
     docker rm -f -v "$(m2_container "$msn_short")" >"$F01_DIR/rm-$msn_short.log" 2>&1 || { cat "$F01_DIR/rm-$msn_short.log" >&2; die "$msn_flow: cannot stop $msn_short"; }
     m2_run_node "$(m2_container "$msn_short")" "$(m2_volume "$msn_short")" -e PIGEON_PEERS="$M2_DHT_ADDR" \
-      -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS="$msn_served" "$@"
+      -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 "$@"
   done
 }
 

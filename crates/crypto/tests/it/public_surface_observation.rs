@@ -15,6 +15,7 @@
     reason = "each binding spells a full signature on purpose; aliases would hide it"
 )]
 
+use std::collections::BTreeSet;
 use std::marker::PhantomData;
 
 use pigeon_crypto::account::AccountId;
@@ -32,6 +33,7 @@ use pigeon_crypto::identity_records::device_list::observation::notice::{
 use pigeon_crypto::identity_records::device_list::observation::observed_set::{
     ObservedKeyState, ObservedSet,
 };
+use pigeon_crypto::identity_records::device_list::observation::raw::RawObservation;
 use pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition;
 use pigeon_crypto::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
 use pigeon_crypto::identity_records::listing_grant::{ListingUnit, PasswordAct, TypedSeedAct};
@@ -106,6 +108,18 @@ fn the_anchor_functions_have_the_documented_signatures() {
     let _: fn(&OwnDeviceAnchor) -> Vec<u8> = OwnDeviceAnchor::to_bytes;
     let _: fn(&[u8], &ObservedSet) -> Result<OwnDeviceAnchor, ObservationError> =
         OwnDeviceAnchor::from_bytes;
+}
+
+/// The raw observation answers for a key the caller holds and gives the checked hits: no function
+/// gives a key of it that was not checked.
+#[test]
+fn the_raw_observation_functions_have_the_documented_signatures() {
+    let _: fn(&[u8], &[u8], &AccountId, Option<u64>) -> Result<RawObservation, ObservationError> =
+        RawObservation::from_rows;
+    let _: fn(&RawObservation, &DeviceAuthPublicKey) -> bool = RawObservation::is_revoked;
+    let _: fn(&RawObservation, &DeviceAuthPublicKey, u64) -> bool = RawObservation::revokes;
+    let _: fn(&RawObservation, &BTreeSet<[u8; 32]>) -> Vec<DeviceAuthPublicKey> =
+        RawObservation::revoked_in;
 }
 
 #[test]

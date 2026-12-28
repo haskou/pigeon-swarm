@@ -4,7 +4,8 @@
 //! the unit tests holds: [`UnitKeyStore`], absent and refusing every call,
 //! unless a test runs under [`with_key_store`] with a [`CountingKeyStore`],
 //! which keeps its items in memory, logs every call and can be scripted to fail
-//! or to crash (both in `pigeon_key_protection::test_support`).
+//! or to crash (both in `pigeon_key_protection::test_support`). An environment
+//! of `test_cost()` or `without_key_store()` is absent there too.
 //!
 //! The store of a test goes through the environments the product code makes
 //! itself (an open, an activation, a confirmation), not through a parameter, so

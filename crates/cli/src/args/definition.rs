@@ -15,21 +15,28 @@ use std::{path::PathBuf, sync::LazyLock};
 use clap::{Arg, ArgAction, ArgGroup, Command, ValueHint, value_parser};
 use pigeon_sdk::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 
-use super::NetworkIdBytes;
+use super::{NetworkIdBytes, PUBLIC_NETWORK_HEX};
 use crate::hex::{self, HexError};
 
 mod credentials;
 use credentials::{change_password, forget_key_store_attempts, unlock};
 mod devices;
-use devices::{devices, publish_device_list, revoke_device};
+use devices::{
+    contact_devices, device_profile, devices, publish_device_list, resend_first_publication,
+    revoke_device,
+};
 mod identity;
 use identity::{answer_change, create_identity, recover};
 mod linking;
 use linking::{approve_link, link_device};
+mod network_use;
+use network_use::{end_network, use_network};
 mod node;
 use node::node_id;
 mod invitation;
 use invitation::accept_invitation;
+mod networks;
+use networks::{join_network, list_networks};
 mod messaging;
 use messaging::{delete_history, history_retention, receive, resend, send};
 
@@ -45,6 +52,7 @@ pub(super) mod id {
     pub(in super::super) const NODE: &str = "node";
     pub(in super::super) const NETWORK: &str = "network";
     pub(in super::super) const NETWORKS: &str = "networks";
+    pub(in super::super) const MEMBER_FILE: &str = "member_file";
     pub(in super::super) const TO: &str = "to";
     pub(in super::super) const CARD: &str = "card";
     pub(in super::super) const CARD_OUT: &str = "card_out";
@@ -63,10 +71,14 @@ pub(super) mod id {
     pub(in super::super) const PASSWORD_ONLY: &str = "password_only";
     pub(in super::super) const NEW_PASSWORD_FILE: &str = "new_password_file";
     pub(in super::super) const DEVICE: &str = "device";
+    pub(in super::super) const ACCOUNT: &str = "account";
+    pub(in super::super) const GOT_IT: &str = "got_it";
+    pub(in super::super) const COUNT: &str = "count";
     pub(in super::super) const KEEP: &str = "keep";
     pub(in super::super) const OFF: &str = "off";
     pub(in super::super) const ADDRESS: &str = "address";
     pub(in super::super) const INVITATION: &str = "invitation";
+    pub(in super::super) const EVEN_IF_REVOCATION_WAITS: &str = "even_if_revocation_waits";
     pub(in super::super) const ALLOW_INTERNAL_ADDRESSES: &str = "allow_internal_addresses";
 }
 
@@ -74,6 +86,10 @@ pub(super) mod id {
 pub(super) const ANSWER_MINE: &str = "mine";
 /// The answer `not-mine` of `--answer`.
 pub(super) const ANSWER_NOT_MINE: &str = "not-mine";
+/// The kind `removed` of `--got-it`.
+pub const GOT_IT_REMOVED: &str = "removed";
+/// The kind `added` of `--got-it`.
+pub const GOT_IT_ADDED: &str = "added";
 
 /// The whole program: `pigeon-cli` and its commands.
 pub(super) fn cli() -> Command {
@@ -104,17 +120,23 @@ pub(super) fn cli() -> Command {
         .subcommand(change_password())
         .subcommand(add_contact())
         .subcommand(accept_invitation())
+        .subcommand(end_network())
+        .subcommand(use_network())
         .subcommand(verify())
         .subcommand(reconfirm())
         .subcommand(delete_history())
         .subcommand(history_retention())
         .subcommand(devices())
+        .subcommand(contact_devices())
         .subcommand(revoke_device())
         .subcommand(publish_device_list())
         .subcommand(link_device())
         .subcommand(approve_link())
         .subcommand(forget_key_store_attempts())
         .subcommand(node_id())
+        .subcommand(resend_first_publication())
+        .subcommand(list_networks())
+        .subcommand(join_network())
 }
 
 /// `--allow-internal-addresses`, global: off unless the flag or its variable is set. It is read
@@ -158,6 +180,14 @@ fn add_contact() -> Command {
             path_arg(id::CARD, "card", "CARD")
                 .help("Contact card of the contact (written by their `--card-out`)")
                 .required(true),
+        )
+        .arg(
+            network(
+                "The network to ask the card's nodes in, and no other one, as the hexadecimal \
+                 of its id (1 to 255 bytes); the public network by default",
+            )
+            .required(false)
+            .default_value(PUBLIC_NETWORK_HEX),
         )
 }
 
@@ -242,9 +272,10 @@ fn with_profile(command: Command) -> Command {
         .arg(
             path_arg(id::PASSWORD_FILE, "password-file", "PASSWORD_FILE").help(
                 "Read the local password from the first line of this file instead of from standard \
-             input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file \
-             must be readable by its owner only (mode 600); one that the group or others can \
-             read is refused",
+             input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on \
+             macOS a pipe reports group bits and is refused, so use a file of mode 600 with no \
+             extended ACL allow entry, or standard input. The file must be readable by its owner \
+             only (mode 600); one that the group or others can read is refused",
             ),
         )
 }
@@ -294,6 +325,16 @@ fn one_time_prekeys() -> Arg {
         .help("How many one-time prekeys to publish (one batch holds at most 100)")
         .value_parser(value_parser!(usize))
         .default_value(DEFAULT_ONE_TIME_PREKEYS.as_str())
+}
+
+/// `--network` of a command that works in one network, required, with its `help`.
+fn network(help: impl Into<String>) -> Arg {
+    Arg::new(id::NETWORK)
+        .long("network")
+        .value_name("NETWORK")
+        .help(help.into())
+        .required(true)
+        .value_parser(single_network_id)
 }
 
 /// Reads a network id given as hexadecimal.

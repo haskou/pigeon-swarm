@@ -7,7 +7,7 @@
 use crate::identifiers::{
     DeviceAuthPublicKey as SdkDeviceAuthPublicKey, RegistrationId as SdkRegistrationId,
 };
-use crate::test_seed::device_id as id;
+use crate::test_support::seed::device_id as id;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pigeon_core::registration::network_ids;
@@ -20,7 +20,9 @@ use pigeon_crypto::{
 };
 
 use super::{OwnDeviceRow, OwnDeviceState, refuse_signing_unless_allowed};
-use crate::{device_account::DeviceAccount, error::SdkError, profile::Profile, test_signing};
+use crate::{
+    device_account::DeviceAccount, error::SdkError, profile::Profile, test_support::signing,
+};
 
 const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 const PASSWORD: &[u8] = b"own devices test password";
@@ -56,7 +58,7 @@ fn a_profile_that_keeps_its_first_list_has_one_active_row_for_its_own_key() {
     let directory = tempfile::tempdir().unwrap();
     let profile = new_profile(&directory);
     let account = profile.device_account().unwrap();
-    let first = test_signing::first_records(
+    let first = signing::first_records(
         account.account(),
         profile.device_key_for_test(),
         network_ids(&[b"public".to_vec()]).unwrap(),

@@ -27,7 +27,7 @@ use std::{
 
 use clap::Parser as _;
 use common::fixture::next_node_identity;
-use common::records::{Account, Device, SERVED_NETWORK, SERVED_NETWORK_HEX};
+use common::records::{Account, Device, SERVED_NETWORK};
 use common::{TestClient, WAIT};
 use libp2p::{Multiaddr, PeerId, request_response::OutboundFailure};
 use pigeon_crypto::identity_records::profile::VerifiedProfile;
@@ -37,7 +37,7 @@ use pigeon_node::{
     config::Config,
     directory::{DIRECTORY_DB_FILE, DirectoryStores},
     node::{Node, NodeEvent},
-    records::handle_entry::HandleStoreSetup,
+    records::{handle_entry::HandleStoreSetup, identity_doc::NetworkAdmission},
 };
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
@@ -72,8 +72,6 @@ async fn serve(gate: &NodeGate, share: usize, args: &[String]) -> Served {
         "--allow-new-identities".to_owned(),
         "--max-identities".to_owned(),
         "10".to_owned(),
-        "--served-network".to_owned(),
-        SERVED_NETWORK_HEX.to_owned(),
     ];
     command.extend_from_slice(args);
     let config = Config::try_parse_from(command).unwrap();
@@ -83,7 +81,7 @@ async fn serve(gate: &NodeGate, share: usize, args: &[String]) -> Served {
     let stores = DirectoryStores::open(
         &config.data_dir.join(DIRECTORY_DB_FILE),
         &peer_id,
-        config.identity_admission.policy().unwrap(),
+        NetworkAdmission::public(config.identity_admission.policy().unwrap()),
         config.prekey_limits().unwrap(),
         HandleStoreSetup {
             config: config.handles.config(config.max_total_bytes).unwrap(),

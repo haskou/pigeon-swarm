@@ -1,0 +1,15 @@
+error[E0061]: this method takes 5 arguments but 4 arguments were supplied
+  --> tests/ui/fail/publish_handle_without_a_permit.rs:10:10
+   |
+10 |         .publish_handle(IndexKind::Name, network, [0; 32], b"record")
+   |          ^^^^^^^^^^^^^^---------------------------------------------- argument #5 of type `SendPermit<'_>` is missing
+   |
+note: method defined here
+  --> src/profile/username.rs
+   |
+   |     fn publish_handle(
+   |        ^^^^^^^^^^^^^^
+help: provide the argument
+   |
+10 |         .publish_handle(IndexKind::Name, network, [0; 32], b"record", /* SendPermit<'_> */)
+   |                                                                     ++++++++++++++++++++++

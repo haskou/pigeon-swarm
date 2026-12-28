@@ -26,9 +26,6 @@ fn requester() -> Requester {
     }
 }
 
-/// The hexadecimal of the bytes of "public": the network the tests serve.
-const SERVED_HEX: &str = "7075626c6963";
-
 #[test]
 fn the_stores_open_in_the_data_directory_under_a_fixed_name() {
     let data = tempfile::tempdir().unwrap();
@@ -54,13 +51,7 @@ fn a_node_with_no_admission_flags_takes_no_first_identity() {
 #[test]
 fn the_admission_flags_are_the_policy_of_the_stores() {
     let data = tempfile::tempdir().unwrap();
-    let flags = [
-        "--allow-new-identities",
-        "--max-identities",
-        "1",
-        "--served-network",
-        SERVED_HEX,
-    ];
+    let flags = ["--allow-new-identities", "--max-identities", "1"];
     let stores =
         DirectoryStores::open_for(&config(data.path(), &flags), &PeerId::random()).unwrap();
     let service = stores.service();
@@ -87,13 +78,7 @@ fn the_admission_flags_are_the_policy_of_the_stores() {
 #[test]
 fn the_records_survive_a_restart_of_the_stores() {
     let data = tempfile::tempdir().unwrap();
-    let flags = [
-        "--allow-new-identities",
-        "--max-identities",
-        "5",
-        "--served-network",
-        SERVED_HEX,
-    ];
+    let flags = ["--allow-new-identities", "--max-identities", "5"];
     let alice = Account::alice();
     {
         let stores =
@@ -119,7 +104,7 @@ fn the_records_survive_a_restart_of_the_stores() {
 #[test]
 fn a_switch_without_a_quota_stops_the_start_and_creates_no_file() {
     let data = tempfile::tempdir().unwrap();
-    let flags = ["--allow-new-identities", "--served-network", SERVED_HEX];
+    let flags = ["--allow-new-identities"];
     let error =
         DirectoryStores::open_for(&config(data.path(), &flags), &PeerId::random()).unwrap_err();
     assert!(matches!(
@@ -167,13 +152,7 @@ fn a_database_file_that_cannot_be_used_stops_the_start() {
 #[test]
 fn the_existence_query_tells_a_stored_identity_from_an_unknown_one() {
     let data = tempfile::tempdir().unwrap();
-    let flags = [
-        "--allow-new-identities",
-        "--max-identities",
-        "5",
-        "--served-network",
-        SERVED_HEX,
-    ];
+    let flags = ["--allow-new-identities", "--max-identities", "5"];
     let stores =
         DirectoryStores::open_for(&config(data.path(), &flags), &PeerId::random()).unwrap();
     let alice = Account::alice();

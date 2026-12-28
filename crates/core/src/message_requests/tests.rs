@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
+use crate::history::charge::ROW_OVERHEAD;
 
 fn account(first_byte: u8) -> AccountBytes {
     let mut account = [0; ACCOUNT_ID_LEN];
@@ -180,4 +181,119 @@ fn the_token_shows_no_account_in_its_debug_text() {
     let shown = format!("{token:?}");
     assert!(shown.contains("head_len: 2") && shown.contains("count: 1"));
     assert!(!shown.contains("171"), "{shown}");
+}
+
+/// Every combination of the three facts, with who has them.
+const SENDERS: [(&str, KnownSender, bool); 8] = [
+    (
+        "an unknown account, a deleted contact, a deleted or evicted request",
+        known(false, false, false),
+        true,
+    ),
+    (
+        "a contact that was only looked up, or an open request",
+        known(false, false, true),
+        false,
+    ),
+    (
+        "a correspondent carried by a linking, with no contact row",
+        known(false, true, false),
+        false,
+    ),
+    (
+        "a contact the user added, wrote to, replied to or accepted",
+        known(false, true, true),
+        false,
+    ),
+    (
+        "another device of the own account",
+        known(true, false, false),
+        false,
+    ),
+    (
+        "the own account with a contact row",
+        known(true, false, true),
+        false,
+    ),
+    (
+        "the own account with a correspondent record",
+        known(true, true, false),
+        false,
+    ),
+    (
+        "the own account with both records",
+        known(true, true, true),
+        false,
+    ),
+];
+
+const fn known(own_account: bool, correspondent: bool, contact: bool) -> KnownSender {
+    KnownSender {
+        own_account,
+        correspondent,
+        contact,
+    }
+}
+
+#[test]
+fn a_stranger_is_an_account_with_no_record_on_this_device_that_is_not_the_own_one() {
+    for (who, sender, stranger) in SENDERS {
+        assert_eq!(is_stranger(sender), stranger, "{who}");
+    }
+}
+
+#[test]
+fn the_setting_refuses_a_stranger_and_nobody_else() {
+    for (who, sender, stranger) in SENDERS {
+        let expected = if stranger {
+            Err(RequestRefusal::Stranger)
+        } else {
+            Ok(())
+        };
+        assert_eq!(admit_sender(true, sender), expected, "{who}");
+    }
+}
+
+#[test]
+fn everybody_is_admitted_while_the_setting_is_off() {
+    for (who, sender, _) in SENDERS {
+        assert_eq!(admit_sender(false, sender), Ok(()), "{who}");
+    }
+}
+
+#[test]
+fn the_texts_of_a_request_are_charged_65_536_bytes_at_most_and_all_requests_4_mebibytes() {
+    assert_eq!(REQUEST_TEXT_BYTES, 65_536);
+    assert_eq!(REQUEST_TEXT_BYTES * REQUEST_CAP as u64, 4 * 1024 * 1024);
+}
+
+#[test]
+fn a_text_that_brings_a_request_to_its_bound_fits_and_one_byte_more_does_not() {
+    let nothing = Usage::default();
+    let whole = REQUEST_TEXT_BYTES - ROW_OVERHEAD;
+    let held = Usage::new(2, 3_000);
+    let left = whole - held.charged();
+
+    for (held, value_len, fits) in [
+        (nothing, 1, true),
+        (nothing, whole - 1, true),
+        (nothing, whole, true),
+        (nothing, whole + 1, false),
+        (held, left, true),
+        (held, left + 1, false),
+        (Usage::new(1, whole), 1, false),
+    ] {
+        assert_eq!(
+            request_text_fits(held, value_len),
+            fits,
+            "{held:?} and a text of {value_len} bytes"
+        );
+    }
+}
+
+#[test]
+fn a_sum_that_overflows_is_a_request_at_its_bound() {
+    let huge = Usage::new(u64::MAX, u64::MAX);
+    assert!(!request_text_fits(huge, 1));
+    assert!(!request_text_fits(Usage::default(), u64::MAX));
 }

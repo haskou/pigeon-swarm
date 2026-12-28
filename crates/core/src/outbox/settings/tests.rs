@@ -24,7 +24,7 @@ fn the_defaults_are_the_values_of_the_design_and_pass_the_checks() {
     assert_eq!(defaults.per_device(), 256);
     assert_eq!(defaults.per_account(), 512);
     assert_eq!(defaults.total(), 4096);
-    assert_eq!(defaults.bytes(), 64 * 1024 * 1024);
+    assert_eq!(defaults.bytes(), 32 * 1024 * 1024);
     assert_eq!(defaults.terminal_total(), 4096);
     assert_eq!(defaults.terminal_retention(), Duration::from_hours(7 * 24));
     assert_eq!(defaults.max_age(), Duration::from_hours(7 * 24));
@@ -32,12 +32,53 @@ fn the_defaults_are_the_values_of_the_design_and_pass_the_checks() {
     assert_eq!(defaults.awaiting_total(), 16_384);
     assert_eq!(defaults.acknowledgement_share(), 2048);
     assert_eq!(defaults.reseal_wait(), Duration::from_hours(72));
+    assert_eq!(defaults.list_hold(), Duration::from_mins(10));
+}
+
+#[test]
+fn the_list_hold_is_at_least_2_minutes() {
+    let shortest = Duration::from_mins(2);
+    let taken = settings(|v| v.list_hold = shortest).unwrap();
+    assert_eq!(taken.list_hold(), shortest);
+    assert_eq!(
+        settings(|v| v.list_hold = Duration::from_millis(119_999)),
+        out_of_range(OutboxValue::ListHold)
+    );
+}
+
+#[test]
+fn the_list_hold_is_at_most_30_minutes() {
+    let longest = Duration::from_mins(30);
+    let taken = settings(|v| v.list_hold = longest).unwrap();
+    assert_eq!(taken.list_hold(), longest);
+    assert_eq!(
+        settings(|v| v.list_hold = Duration::from_millis(1_800_001)),
+        out_of_range(OutboxValue::ListHold)
+    );
 }
 
 #[test]
 fn the_acknowledgement_share_is_half_the_total_cap_rounded_down() {
     let odd = settings(|values| values.total = 4097).unwrap();
     assert_eq!(odd.acknowledgement_share(), 2048);
+}
+
+#[test]
+fn unsent_texts_take_half_of_each_cap_they_count_in_rounded_down() {
+    let defaults = OutboxSettings::default();
+    assert_eq!(defaults.unsent_per_account(), 256);
+    assert_eq!(defaults.unsent_total(), 2048);
+    assert_eq!(defaults.unsent_bytes(), 16 * 1024 * 1024);
+
+    let odd = settings(|values| {
+        values.per_account = 513;
+        values.total = 4097;
+        values.bytes = 32 * 1024 * 1024 - 1;
+    })
+    .unwrap();
+    assert_eq!(odd.unsent_per_account(), 256);
+    assert_eq!(odd.unsent_total(), 2048);
+    assert_eq!(odd.unsent_bytes(), 16 * 1024 * 1024 - 1);
 }
 
 #[test]
@@ -156,15 +197,15 @@ fn the_total_runs_from_twice_the_per_account_cap_to_8192() {
 
 /// The floor is sixteen of the largest stored copies, written as a number.
 #[test]
-fn the_byte_cap_is_between_sixteen_largest_copies_and_64_mib() {
-    assert!(settings(|v| v.bytes = 4_199_152).is_ok());
+fn the_byte_cap_is_between_sixteen_largest_copies_and_32_mib() {
+    assert!(settings(|v| v.bytes = 4_203_776).is_ok());
     assert_eq!(
-        settings(|v| v.bytes = 4_199_151),
+        settings(|v| v.bytes = 4_203_775),
         out_of_range(OutboxValue::Bytes)
     );
-    assert!(settings(|v| v.bytes = 64 * 1024 * 1024).is_ok());
+    assert!(settings(|v| v.bytes = 32 * 1024 * 1024).is_ok());
     assert_eq!(
-        settings(|v| v.bytes = 64 * 1024 * 1024 + 1),
+        settings(|v| v.bytes = 32 * 1024 * 1024 + 1),
         out_of_range(OutboxValue::Bytes)
     );
 }

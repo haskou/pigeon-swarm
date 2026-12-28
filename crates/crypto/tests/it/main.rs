@@ -44,11 +44,10 @@ mod vector_files {
     pub const IDENTITY_RECORDS: &str = include_str!("../vectors/identity_records.txt");
     /// `tests/vectors/linking_bundle_v1.txt`.
     pub const LINKING_BUNDLE_V1: &str = include_str!("../vectors/linking_bundle_v1.txt");
-    /// `tests/vectors/ml_dsa_87/openssl_frozen.txt`.
-    pub const ML_DSA_87_OPENSSL_FROZEN: &str =
-        include_str!("../vectors/ml_dsa_87/openssl_frozen.txt");
     /// `tests/vectors/node_key_file.txt`.
     pub const NODE_KEY_FILE: &str = include_str!("../vectors/node_key_file.txt");
+    /// `tests/vectors/pnet_key_file.txt`.
+    pub const PNET_KEY_FILE: &str = include_str!("../vectors/pnet_key_file.txt");
     /// `tests/vectors/safety_number_v1.txt`.
     pub const SAFETY_NUMBER_V1: &str = include_str!("../vectors/safety_number_v1.txt");
     /// `tests/vectors/seed_check_letters.txt`.
@@ -92,6 +91,8 @@ mod listing_grant;
 mod mailbox_keys;
 mod mailbox_proof_vectors;
 mod mailbox_vectors;
+mod network_access_vectors;
+mod network_key;
 mod node_keys;
 mod notify_proof_vectors;
 mod prekey_removal;
@@ -99,12 +100,15 @@ mod prekey_rotation;
 mod primitives_surface;
 mod public_inventory;
 mod public_surface;
+mod public_surface_network_access;
 mod public_surface_notify_proofs;
 mod public_surface_observation;
 mod public_surface_proofs;
 mod public_surface_session_record_key_prefix;
 mod r3_decision;
 mod r3_version;
+mod raw_observation;
+mod raw_reload_state;
 mod safety_number_vectors;
 mod seed_typed_input;
 mod session;

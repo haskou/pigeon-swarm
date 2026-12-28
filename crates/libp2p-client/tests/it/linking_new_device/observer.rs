@@ -47,9 +47,15 @@ struct HookedNode {
 impl LinkingConnector for HookedConnector {
     type Node = HookedNode;
 
-    async fn connect_linking(&self, address: &str) -> Result<HookedNode, TransportError> {
+    async fn connect_linking(
+        &self,
+        network: &pigeon_sdk::NetworkId,
+        address: &str,
+    ) -> Result<HookedNode, TransportError> {
         Ok(HookedNode {
-            inner: crate::support::connector().connect_linking(address).await?,
+            inner: crate::support::connector()
+                .connect_linking(network, address)
+                .await?,
             hook: Arc::clone(&self.hook),
         })
     }

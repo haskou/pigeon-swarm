@@ -50,6 +50,7 @@ pub(crate) fn unlock_root_key(
                     &key_file.root_key,
                     password,
                     ram,
+                    ports.raise_starts,
                     unlock_environment,
                     &KeyProtectionCharter::mint(),
                 )
@@ -65,6 +66,7 @@ pub(crate) fn unlock_root_key(
                     Some(password),
                     access,
                     ram,
+                    ports.raise_starts,
                     unlock_environment,
                     &KeyProtectionCharter::mint(),
                 )

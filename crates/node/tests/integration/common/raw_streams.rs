@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A client that speaks the transport and nothing above it: it connects over TCP
-//! (Noise and `yamux`) or QUIC, opens substreams and holds them, and negotiates a
+//! (TLS and `yamux`) or QUIC, opens substreams and holds them, and negotiates a
 //! protocol on one of them by hand. The tests of the transport limits of the node
 //! (ADR 0021 section 2.14) need streams that a `libp2p` swarm never
 //! produces: streams on which nothing is negotiated, more of them than the node
@@ -32,9 +32,10 @@ use libp2p::{
         transport::{DialOpts, PortUse},
         upgrade::{InboundConnectionUpgrade, OutboundConnectionUpgrade, UpgradeInfo, Version},
     },
-    futures::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _},
+    futures::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, io::BufWriter},
     identity::Keypair,
-    noise, quic, tcp, yamux,
+    pnet::{PnetConfig, PreSharedKey},
+    quic, tcp, tls, yamux,
 };
 use pigeon_proto::mailbox_v1::{Request, Response};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -66,7 +67,7 @@ impl RawClient {
     pub async fn connect_tcp_as(addr: &Multiaddr, keypair: &Keypair) -> Self {
         let transport = tcp::tokio::Transport::new(tcp::Config::default())
             .upgrade(Version::V1Lazy)
-            .authenticate(noise::Config::new(keypair).unwrap())
+            .authenticate(tls::Config::new(keypair).unwrap())
             .multiplex(yamux::Config::default())
             .map(|(peer, muxer), _| (peer, StreamMuxerBox::new(muxer)))
             .boxed();
@@ -76,17 +77,30 @@ impl RawClient {
     /// Connects over TCP to `addr` like [`RawClient::connect_tcp`], but flushes
     /// what `yamux` writes at most every [`FLUSH_AFTER`] instead of after every
     /// frame ([`LazyFlush`]). The node sees the same `yamux` frames, one byte
-    /// each if that is what the streams write; they only share a Noise frame and
+    /// each if that is what the streams write; they only share a TLS record and
     /// a TCP segment, as the frames of a peer that writes them in bulk do. Without
-    /// it, every one-byte frame costs a Noise frame and a write on each side, and
+    /// it, every one-byte frame costs a TLS record and a write on each side, and
     /// a loaded host cannot fill the windows of [`flood_one_byte_frames`] before
     /// the node ends the negotiation (10 s).
     pub async fn connect_tcp_batched(addr: &Multiaddr) -> Self {
         let keypair = crate::common::test_keypair();
         let transport = tcp::tokio::Transport::new(tcp::Config::default())
             .upgrade(Version::V1Lazy)
-            .authenticate(noise::Config::new(&keypair).unwrap())
+            .authenticate(tls::Config::new(&keypair).unwrap())
             .multiplex(LazyFlushYamux(yamux::Config::default()))
+            .map(|(peer, muxer), _| (peer, StreamMuxerBox::new(muxer)))
+            .boxed();
+        Self::connect(transport, addr).await
+    }
+
+    /// Connects to `addr`, the listener of a private network, with the network
+    /// key `key` and the key `keypair`.
+    pub async fn connect_pnet_as(addr: &Multiaddr, keypair: &Keypair, key: PreSharedKey) -> Self {
+        let transport = tcp::tokio::Transport::new(tcp::Config::default())
+            .and_then(move |socket, _| PnetConfig::new(key).handshake(socket))
+            .upgrade(Version::V1)
+            .authenticate(tls::Config::new(keypair).unwrap())
+            .multiplex(yamux::Config::default())
             .map(|(peer, muxer), _| (peer, StreamMuxerBox::new(muxer)))
             .boxed();
         Self::connect(transport, addr).await
@@ -239,6 +253,8 @@ async fn drive(
     ended.await;
 }
 
+/// The most plaintext that one TLS 1.3 record holds: 16 KiB.
+const RECORD_BYTES: usize = 16 * 1024;
 /// How long [`LazyFlush`] keeps written bytes before it flushes them.
 const FLUSH_AFTER: Duration = Duration::from_millis(2);
 
@@ -247,9 +263,10 @@ const FLUSH_AFTER: Duration = Duration::from_millis(2);
 /// once [`FLUSH_AFTER`] has passed since the first byte not yet flushed, and
 /// answers the earlier flushes at once. A timer wakes the task that drives the
 /// connection, whose next flush then sends the bytes, so no byte waits longer
-/// than [`FLUSH_AFTER`]. Closing flushes at once.
+/// than [`FLUSH_AFTER`]. Closing flushes at once. The bytes wait in a buffer of
+/// one TLS record, because the TLS stream seals and sends every write by itself.
 struct LazyFlush<C> {
-    inner: C,
+    inner: BufWriter<C>,
     /// Whether bytes were written since the last flush that reached `inner`.
     unflushed: bool,
     /// When the bytes not yet flushed are flushed.
@@ -307,9 +324,9 @@ impl<C: AsyncWrite + Unpin> AsyncWrite for LazyFlush<C> {
 struct LazyFlushYamux(yamux::Config);
 
 impl LazyFlushYamux {
-    fn wrap<C>(io: C) -> LazyFlush<C> {
+    fn wrap<C: AsyncWrite>(io: C) -> LazyFlush<C> {
         LazyFlush {
-            inner: io,
+            inner: BufWriter::with_capacity(RECORD_BYTES, io),
             unflushed: false,
             due: None,
         }
@@ -327,6 +344,7 @@ impl UpgradeInfo for LazyFlushYamux {
 
 impl<C> OutboundConnectionUpgrade<C> for LazyFlushYamux
 where
+    C: AsyncWrite,
     yamux::Config: OutboundConnectionUpgrade<LazyFlush<C>>,
 {
     type Output = <yamux::Config as OutboundConnectionUpgrade<LazyFlush<C>>>::Output;
@@ -340,6 +358,7 @@ where
 
 impl<C> InboundConnectionUpgrade<C> for LazyFlushYamux
 where
+    C: AsyncWrite,
     yamux::Config: InboundConnectionUpgrade<LazyFlush<C>>,
 {
     type Output = <yamux::Config as InboundConnectionUpgrade<LazyFlush<C>>>::Output;
@@ -364,23 +383,35 @@ pub(crate) fn line(text: &str) -> Vec<u8> {
 /// `protocol`, then the request bytes, then the end of the stream) and returns
 /// the answer. `Err` is a stream that ended or answered something else.
 pub async fn ask(
-    mut stream: SubstreamBox,
+    stream: SubstreamBox,
     protocol: &StreamProtocol,
     request: &Request,
 ) -> io::Result<Response> {
+    let request = request.encode().map_err(io::Error::other)?;
+    let answer = exchange(stream, protocol, &request).await?;
+    Response::decode(&answer).map_err(io::Error::other)
+}
+
+/// Sends the bytes of a request like [`ask`], whatever they hold, and returns the
+/// bytes of the answer.
+pub async fn exchange(
+    mut stream: SubstreamBox,
+    protocol: &StreamProtocol,
+    request: &[u8],
+) -> io::Result<Vec<u8>> {
     let mut header = line("/multistream/1.0.0");
     header.extend(line(protocol.as_ref()));
     let mut sent = header.clone();
-    sent.extend(request.encode().map_err(io::Error::other)?);
+    sent.extend_from_slice(request);
     stream.write_all(&sent).await?;
     stream.close().await?;
     let mut answer = Vec::new();
     stream.read_to_end(&mut answer).await?;
     // The listener says the header and the protocol back, then answers.
-    let body = answer
+    answer
         .strip_prefix(header.as_slice())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no protocol agreement"))?;
-    Response::decode(body).map_err(io::Error::other)
+        .map(<[u8]>::to_vec)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no protocol agreement"))
 }
 
 /// Whether the node refuses `protocol` on `stream`: the listener answers the

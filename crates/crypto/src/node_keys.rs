@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The long-lived node keys at rest (ADR 0031 sections 5.1, 5.2 and 5.5): the
-//! operator key, the sealed node key files of the node secret and of the
-//! identity seed, and the node hedge key `NHK` (ADR 0013 rows 11, 12, 37 to 40,
-//! 44 and 45).
+//! The long-lived node keys at rest (ADR 0031 sections 5.1, 5.2, 5.5 and 5.8):
+//! the operator key, the sealed node key files of the node secret, of the
+//! identity seed and of the `pnet` key, and the node hedge key `NHK` (ADR 0013
+//! rows 11, 12, 37 to 40, 44 and 45).
 //!
 //! The key blocks, their seal and their hedged rows live in
 //! `pigeon_crypto_primitives::node_keys`; this module adds the slot (the file
@@ -61,6 +61,14 @@ impl ZeroizeOnDrop for NodeHedgeKey {}
 pub struct NodeIdentitySeed(Secret<[u8; 32]>);
 
 impl ZeroizeOnDrop for NodeIdentitySeed {}
+
+/// The `pnet` key of a private network (ADR 0031 section 5.8): a locked block
+/// written in place by [`open_network_key`], the only producer, consumed once
+/// by [`NetworkKey::with_pnet_key_bytes`]. Zeroized on drop; no `Debug`,
+/// `Display`, `Serialize`, `Clone`, `PartialEq`, `Eq` or `Default`.
+pub struct NetworkKey(Secret<[u8; 32]>);
+
+impl ZeroizeOnDrop for NetworkKey {}
 
 /// The instance a node key file belongs to (ADR 0031 section 5.2): the public
 /// instance (`n = 0`) or a private network (its id, 1 to 255 bytes). Public data.
@@ -253,13 +261,47 @@ pub fn open_identity_seed(
     instance: &NodeInstance,
     bytes: &[u8],
 ) -> Result<NodeIdentitySeed, NodeKeyFileError> {
-    let slot = Slot::new(Kind::IdentitySeed, instance);
-    let body = slot.body_of(bytes)?;
-    let mut seed = NodeIdentitySeed(Secret::zeroed());
-    key.0
-        .open_identity_seed_into(&slot.aad(), body, seed.0.fill_in_place())
-        .map_err(open_error)?;
-    Ok(seed)
+    open_block(key, &Slot::new(Kind::IdentitySeed, instance), bytes).map(NodeIdentitySeed)
+}
+
+/// Opens the `pnet` key file of the private network `network` into a locked
+/// block, as [`open_node_secret`]. It takes a [`NetworkId`] and no
+/// [`NodeInstance`]: the public instance has no such key.
+///
+/// # Errors
+///
+/// As [`open_node_secret`].
+pub fn open_network_key(
+    _charter: &NodeCharter,
+    key: &OperatorKey,
+    network: &NetworkId,
+    bytes: &[u8],
+) -> Result<NetworkKey, NodeKeyFileError> {
+    let instance = NodeInstance::Private(network.clone());
+    open_block(key, &Slot::new(Kind::Pnet, &instance), bytes).map(NetworkKey)
+}
+
+/// Seals `block` as the `pnet` key file of `network`, for the tests: the only
+/// sealer of a `pnet` key, and no product build compiles it (ADR 0031 section
+/// 5.8). The block is wiped here.
+///
+/// # Errors
+///
+/// [`NodeKeyFileError::Internal`] (unreachable).
+#[cfg(feature = "test-support")]
+#[inline(never)]
+pub fn seal_network_key_for_tests(
+    _charter: &NodeCharter,
+    key: &OperatorKey,
+    network: &NetworkId,
+    block: LockedBytes<32>,
+) -> Result<SealedNodeFile, NodeKeyFileError> {
+    let instance = NodeInstance::Private(network.clone());
+    let slot = Slot::new(Kind::Pnet, &instance);
+    let body = key.0.seal_network_key_for_tests(&slot.aad(), block.bytes());
+    drop(block);
+    body.map(|body| SealedNodeFile(slot.file(&body)))
+        .map_err(|_| NodeKeyFileError::Internal)
 }
 
 impl NodeHedgeKey {
@@ -305,6 +347,15 @@ impl NodeIdentitySeed {
     }
 }
 
+impl NetworkKey {
+    /// Hands the 32 key bytes to `build` once (for the `pnet` transport) and
+    /// wipes them when `build` returns; the borrow cannot outlive the call, a
+    /// copy that `build` makes can.
+    pub fn with_pnet_key_bytes<R>(self, build: impl FnOnce(&[u8; 32]) -> R) -> R {
+        build(self.0.expose())
+    }
+}
+
 /// The 16-byte process context of row 39 or 40: the process start time from
 /// `clock` and the next value of the row's own counter.
 fn process_context(row: Counted, clock: &dyn Clock) -> Result<[u8; 16], NodeKeyFileError> {
@@ -315,6 +366,21 @@ fn process_context(row: Counted, clock: &dyn Clock) -> Result<[u8; 16], NodeKeyF
             CryptoError::ClockBeforeEpoch => NodeKeyFileError::ClockBeforeEpoch,
             _ => NodeKeyFileError::Internal,
         })
+}
+
+/// The opened block of the file of `slot`: the structural refusals first, then
+/// the AEAD; after a failed tag no block is returned.
+fn open_block(
+    key: &OperatorKey,
+    slot: &Slot<'_>,
+    bytes: &[u8],
+) -> Result<Secret<[u8; 32]>, NodeKeyFileError> {
+    let body = slot.body_of(bytes)?;
+    let mut block = Secret::zeroed();
+    key.0
+        .open_block_into(&slot.aad(), body, block.fill_in_place())
+        .map_err(open_error)?;
+    Ok(block)
 }
 
 /// The open error of the primitive layer as a file error.

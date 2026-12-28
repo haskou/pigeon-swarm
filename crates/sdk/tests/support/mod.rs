@@ -9,6 +9,8 @@
 
 pub mod fake_network;
 pub mod networks;
+#[path = "../../src/test_support/read_limit.rs"]
+mod read_limit;
 pub mod test_profile;
 
 pub use test_profile::*;

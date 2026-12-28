@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- The closed list of fields of docs/security/desktop-client.md, rule 37. The two versions are
+     replaced by the version of the package when the bundle is made (docs/dev.md, "macOS app"). -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Pigeon Swarm</string>
+	<key>CFBundleDisplayName</key>
+	<string>Pigeon Swarm</string>
+	<key>CFBundleExecutable</key>
+	<string>pigeon-client</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.haskou.pigeonswarm.dev</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>0.0.0</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>es</string>
+	</array>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.social-networking</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>27.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Pigeon Swarm connects to a node on your local network when you choose one there.</string>
+</dict>
+</plist>

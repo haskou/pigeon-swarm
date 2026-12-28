@@ -4,7 +4,7 @@
 # it. A real `pigeon-node` container that takes new identities, and the real
 # `pigeon-cli create-identity` in another container on the same network.
 #
-# Sourced by run.sh of this directory and by e2e/harness/run.sh; it
+# Sourced by solo.sh of this directory and by e2e/harness/run.sh; it
 # needs `log`, `pass`, `fail`, `die`, `ART`, `ROOT` and the functions of
 # e2e/harness/canary.sh. The pure parsers are in parse.sh (docker-free
 # selftest.sh). The flow owns its own network, volumes and containers, all
@@ -304,7 +304,6 @@ f01_start_node() {
     --pids-limit 256 --memory 256m \
     -e PIGEON_LISTEN="/ip4/0.0.0.0/tcp/$F01_PORT" \
     -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 \
-    -e PIGEON_SERVED_NETWORKS="$F01_SERVED_HEX" \
     "$F01_NODE_IMAGE" >"$F01_DIR/node-run.log" 2>&1 \
     || { cat "$F01_DIR/node-run.log" >&2; die "F01: cannot start the node"; }
   f01_own "$F01_NODE"

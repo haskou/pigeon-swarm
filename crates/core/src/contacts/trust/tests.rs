@@ -362,3 +362,37 @@ fn only_a_warn_gate_carries_the_warning() {
     assert!(SendGate::Warn.warns());
     assert!(!SendGate::Clear.warns());
 }
+
+/// Every row of the rule: whether the account is an accepted correspondent, its trust state, and
+/// whether it is accepted.
+#[test]
+fn an_account_marked_changed_is_accepted_only_when_it_was_one_before() {
+    let acknowledged = |conflict| Some(state(true, conflict, Some(&KEY_TWO)));
+    let rows = vec![
+        (false, None, true),
+        (false, Some(state(true, None, None)), true),
+        (false, acknowledged(None), true),
+        (false, Some(state(false, Some(&KEY_ONE), None)), false),
+        (false, Some(state(true, Some(&KEY_ONE), None)), false),
+        (false, acknowledged(Some(&KEY_ONE)), false),
+        (true, None, true),
+        (true, Some(state(true, None, None)), true),
+        (true, acknowledged(None), true),
+        (true, Some(state(false, Some(&KEY_ONE), None)), true),
+        (true, Some(state(true, Some(&KEY_ONE), None)), true),
+        (true, acknowledged(Some(&KEY_ONE)), true),
+    ];
+
+    for (correspondent, held, accepted) in rows {
+        let read = read_of(&contact(), held);
+
+        let gate = accept_gate(correspondent, &read);
+
+        let expected = if accepted {
+            Ok(())
+        } else {
+            Err(ChangedIdentityNotAccepted)
+        };
+        assert_eq!(gate, expected, "correspondent: {correspondent}, {read:?}");
+    }
+}

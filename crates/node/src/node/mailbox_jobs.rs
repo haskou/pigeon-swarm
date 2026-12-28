@@ -30,6 +30,7 @@ use crate::{
     config::{MailboxBudgets, MailboxJobLimits},
     connection_gate::SourceKeys,
     mailbox_v1::{MailboxV1Service, Peers},
+    networks::{Answered, Floor, Routed, Settled, refusal_leaves_at},
     registry::rate::RegisterLimiter,
 };
 
@@ -194,10 +195,12 @@ pub(super) struct Finished<C = ResponseChannel<Answer>> {
     pub(super) response: Response,
     /// Held until the loop has taken the answer, so a slot is not free while its
     /// request still waits to be sent.
-    pub(super) slot: JobSlot,
-    /// The reserve of the response budget, `None` only for the inline `INTERNAL`
-    /// of a request that found no room ([`Finished::refused`]). It goes with the
-    /// answer to the codec, which drops it when the write ends.
+    /// `None` for an answer that waited for its floor: it gave the slot back first.
+    pub(super) slot: Option<JobSlot>,
+    /// The reserve of the response budget, `None` for the inline `INTERNAL` of a
+    /// request that found no room ([`Finished::refused`]) and for an answer that
+    /// waited for its floor. It goes with the answer to the codec, which drops it
+    /// when the write ends.
     hold: Option<ResponseHold>,
 }
 
@@ -207,7 +210,7 @@ impl<C> Finished<C> {
         Self {
             channel,
             response,
-            slot,
+            slot: Some(slot),
             hold: Some(hold),
         }
     }
@@ -218,7 +221,17 @@ impl<C> Finished<C> {
         Self {
             channel,
             response: Response::Error(ErrorCode::Internal),
-            slot,
+            slot: Some(slot),
+            hold: None,
+        }
+    }
+
+    /// An answer that waited for its floor with neither a slot nor a reserve.
+    const fn waited(channel: C, response: Response) -> Self {
+        Self {
+            channel,
+            response,
+            slot: None,
             hold: None,
         }
     }
@@ -226,7 +239,7 @@ impl<C> Finished<C> {
     /// The channel, the answer for the codec (which keeps the reserve until the
     /// write ends) and the slot, which the loop returns once the swarm has the
     /// answer.
-    pub(super) fn into_answer(self) -> (C, Answer, JobSlot) {
+    pub(super) fn into_answer(self) -> (C, Answer, Option<JobSlot>) {
         let Self {
             channel,
             response,
@@ -236,10 +249,9 @@ impl<C> Finished<C> {
         let answer = match (response, hold) {
             (response, Some(hold)) => Answer::held(response, hold),
             (Response::Error(code), None) => Answer::inline(code),
-            // Not built: `refused` is the only form without a reserve and it
-            // carries an error code. An answer of any other kind that somehow
-            // has none is replaced by the code a transport error maps from.
-            (_, None) => Answer::inline(ErrorCode::Internal),
+            // An answer of the empty set to a request that needs an account: at
+            // most one nonce or an empty body, so it needs no reserve.
+            (response, None) => Answer::held(response, ()),
         };
         (channel, answer, slot)
     }
@@ -302,10 +314,52 @@ impl<C: Send + 'static> MailboxJobs<C> {
         channel: C,
         now: Instant,
     ) {
-        let Some(service) = self.service.clone() else {
-            return;
-        };
-        let caller = *caller;
+        if let Some(service) = self.service.clone() {
+            self.answer_with(
+                (None, || Settled::Answers(service, None)),
+                caller,
+                request,
+                reserve,
+                channel,
+                now,
+            );
+        }
+    }
+
+    /// [`Self::start`] for a connection that named a network: `route` holds the
+    /// services that may answer and the floor of a request that is not granted.
+    pub(super) fn start_routed(
+        &mut self,
+        route: impl Into<Routed<Arc<MailboxV1Service>>>,
+        caller: &Caller,
+        request: Request,
+        reserve: Option<Reserve>,
+        channel: C,
+        now: Instant,
+    ) {
+        let route = route.into();
+        self.answer_with(
+            (Some(route.floor()), || route.settle()),
+            caller,
+            request,
+            reserve,
+            channel,
+            now,
+        );
+    }
+
+    fn answer_with(
+        &mut self,
+        (floor, settle): (
+            Option<Floor>,
+            impl FnOnce() -> Settled<Arc<MailboxV1Service>> + Send + 'static,
+        ),
+        caller: &Caller,
+        request: Request,
+        reserve: Option<Reserve>,
+        channel: C,
+        now: Instant,
+    ) {
         let class = JobClass::of(&request);
         // On the loop, before any task exists: a flood costs no task, no thread
         // and no memory beyond this request. The rate of the prefix comes first,
@@ -322,13 +376,80 @@ impl<C: Send + 'static> MailboxJobs<C> {
         // answer, and it costs the request nothing more than this check.
         let Some(hold) = self.responses.try_reserve(caller.source, &request) else {
             self.drops.over_budget();
-            self.queue(Finished::refused(channel, slot));
+            if floor.is_some() {
+                drop(slot);
+                self.refuse_later(channel, ErrorCode::Internal, now);
+            } else {
+                self.queue(Finished::refused(channel, slot));
+            }
             return;
         };
-        self.spawn(slot, hold, channel, move || {
+        let caller = *caller;
+        self.spawn_answer((slot, hold), floor, now.into(), channel, move || {
             // The read reserve goes with the request, when the job is done with it.
             let _reserve = reserve;
-            service.handle(caller.peers(), &request)
+            match settle() {
+                Settled::Answers(service, floor) => {
+                    (service.handle(caller.peers(), &request), floor)
+                }
+                Settled::Unread(floor) => (Response::Error(ErrorCode::Internal), Some(floor)),
+            }
+        });
+    }
+
+    /// Runs `job` on the blocking pool and queues its answer, with the slot and the
+    /// reserve of the answer in `held` and with `channel`, for the loop. The slot goes with the
+    /// answer, not before it. An answer that waits for a floor, counted from the
+    /// `arrival` of its request, gives both back first (ADR 0038 section 2.3); `floor` is
+    /// the one of a job that panics.
+    fn spawn_answer(
+        &self,
+        held: (JobSlot, ResponseHold),
+        floor: Option<Floor>,
+        arrival: tokio::time::Instant,
+        channel: C,
+        job: impl FnOnce() -> (Response, Option<Floor>) + Send + 'static,
+    ) {
+        let finished = self.finished_sender.clone();
+        tokio::spawn(async move {
+            let (response, floor) = run_blocking(job, floor).await;
+            let leaves_at = floor.and_then(|floor| floor.leaves_at(arrival, answered(&response)));
+            let answer = match leaves_at {
+                None => Finished::held(channel, response, held.0, held.1),
+                Some(moment) => {
+                    drop(held);
+                    tokio::time::sleep_until(moment).await;
+                    Finished::waited(channel, response)
+                }
+            };
+            // The loop owns the receiver; it is gone only when the node stops.
+            let _ = finished.send(answer);
+        });
+    }
+
+    /// Runs `job` as the answer of a request that waits for no floor.
+    #[cfg(test)]
+    fn spawn(
+        &self,
+        slot: JobSlot,
+        hold: ResponseHold,
+        channel: C,
+        job: impl FnOnce() -> Response + Send + 'static,
+    ) {
+        let now = tokio::time::Instant::now();
+        self.spawn_answer((slot, hold), None, now, channel, || (job(), None));
+    }
+
+    /// Refuses a request that no job ran for, on a connection that named a network
+    /// and at the floor of its refusals (ADR 0038 section 2.3). The request arrived
+    /// at `now`.
+    pub(super) fn refuse_later(&self, channel: C, code: ErrorCode, now: Instant) {
+        let finished = self.finished_sender.clone();
+        let moment = refusal_leaves_at(tokio::time::Instant::from_std(now));
+        tokio::spawn(async move {
+            tokio::time::sleep_until(moment).await;
+            // The loop owns the receiver; it is gone only when the node stops.
+            let _ = finished.send(Finished::waited(channel, Response::Error(code)));
         });
     }
 
@@ -357,24 +478,6 @@ impl<C: Send + 'static> MailboxJobs<C> {
         let _ = self.finished_sender.send(finished);
     }
 
-    /// Runs `job` on the blocking pool and queues its answer, with `slot`, the
-    /// reserve of the answer and `channel`, for the loop. The slot goes with the
-    /// answer, not before it.
-    fn spawn(
-        &self,
-        slot: JobSlot,
-        hold: ResponseHold,
-        channel: C,
-        job: impl FnOnce() -> Response + Send + 'static,
-    ) {
-        let finished = self.finished_sender.clone();
-        tokio::spawn(async move {
-            let response = run_blocking(job).await;
-            // The loop owns the receiver; it is gone only when the node stops.
-            let _ = finished.send(Finished::held(channel, response, slot, hold));
-        });
-    }
-
     /// The next answer that is ready. Never ends: this struct keeps a sender.
     pub(super) async fn next_finished(&mut self) -> Option<Finished<C>> {
         self.finished.recv().await
@@ -392,14 +495,28 @@ impl<C: Send + 'static> MailboxJobs<C> {
     }
 }
 
+/// Whether `response` gives the requester what it asked for.
+const fn answered(response: &Response) -> Answered {
+    Answered::when(!matches!(response, Response::Error(_)))
+}
+
 /// Runs `job` on the blocking pool. A job that panics (a store that broke an
-/// invariant) is answered `INTERNAL` instead of leaving the stream unanswered.
-async fn run_blocking(job: impl FnOnce() -> Response + Send + 'static) -> Response {
+/// invariant) is answered `INTERNAL`, at `floor`, instead of leaving the stream
+/// unanswered.
+async fn run_blocking(
+    job: impl FnOnce() -> (Response, Option<Floor>) + Send + 'static,
+    floor: Option<Floor>,
+) -> (Response, Option<Floor>) {
     tokio::task::spawn_blocking(job).await.unwrap_or_else(|_| {
         tracing::error!("a mailbox request panicked");
-        Response::Error(ErrorCode::Internal)
+        (Response::Error(ErrorCode::Internal), floor)
     })
 }
 
+#[cfg(test)]
+use crate::networks::Route;
+
+#[cfg(test)]
+mod granted_tests;
 #[cfg(test)]
 mod tests;

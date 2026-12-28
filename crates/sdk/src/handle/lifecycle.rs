@@ -13,6 +13,7 @@ use std::{io, thread};
 use tokio::sync::watch;
 
 use super::error::HandleError;
+use crate::closing::Closing;
 
 /// Where the owner thread is in its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,9 +34,6 @@ pub(super) struct Shared {
     ended: watch::Receiver<Ended>,
 }
 
-/// The owner side of the shutdown request.
-pub(super) struct Shutdown(watch::Receiver<bool>);
-
 /// The reaper's side of the end signal. It is sent only after the owner thread was joined, so
 /// `Finished` also means that the profile and its file lock are gone.
 pub(super) struct EndSignal(watch::Sender<Ended>);
@@ -43,8 +41,9 @@ pub(super) struct EndSignal(watch::Sender<Ended>);
 /// The name of the reaper thread: fixed, as the one of the owner thread.
 const REAPER_THREAD_NAME: &str = "pigeon-sdk-reaper";
 
-/// The three ends of the life signals of one owner thread.
-pub(super) fn lifecycle() -> (Shared, Shutdown, EndSignal) {
+/// The three ends of the life signals of one owner thread: the side of the handles, the owner side
+/// of the request to close, and the side of the reaper.
+pub(super) fn lifecycle() -> (Shared, Closing, EndSignal) {
     let (shutdown_sender, shutdown_receiver) = watch::channel(false);
     let (ended_sender, ended_receiver) = watch::channel(Ended::Running);
     (
@@ -52,7 +51,7 @@ pub(super) fn lifecycle() -> (Shared, Shutdown, EndSignal) {
             shutdown: shutdown_sender,
             ended: ended_receiver,
         },
-        Shutdown(shutdown_receiver),
+        Closing::of(shutdown_receiver),
         EndSignal(ended_sender),
     )
 }
@@ -82,18 +81,6 @@ impl Shared {
                 Ok(Ended::Running) | Err(_) => Err(HandleError::Closed),
             }
         }
-    }
-}
-
-impl Shutdown {
-    /// Whether shutdown was requested or the last handle was dropped, read now.
-    pub(super) fn is_requested(&self) -> bool {
-        *self.0.borrow() || self.0.has_changed().is_err()
-    }
-
-    /// Completes when shutdown was requested or the last handle was dropped.
-    pub(super) async fn fired(&mut self) {
-        let _ = self.0.wait_for(|requested| *requested).await;
     }
 }
 

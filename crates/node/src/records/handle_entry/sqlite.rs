@@ -23,7 +23,7 @@ use super::{
 };
 use crate::records::RecordStoreError;
 use crate::records::database::RecordDatabase;
-use crate::records::identity_doc::IdentityAdmission;
+use crate::records::identity_doc::NetworkAdmission;
 use crate::records::write_path;
 use crate::status::unix_now;
 
@@ -44,7 +44,7 @@ pub struct SqliteHandleStore {
     gate: NodeGate,
     /// Who may bring a new identity in; an account that the node does not know
     /// is an identity that enters through a handle record.
-    pub(super) admission: IdentityAdmission,
+    pub(super) admission: NetworkAdmission,
     pub(super) config: HandleConfig,
     clock: Arc<dyn Clock>,
 }
@@ -61,13 +61,13 @@ impl SqliteHandleStore {
     /// Opens (and creates, if needed) the store in the database at `path`, the
     /// file of the other record stores. `gate` is the node's one verification
     /// gate (`DirectoryStores::open_for`); `admission` is the policy of the
-    /// `IdentityDoc` store, which also decides which networks the node serves.
+    /// `IdentityDoc` store, which also holds the network of the set.
     ///
     /// # Errors
     /// [`RecordStoreError::Database`] when the file cannot be opened or set up.
     pub fn open(
         path: &Path,
-        admission: IdentityAdmission,
+        admission: NetworkAdmission,
         setup: HandleStoreSetup,
         gate: NodeGate,
     ) -> Result<Self, RecordStoreError> {

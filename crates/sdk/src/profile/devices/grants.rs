@@ -19,3 +19,6 @@ pub(crate) mod listing;
 pub(in crate::profile) mod lookup;
 pub(crate) mod receive;
 pub(in crate::profile) mod send;
+
+#[cfg(test)]
+mod node_tests;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The delete of a contact at the profile (ADR 0011 section 2.6.7, "The tombstone"): real profiles,
 //! real sessions, real signed lists, the copies a real seal queued. The contact record, the
-//! sessions, the notices, the cached profile, the correspondent and trust records, the received
+//! sessions, the notices, the cached profile, the correspondent and trust records, the kept nodes, the received
 //! grants, the fan-out record, the copies and the history of the first contact are gone but its
 //! tombstone; a second contact is untouched; a fault inside the transaction leaves every row.
 
@@ -11,9 +11,13 @@ use pigeon_core::{
 };
 use pigeon_crypto::{account::AccountId, hex};
 use pigeon_store::{
+    contact_device_notices,
     contacts::{held_account_of_claim, load_tombstone},
     correspondents,
     error::StoreError,
+    heard_from,
+    kept_nodes::{self, KeptNodes},
+    local_names::LocalName,
     public_profiles,
     received_grants::SenderDeviceAddress,
 };
@@ -28,13 +32,16 @@ use crate::{
 };
 
 /// Every family of records that names an account, by the prefix of its record names.
-const FAMILIES: [&str; 13] = [
+const FAMILIES: [&str; 16] = [
     "contact.v1.",
     "contact.tombstone.v1.",
     "contact.profile.v1.",
     "contact.device_notices.v1.",
     "correspondent.v1.",
+    "heard-from.v1.",
     "trust.v1.",
+    "local-name.v1.",
+    "kept-nodes.v1.",
     "grant.v1.",
     "linking.fanout.v1.",
     "session.v1.",
@@ -63,7 +70,8 @@ pub(super) fn rows_of(owner: &Party, account: &AccountId) -> Rows {
 
 /// `owner` holds `contact` and has a row of every family for it: the session and the contact of a
 /// seal, a queued text, a text a node took, the history, the notices, a cached profile, a
-/// correspondent record, a trust record, a received grant and a fan-out record.
+/// correspondent record, the mark that it wrote, a trust record, a local name, a received grant
+/// and a fan-out record.
 pub(super) async fn hold_everything_of(
     owner: &Party,
     contact: &mut Party,
@@ -78,16 +86,21 @@ pub(super) async fn hold_everything_of(
     assert_eq!(owner.profile.record_sent_text(&account, b"history"), None);
     let database = &owner.profile.database;
     let digits = hex::encode(account.as_bytes());
-    database
-        .put(&format!("contact.device_notices.v1.{digits}"), b"notices")
-        .unwrap();
+    contact_device_notices::plant_row_for_a_test(database, &account, b"notices").unwrap();
     public_profiles::replace_contact(database, &account, None, &signed(1, b"profile")).unwrap();
-    correspondents::add(database, &account).unwrap();
+    correspondents::add_for_a_test(database, &account).unwrap();
+    heard_from::plant_row_for_a_test(database, &account, &[1]).unwrap();
+    correspondents::trust::plant_row_for_a_test(database, &account, &[1, 1, 0, 0]).unwrap();
+    owner
+        .profile
+        .set_contact_local_name(&account, &LocalName::new("a name of the user").unwrap())
+        .unwrap();
+    let nodes = KeptNodes::new(vec![b"node".to_vec()]).unwrap();
     database
-        .put(&format!("trust.v1.{digits}"), &[1, 1, 0, 0])
+        .transaction(|transaction| kept_nodes::set_in(transaction, &account, &nodes))
         .unwrap();
     let grant = format!("grant.v1.{digits}.{}.7075626c6963", "01".repeat(32));
-    database.put(&grant, b"grant").unwrap();
+    pigeon_store::received_grants::plant_row_for_a_test(database, &grant, b"grant").unwrap();
     owner.profile.plant_fanout(account.as_bytes()).unwrap();
     (taken, queued)
 }
@@ -170,7 +183,7 @@ async fn a_deleted_contact_has_only_its_tombstone_left_and_another_contact_is_un
 fn hold_queued_id(owner: &Party, to: &Party) -> pigeon_core::outbox::MessageId {
     *owner
         .profile
-        .queue_head(&address_of(to))
+        .queue_head(&address_of(to), &OwnMailboxes::unread(b"public"))
         .unwrap()
         .unwrap()
         .id()
@@ -197,7 +210,7 @@ async fn a_fault_inside_the_transaction_leaves_every_row_in_place() {
 }
 
 /// The key of bound B1 of the answer to the one device of `peer` in the public network.
-fn answer_key_of(peer: &Party) -> AnswerKey<SenderDeviceAddress> {
+pub(super) fn answer_key_of(peer: &Party) -> AnswerKey<SenderDeviceAddress> {
     let device = peer.remote();
     AnswerKey::new(
         sender_address(device.account_id(), device.key()),
@@ -207,7 +220,7 @@ fn answer_key_of(peer: &Party) -> AnswerKey<SenderDeviceAddress> {
 }
 
 /// `owner` fetched the list of `peer` in this open and answered it once.
-fn fetched_and_answered(owner: &Party, peer: &Party) {
+pub(super) fn fetched_and_answered(owner: &Party, peer: &Party) {
     let contact = owner
         .profile
         .contact_crypto(&peer.account_id())

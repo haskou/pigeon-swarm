@@ -14,17 +14,29 @@
 //! and send through [`send_publication`]. The batch is signed for one node
 //! (2.6.1 rule 3); the exits are in `exits`, the layout in `record`. `prekeys`
 //! imports this module; this module never imports `prekeys`.
+//!
+//! The first publication of a new identity keeps the same record, in one transaction with its
+//! records, the counter, the sealed private halves and the ledger entry (`first_keep`), and
+//! deletes it only after the node served the records back. [`Profile::first_publication`] reads
+//! at every open whether the first records were never signed, are unconfirmed or are confirmed
+//! (`first_state`); an unconfirmed one is sent again by the identity module `first_resend`.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::{clock::Clock, prekeys::PrivatePrekeys};
-use pigeon_store::error::{PrekeyError, StoreError};
+use pigeon_store::{
+    database::Transaction,
+    error::{PrekeyError, StoreError},
+};
+use zeroize::Zeroizing;
 
 use super::{Profile, ProfileError, wall_clock::unix_seconds};
 use crate::error::SdkError;
 
 mod custody;
 pub(in crate::profile) mod exits;
+pub(in crate::profile) mod first_keep;
 pub(in crate::profile) mod first_refusal;
+pub(in crate::profile) mod first_state;
 pub(in crate::profile) mod new_batch;
 #[cfg(test)]
 mod not_formatted;
@@ -35,12 +47,15 @@ mod send;
 pub(in crate::profile) mod signed_floor;
 
 pub(crate) use exits::{DeviceNotListed, ForAnotherNode, Reached, kept_for_this_node};
+pub(crate) use first_keep::{FirstKeep, kept_publication_failure};
+pub use first_state::FirstPublication;
 pub(crate) use new_batch::draw_claimed;
-use pigeon_core::registration::resign::SignedFloor;
-pub(crate) use record::PendingPublication;
-pub(crate) use refill::Attempt;
 #[cfg(test)]
-pub(crate) use refill::{RefillError, ledgered_ids, plant_published_node, retired_ids};
+use pigeon_core::registration::{FIRST_VERSION, resign::SignedFloor};
+pub(crate) use record::PendingPublication;
+pub(crate) use refill::Refill;
+#[cfg(test)]
+pub(crate) use refill::{is_marked_resent, ledgered_ids, plant_published_node, retired_ids};
 pub(crate) use send::send_publication;
 use signed_floor::StoredFloor;
 
@@ -58,6 +73,54 @@ pub(crate) enum PublicationState {
     Interrupted(Box<PendingPublication>),
     /// The node took both messages.
     Published,
+}
+
+/// What a write of a publication record reads before its transaction: the
+/// encoded record, the stored bytes it replaces and the signed counter, so the
+/// write is a compare-and-swap of exactly what was read.
+pub(in crate::profile) struct PendingWrite {
+    record: Vec<u8>,
+    stored: Option<Zeroizing<Vec<u8>>>,
+    floor: StoredFloor,
+}
+
+impl PendingWrite {
+    /// Reads what the write of `pending` replaces. Errors: `StoredRecordMalformed`
+    /// for a `pending` that does not encode or a damaged counter, `RecordMissing`
+    /// for a stored publication record with no counter, the store's.
+    pub(in crate::profile) fn read(
+        profile: &Profile,
+        pending: &PendingPublication,
+    ) -> Result<Self, ProfileError> {
+        let record = pending.encode()?;
+        let stored = profile.database.get(RECORD_NAME)?;
+        let replaced = stored.as_deref().map(Vec::as_slice);
+        let floor = StoredFloor::read_for_keep(profile, replaced)?;
+        Ok(Self {
+            record,
+            stored,
+            floor,
+        })
+    }
+
+    /// Writes the record, clears the first refusal (a new record never inherits
+    /// the timer of the one it replaces) and raises the counter, inside
+    /// `transaction`. Errors: `PrivatePrekeysChanged` when another write won.
+    pub(in crate::profile) fn put_in(
+        &self,
+        transaction: &Transaction<'_>,
+        pending: &PendingPublication,
+    ) -> Result<(), StoreError> {
+        let written = match &self.stored {
+            Some(old) => transaction.replace_if(RECORD_NAME, old, &self.record)?,
+            None => transaction.put_if_absent(RECORD_NAME, &self.record)?,
+        };
+        if !written {
+            return Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged));
+        }
+        first_refusal::clear_in(transaction)?;
+        self.floor.raise_in(transaction, pending.signed_floor())
+    }
 }
 
 impl Profile {
@@ -112,25 +175,12 @@ impl Profile {
     /// Writes `pending`, replacing a stale record, raises the signed counter
     /// (`publication.signed.v1`) and clears the first refusal in one
     /// transaction, so a signed value is never kept above the counter. Errors:
-    /// `StoredRecordMalformed`, `PublicationChanged` when another write won,
-    /// the store's.
+    /// those of [`PendingWrite::read`], `PublicationChanged` when another write
+    /// won.
     fn write_pending_publication(&self, pending: &PendingPublication) -> Result<(), ProfileError> {
-        let record = pending.encode()?;
-        let stored_record = self.database.get(RECORD_NAME)?;
-        let floor = StoredFloor::read(self, SignedFloor::NOTHING)?;
+        let write = PendingWrite::read(self, pending)?;
         self.database
-            .transaction(|transaction| {
-                let written = match &stored_record {
-                    Some(old) => transaction.replace_if(RECORD_NAME, old, &record)?,
-                    None => transaction.put_if_absent(RECORD_NAME, &record)?,
-                };
-                if !written {
-                    return Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged));
-                }
-                // A new record never inherits the timer of the one it replaces.
-                first_refusal::clear_in(transaction)?;
-                floor.raise_in(transaction, pending.signed_floor())
-            })
+            .transaction(|transaction| write.put_in(transaction, pending))
             .map_err(exits::publication_changed)
     }
 
@@ -161,6 +211,20 @@ impl Profile {
             .database
             .get(signed_floor::SIGNED_FLOOR_RECORD_NAME)?
             .map(|bytes| bytes.to_vec()))
+    }
+
+    /// Writes the signed counter of a first bundle and batch when the profile
+    /// has none, for a fixture that seals keys without keeping a publication:
+    /// the product never holds the one without the other. Errors: the store's.
+    #[cfg(test)]
+    pub(in crate::profile) fn plant_first_counter(&self) -> Result<(), StoreError> {
+        let first = SignedFloor {
+            bundle_version: FIRST_VERSION,
+            batch_sequence: FIRST_VERSION,
+        };
+        self.database
+            .put_if_absent(signed_floor::SIGNED_FLOOR_RECORD_NAME, &first.encode())?;
+        Ok(())
     }
 }
 

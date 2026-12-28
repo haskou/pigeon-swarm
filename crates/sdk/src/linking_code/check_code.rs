@@ -23,9 +23,6 @@ pub const CHECK_CODE_BYTES: usize = 10;
 /// The symbols of the check code: `ceil(8 * 10 / 5)`, with no padding bit.
 pub const CHECK_CODE_SYMBOLS: usize = 16;
 
-/// The symbols per group of the display form.
-const GROUP_SYMBOLS: usize = 4;
-
 /// The check code of one linking bundle, or the account number of one account.
 /// Public data.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,7 +52,7 @@ impl CheckCode {
     }
 
     /// The code of the 32-byte hash `hash_bytes`.
-    fn of_hash_bytes(hash_bytes: &[u8; ACCOUNT_ID_LEN]) -> Self {
+    pub(crate) fn of_hash_bytes(hash_bytes: &[u8; ACCOUNT_ID_LEN]) -> Self {
         let prefix = hash_bytes.get(..CHECK_CODE_BYTES).unwrap_or_default();
         let mut symbols = [b'0'; CHECK_CODE_SYMBOLS];
         for (slot, symbol) in symbols.iter_mut().zip(crockford::encode(prefix).bytes()) {
@@ -70,10 +67,19 @@ impl CheckCode {
     pub fn to_display_text(&self) -> String {
         let groups: Vec<&str> = self
             .0
-            .chunks(GROUP_SYMBOLS)
+            .chunks(crockford::GROUP_SYMBOLS)
             .filter_map(|group| std::str::from_utf8(group).ok())
             .collect();
         groups.join(" ")
+    }
+
+    /// Whether the code starts with `symbols`, letters in either case.
+    pub(crate) fn starts_with(&self, symbols: impl IntoIterator<Item = char>) -> bool {
+        let mut own = self.0.iter();
+        symbols.into_iter().all(|symbol| {
+            own.next()
+                .is_some_and(|byte| char::from(*byte) == symbol.to_ascii_uppercase())
+        })
     }
 
     /// Whether `typed` is this code: the 16 symbols in either case, with
@@ -103,9 +109,12 @@ const fn is_separator(character: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use pigeon_crypto::identity_records::linking_bundle::bundle::LinkingBundle;
+    use pigeon_crypto::{
+        handle::name::HandleName, identity_records::linking_bundle::bundle::LinkingBundle,
+    };
 
     use super::*;
+    use crate::{contact_card::ContactCard, profile::username::AccountHandle};
 
     const VECTORS: &str = include_str!("../../../crypto/tests/vectors/linking_bundle_v1.txt");
 
@@ -153,6 +162,40 @@ mod tests {
         bytes[..CHECK_CODE_BYTES].copy_from_slice(&[7; CHECK_CODE_BYTES]);
         bytes[CHECK_CODE_BYTES] = 0xFF;
         assert_eq!(CheckCode::of_hash_bytes(&bytes), first);
+    }
+
+    /// The account of a fixed test seed.
+    fn account() -> AccountId {
+        let seed =
+            crate::test_support::seed::from_provisioning(pigeon_crypto::mothers::provisioning_a())
+                .unwrap();
+        *pigeon_core::account::seed_account_keys(&seed)
+            .unwrap()
+            .account_id()
+    }
+
+    #[test]
+    fn a_card_and_the_account_it_names_have_one_account_number() {
+        let account = crate::identifiers::AccountId::from_crypto(account());
+        let node = format!(
+            "/ip4/10.0.0.1/tcp/4001/p2p/{}",
+            crate::test_network::fixed_peer_id(1)
+        );
+        let card = ContactCard::new(&account, &[node]).unwrap();
+        assert_eq!(card.account_number(), CheckCode::of(&account));
+    }
+
+    #[test]
+    fn a_found_username_and_the_account_that_holds_it_have_one_account_number() {
+        let account = account();
+        let found = AccountHandle {
+            account_id: *account.as_bytes(),
+            name: HandleName::from_canonical(b"bob").unwrap(),
+            version: 1,
+            published_at: 1_800_000_000,
+        };
+        let account = crate::identifiers::AccountId::from_crypto(account);
+        assert_eq!(found.account_number(), CheckCode::of(&account));
     }
 
     #[test]

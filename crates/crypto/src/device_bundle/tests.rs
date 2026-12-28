@@ -57,7 +57,7 @@ impl Fixture {
     fn re_signed(&self, mut bundle: DeviceBundle) -> DeviceBundle {
         bundle.signature = *self
             .device_key
-            .sign(&bundle.signed_message())
+            .sign(DEVICE_BUNDLE_DOMAIN, &bundle.signed_fields())
             .expect("sign")
             .as_bytes();
         bundle
@@ -136,7 +136,7 @@ fn a_bundle_signed_by_another_key_under_the_active_key_field_is_refused() {
     let mallory = DeviceAuthKey::generate_for_tests().expect("random");
     let mut bundle = fixture.signed(1);
     bundle.signature = *mallory
-        .sign(&bundle.signed_message())
+        .sign(DEVICE_BUNDLE_DOMAIN, &bundle.signed_fields())
         .expect("sign")
         .as_bytes();
     assert_eq!(

@@ -90,6 +90,6 @@ fn the_worst_request_is_computed_from_the_constants_and_the_codecs() {
         + notices
         + head_and_list
         + seen;
-    assert_eq!(worst, 492_039, "W without the names of the other rows");
+    assert_eq!(worst, 492_040, "W without the names of the other rows");
     assert!(largest_contact > 2 * MAX_SIGNED_RECORD_BYTES);
 }

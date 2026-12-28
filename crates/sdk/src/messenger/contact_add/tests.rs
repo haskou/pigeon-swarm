@@ -22,11 +22,15 @@ use crate::{
         own_observation::tests::{Scene, device},
         username::AccountHandle,
     },
-    test_mesh::{Ask, Mesh},
     test_profile_net::{Peer, Served},
+    test_support::mesh::{Ask, Mesh},
 };
 
+mod asked_together;
+mod changed;
+mod kept_nodes;
 mod readd;
+mod request_texts;
 
 const BOB_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 const CAROL_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_c();
@@ -108,7 +112,10 @@ async fn adding_a_contact_from_a_card_stores_it_as_a_correspondent_and_returns_t
     let one_number = hashed_bytes_of_one_safety_number();
     work_count::reset();
 
-    let added = messenger.add_contact(&bob.card(&[&node])).await.unwrap();
+    let added = messenger
+        .add_contact(&crate::NetworkId::public(), &bob.card(&[&node]))
+        .await
+        .unwrap();
 
     let hashed = work_count::take().hashed_bytes;
     assert_eq!(added.account_id().to_crypto(), bob.account_id());
@@ -124,6 +131,11 @@ async fn adding_a_contact_from_a_card_stores_it_as_a_correspondent_and_returns_t
             .profile
             .is_correspondent_crypto(&bob.account_id())
             .unwrap()
+    );
+    assert_eq!(
+        scene.profile.contact_username(&bob.account_id()).unwrap(),
+        None,
+        "a card carries no username"
     );
     let expected = SafetyNumber::between(&scene.keys(), &bob.keys()).unwrap();
     assert_eq!(added.safety_number().digits(), expected.digits());
@@ -148,7 +160,9 @@ async fn a_card_claiming_an_account_its_served_identity_doc_does_not_hash_to_sto
     let one_number = hashed_bytes_of_one_safety_number();
     work_count::reset();
 
-    let added = messenger.add_contact(&carol_claimed.card(&[&node])).await;
+    let added = messenger
+        .add_contact(&crate::NetworkId::public(), &carol_claimed.card(&[&node]))
+        .await;
 
     assert_eq!(
         added.err().map(|error| error.to_string()),
@@ -184,8 +198,17 @@ async fn a_served_doc_whose_keys_do_not_hash_to_the_card_claim_is_refused() {
         let messenger = messenger(mesh.clone(), &scene);
         let card = claimed.card(&[&node]);
 
-        let added = messenger.add_contact(&card).await.err();
-        let confirmed = messenger.confirm_senders_crypto(&card).await.err();
+        let added = messenger
+            .add_contact(&crate::NetworkId::public(), &card)
+            .await
+            .err();
+        let confirmed = messenger
+            .confirm_senders_crypto(
+                crate::NetworkId::public().as_proto(),
+                &crate::MessagingTarget::from(&card),
+            )
+            .await
+            .err();
 
         for refused in [added, confirmed] {
             assert!(
@@ -230,7 +253,9 @@ async fn a_card_whose_identity_doc_signature_does_not_verify_stores_nothing() {
     let one_number = hashed_bytes_of_one_safety_number();
     work_count::reset();
 
-    let added = messenger.add_contact(&bob.card(&[&node])).await;
+    let added = messenger
+        .add_contact(&crate::NetworkId::public(), &bob.card(&[&node]))
+        .await;
 
     assert!(
         matches!(added, Err(SdkError::PeerRecord(_))),
@@ -256,7 +281,9 @@ async fn a_card_of_this_own_account_stores_nothing() {
     let own_card = ContactCard::new_crypto(&own_account, std::slice::from_ref(&node)).unwrap();
     let messenger = messenger(serving(&node, &own_account, &own_records), &scene);
 
-    let added = messenger.add_contact(&own_card).await;
+    let added = messenger
+        .add_contact(&crate::NetworkId::public(), &own_card)
+        .await;
 
     assert_eq!(added.err(), Some(SdkError::OwnListAsContactList));
     assert!(!scene.profile.is_correspondent_crypto(&own_account).unwrap());
@@ -271,7 +298,9 @@ async fn a_removed_device_adds_no_contact_and_connects_to_no_node() {
     let mesh = serving(&node, &bob.account_id(), &bob.served(1));
     let messenger = messenger(mesh.clone(), &scene);
 
-    let added = messenger.add_contact(&bob.card(&[&node])).await;
+    let added = messenger
+        .add_contact(&crate::NetworkId::public(), &bob.card(&[&node]))
+        .await;
 
     assert_eq!(added.err(), Some(SdkError::OwnDeviceRemoved));
     assert_eq!(mesh.directory_connections(), Vec::<String>::new());
@@ -286,7 +315,10 @@ async fn adding_a_contact_fetches_no_bundle_and_sends_nothing() {
     let mesh = serving(&node, &bob.account_id(), &bob.served(1));
     let messenger = messenger(mesh.clone(), &scene);
 
-    messenger.add_contact(&bob.card(&[&node])).await.unwrap();
+    messenger
+        .add_contact(&crate::NetworkId::public(), &bob.card(&[&node]))
+        .await
+        .unwrap();
 
     let bob_account = *bob.account_id().as_bytes();
     assert_eq!(
@@ -324,7 +356,10 @@ async fn adding_a_contact_keeps_a_revocation_that_only_one_card_node_serves() {
     let messenger = messenger(mesh.clone(), &scene);
 
     messenger
-        .add_contact(&bob.card(&[&mailbox_node, &stale_node, &revoking_node]))
+        .add_contact(
+            &crate::NetworkId::public(),
+            &bob.card(&[&mailbox_node, &stale_node, &revoking_node]),
+        )
         .await
         .unwrap();
 
@@ -358,7 +393,10 @@ async fn a_node_that_serves_another_accounts_records_is_one_refused_answer() {
     let messenger = messenger(mesh, &scene);
 
     let added = messenger
-        .add_contact(&bob.card(&[&mailbox_node, &lying_node, &honest_node]))
+        .add_contact(
+            &crate::NetworkId::public(),
+            &bob.card(&[&mailbox_node, &lying_node, &honest_node]),
+        )
         .await
         .unwrap();
 
@@ -381,7 +419,9 @@ async fn a_card_none_of_whose_nodes_answers_stores_nothing() {
     mesh.silence(&silent);
     let messenger = messenger(mesh, &scene);
 
-    let added = messenger.add_contact(&bob.card(&[&silent])).await;
+    let added = messenger
+        .add_contact(&crate::NetworkId::public(), &bob.card(&[&silent]))
+        .await;
 
     assert_eq!(
         added.err(),
@@ -424,7 +464,7 @@ async fn re_adding_a_verified_contact_reports_verified() {
     let node = address(1);
     let served = bob.served(1);
     let first = messenger(serving(&node, &bob.account_id(), &served), &scene)
-        .add_contact(&bob.card(&[&node]))
+        .add_contact(&crate::NetworkId::public(), &bob.card(&[&node]))
         .await
         .unwrap();
     assert_eq!(first.trust(), ContactTrust::default());
@@ -439,7 +479,7 @@ async fn re_adding_a_verified_contact_reports_verified() {
         .unwrap();
 
     let again = messenger(serving(&node, &bob.account_id(), &served), &scene)
-        .add_contact(&bob.card(&[&node]))
+        .add_contact(&crate::NetworkId::public(), &bob.card(&[&node]))
         .await
         .unwrap();
 
@@ -454,7 +494,7 @@ async fn re_adding_a_changed_contact_reports_changed() {
     let node = address(1);
     let served = bob.served(1);
     messenger(serving(&node, &bob.account_id(), &served), &scene)
-        .add_contact(&bob.card(&[&node]))
+        .add_contact(&crate::NetworkId::public(), &bob.card(&[&node]))
         .await
         .unwrap();
     let changed_key = *Peer::new(CAROL_SEED)
@@ -469,7 +509,7 @@ async fn re_adding_a_changed_contact_reports_changed() {
         .set_trust_state_for_tests(&bob.account_id(), true, Some(&changed_key), None);
 
     let again = messenger(serving(&node, &bob.account_id(), &served), &scene)
-        .add_contact(&bob.card(&[&node]))
+        .add_contact(&crate::NetworkId::public(), &bob.card(&[&node]))
         .await
         .unwrap();
 
@@ -501,7 +541,11 @@ async fn a_found_entry_becomes_a_contact_through_the_checks_of_a_card() {
     let messenger = messenger(mesh.clone(), &scene);
 
     let added = messenger
-        .add_contact_from_entry(&found(&bob.account_id()), &roles_at(&node))
+        .add_contact_from_entry(
+            &crate::NetworkId::public(),
+            &found(&bob.account_id()),
+            &roles_at(&node),
+        )
         .await
         .unwrap();
 
@@ -514,6 +558,11 @@ async fn a_found_entry_becomes_a_contact_through_the_checks_of_a_card() {
             .profile
             .is_correspondent_crypto(&bob.account_id())
             .unwrap()
+    );
+    assert_eq!(
+        scene.profile.contact_username(&bob.account_id()).unwrap(),
+        Some(HandleName::from_canonical(b"bob").unwrap()),
+        "the name of the entry is kept as the label of the contact"
     );
     let bob_account = *bob.account_id().as_bytes();
     assert_eq!(
@@ -539,7 +588,11 @@ async fn an_entry_whose_served_identity_doc_does_not_hash_to_its_account_stores_
     work_count::reset();
 
     let added = messenger
-        .add_contact_from_entry(&found(&carol_entry.account_id()), &roles_at(&node))
+        .add_contact_from_entry(
+            &crate::NetworkId::public(),
+            &found(&carol_entry.account_id()),
+            &roles_at(&node),
+        )
         .await;
 
     assert!(

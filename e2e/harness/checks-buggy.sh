@@ -12,7 +12,7 @@
 # PLANTED lists the case groups (the `G=` names in selftest.sh) that carry a bug.
 
 # Exported because selftest.sh, which sources this file, reads it.
-export PLANTED="user uids mounts tmpfs caps secopt networks vols pcap connected count volume_leaks volume_creates compose_volumes andor strip_ansi health healthcmd canary_variants canary_patterns canary_scan canary_bytes_variants canary_scan_raw canary_scan_all canary_blob canary_journal canary_oracle canary_vectors listen_addr tcp_listen listen_env kept_profile payload_match profile_files trap_status stale_sweep"
+export PLANTED="user uids mounts tmpfs caps secopt networks vols pcap connected count flows_ran volume_leaks volume_creates compose_volumes andor strip_ansi health healthcmd canary_variants canary_patterns canary_scan canary_bytes_variants canary_scan_raw canary_scan_all canary_blob canary_journal canary_oracle canary_vectors listen_addr tcp_listen listen_env kept_profile payload_match profile_files trap_status stale_sweep"
 
 # accepts any gid, even 0 ("65532:0"), and any non-empty text without a colon
 ck_user_ok() {
@@ -79,6 +79,12 @@ ck_connected_ok() {
 # an empty count counts as 0
 ck_count_ok() {
   [ "${1:-0}" = "${2:-0}" ]
+}
+
+# looks at the node standard output of both flows only, never at the scan results, and takes any mode as real
+ck_flows_ran() {
+  [ -f "${1:-}/f01/node.stdout" ] || return 1
+  [ -f "${1:-}/f08/node.stdout" ]
 }
 
 # the old run.sh check: every dangling volume of the shared daemon counts as a

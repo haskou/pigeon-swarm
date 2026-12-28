@@ -15,20 +15,14 @@
 
 use std::collections::BTreeMap;
 
-use pigeon_proto::identity_records::{DEVICE_AUTH_PUBLIC_KEY_BYTES, MAX_DEVICE_ENTRIES};
+use pigeon_proto::identity_records::DEVICE_AUTH_PUBLIC_KEY_BYTES;
 
-use super::super::entry::{Entry, KeyBytes};
+use super::super::entry::KeyBytes;
 use super::error::ObservationError;
 use super::observed_set::ObservedSet;
+use super::raw::{ANCHOR_FORMAT, ANCHOR_HEADER_BYTES, RawAnchor, SetView};
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
-
-/// Format byte of the stored anchor.
-const FORMAT: u8 = 0x01;
-/// Bytes before the tombstones: format, own key, listing id, count.
-const HEADER_BYTES: usize = 1 + DEVICE_AUTH_PUBLIC_KEY_BYTES + 1 + 2;
-
-const _: () = assert!(MAX_DEVICE_ENTRIES <= u16::MAX as usize);
 
 /// This device's own key with its listing id L and the baseline tombstone
 /// set T (module documentation). Public data.
@@ -117,9 +111,9 @@ impl OwnDeviceAnchor {
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(
-            HEADER_BYTES + self.baseline_tombstones.len() * DEVICE_AUTH_PUBLIC_KEY_BYTES,
+            ANCHOR_HEADER_BYTES + self.baseline_tombstones.len() * DEVICE_AUTH_PUBLIC_KEY_BYTES,
         );
-        bytes.push(FORMAT);
+        bytes.push(ANCHOR_FORMAT);
         bytes.extend_from_slice(&self.own_key.serialize());
         bytes.push(self.listing_id.get());
         // At most `MAX_DEVICE_ENTRIES` (every key of T is held), which fits.
@@ -132,7 +126,9 @@ impl OwnDeviceAnchor {
     }
 
     /// Reads a stored anchor back, with every check of the module
-    /// documentation, against `observed`, the observed set stored with it.
+    /// documentation, against `observed`, the observed set stored with it. Its
+    /// keys are the checked keys of `observed` under the same bytes, so none is
+    /// checked again; a key that `observed` does not hold refuses the anchor.
     ///
     /// # Errors
     ///
@@ -141,43 +137,21 @@ impl OwnDeviceAnchor {
     /// key, and an anchor that does not match `observed` (the invariants of
     /// [`OwnDeviceAnchor`]). Nothing is partially read.
     pub fn from_bytes(bytes: &[u8], observed: &ObservedSet) -> Result<Self, ObservationError> {
-        let (header, body) = bytes
-            .split_at_checked(HEADER_BYTES)
-            .ok_or(ObservationError::InvalidAnchor)?;
-        let (format, header) = header.split_at(1);
-        let (own_key, header) = header.split_at(DEVICE_AUTH_PUBLIC_KEY_BYTES);
-        let (listing_id, count) = header.split_at(1);
-        let count = usize::from(u16::from_be_bytes(
-            count
-                .try_into()
-                .map_err(|_| ObservationError::InvalidAnchor)?,
-        ));
-        if format != [FORMAT]
-            || count > MAX_DEVICE_ENTRIES
-            || body.len() != count * DEVICE_AUTH_PUBLIC_KEY_BYTES
-        {
-            return Err(ObservationError::InvalidAnchor);
-        }
-        let own_key = DeviceAuthPublicKey::from_serialized(own_key)
-            .map_err(|_| ObservationError::InvalidAnchor)?;
-        let listing_id = DeviceId::new(listing_id.first().copied().unwrap_or(0))
-            .map_err(|_| ObservationError::InvalidAnchor)?;
-        let mut baseline_tombstones = BTreeMap::new();
-        for chunk in body.as_chunks::<DEVICE_AUTH_PUBLIC_KEY_BYTES>().0 {
-            let key = DeviceAuthPublicKey::from_serialized(chunk)
-                .map_err(|_| ObservationError::InvalidAnchor)?;
-            if baseline_tombstones
-                .last_key_value()
-                .is_some_and(|(previous, _)| previous >= chunk)
-            {
-                return Err(ObservationError::InvalidAnchor);
-            }
-            baseline_tombstones.insert(*chunk, key);
-        }
+        let raw = RawAnchor::parse(bytes)?;
+        let held = |key_bytes: &KeyBytes| {
+            observed
+                .entry(key_bytes)
+                .map(|entry| entry.key)
+                .ok_or(ObservationError::InvalidAnchor)
+        };
         Self {
-            own_key,
-            listing_id,
-            baseline_tombstones,
+            own_key: held(&raw.own_key)?,
+            listing_id: raw.listing_id,
+            baseline_tombstones: raw
+                .tombstones
+                .iter()
+                .map(|key_bytes| held(key_bytes).map(|key| (*key_bytes, key)))
+                .collect::<Result<_, _>>()?,
         }
         .checked(observed)
     }
@@ -190,21 +164,16 @@ impl OwnDeviceAnchor {
     ///
     /// [`ObservationError::InvalidAnchor`] when one does not hold.
     pub(super) fn check_against(&self, observed: &ObservedSet) -> Result<(), ObservationError> {
-        let own_bytes = self.own_key.serialize();
-        let marks = observed.marks();
-        let tombstones_held_revoked = self.baseline_tombstones.keys().all(|key_bytes| {
-            *key_bytes > own_bytes && observed.entry(key_bytes).is_some_and(Entry::is_revoked)
-        });
-        let checkpoint = observed.checkpoint();
-        let canonical_under_the_floor = observed.entry_map().iter().all(|(key_bytes, entry)| {
-            *key_bytes == own_bytes || !entry.is_revoked() || !checkpoint.covers(entry.added_at)
-        });
-        let consistent = observed.entry(&own_bytes).is_some()
-            && canonical_under_the_floor
-            && tombstones_held_revoked
-            && marks.keys.iter().all(|key_bytes| *key_bytes > own_bytes)
-            && !marks.own_key_ids.contains(&self.listing_id);
-        if consistent {
+        let view = SetView {
+            entries: observed.entry_map(),
+            marks: observed.marks(),
+            checkpoint: observed.checkpoint(),
+        };
+        if view.matches_anchor(
+            &self.own_key.serialize(),
+            self.listing_id,
+            self.baseline_tombstones.keys(),
+        ) {
             Ok(())
         } else {
             Err(ObservationError::InvalidAnchor)

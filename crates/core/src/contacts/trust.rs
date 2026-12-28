@@ -12,8 +12,8 @@
 //! ([`TrustRefusal::NumberMismatch`]); the safety number costs about a million
 //! bytes of SHA-512, so it comes after the cheap checks. The store applies the
 //! token as a compare-and-swap against the bytes it carries; the sdk loads and
-//! maps the refusals. [`send_gate`] is the other reader of the state. ADR 0011
-//! section 2.6.7.
+//! maps the refusals. [`send_gate`] and [`accept_gate`] are the other readers of
+//! the state. ADR 0011 section 2.6.7.
 
 // Every match on a verdict or error enum lists its arms, so a new variant fails
 // to compile here and is decided on.
@@ -360,6 +360,31 @@ pub fn send_gate(read: &TrustRead) -> Result<SendGate, VerifiedIdentityChanged> 
         (true, false) => Ok(SendGate::Warn),
         (true, true) => Err(VerifiedIdentityChanged),
     }
+}
+
+/// An account marked changed that is no accepted correspondent does not become
+/// one until the user reconfirms its safety number (ADR 0025 section 10,
+/// "Verification").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the identity of the account changed before it was accepted")]
+pub struct ChangedIdentityNotAccepted;
+
+/// Whether the account of `read` may become an accepted correspondent, or stay
+/// one (`correspondent`: it is one already). An account that is marked changed
+/// is not accepted, verified or not; one that was accepted before the mark
+/// keeps the gate of a send ([`send_gate`]). Reads the state only.
+///
+/// # Errors
+/// [`ChangedIdentityNotAccepted`] for an account marked changed that is no
+/// accepted correspondent.
+pub fn accept_gate(
+    correspondent: bool,
+    read: &TrustRead,
+) -> Result<(), ChangedIdentityNotAccepted> {
+    if read.changed() && !correspondent {
+        return Err(ChangedIdentityNotAccepted);
+    }
+    Ok(())
 }
 
 /// The verdict of `step` on the contact `read` (module documentation for the

@@ -8,7 +8,7 @@ use pigeon_proto::handle_entry::HandleKind;
 
 use super::fixtures::{NOW, Node, alice, bob, default_config, entry};
 use super::{HandlePublishOutcome, HandleRefusedStep};
-use crate::records::identity_doc::IdentityAdmission;
+use crate::records::fixtures::closed_admission;
 
 const NAME: IndexKind = IndexKind::Name;
 
@@ -104,7 +104,7 @@ fn a_record_under_the_wrong_key_costs_no_signature() {
     let node = Node::open(10);
     let record = entry(&alice(), HandleKind::Entry, "alice", 1, NOW);
     let (outcome, work) =
-        counted(|| node.publish_under(NAME, record.full_handle_key, &record.bytes));
+        counted(|| node.publish_under(NAME, record.full_handle_key, record.bytes(NAME)));
     assert!(matches!(
         outcome,
         HandlePublishOutcome::Refused(HandleRefusedStep::IndexKey)
@@ -112,9 +112,32 @@ fn a_record_under_the_wrong_key_costs_no_signature() {
     no_signature_checked(&work);
 }
 
+/// A replacement passes every other check of the node, so what costs no signature is the index the
+/// record is signed for.
+#[test]
+fn a_copy_under_the_right_key_of_the_other_index_costs_no_signature() {
+    for kind in [HandleKind::Entry, HandleKind::Withdrawal] {
+        for (signed_for, sent_under) in
+            [(IndexKind::FullHandle, NAME), (NAME, IndexKind::FullHandle)]
+        {
+            let node = Node::open(10);
+            let held = entry(&alice(), HandleKind::Entry, "alice", 1, NOW);
+            let _ = node.publish(sent_under, &held);
+            let newer = entry(&alice(), kind, "alice", 2, NOW + 1);
+            let (outcome, work) = counted(|| node.publish_copy(signed_for, sent_under, &newer));
+            assert_eq!(
+                outcome,
+                HandlePublishOutcome::Refused(HandleRefusedStep::IndexKey),
+                "{kind:?} for {signed_for:?} under {sent_under:?}"
+            );
+            no_signature_checked(&work);
+        }
+    }
+}
+
 #[test]
 fn a_closed_node_and_an_unserved_network_cost_no_signature() {
-    let closed = Node::with(IdentityAdmission::Closed, default_config());
+    let closed = Node::with(closed_admission("net"), default_config());
     let record = entry(&bob(), HandleKind::Entry, "bobby", 1, NOW);
     let (outcome, work) = counted(|| closed.publish(NAME, &record));
     assert!(matches!(

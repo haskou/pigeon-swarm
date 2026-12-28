@@ -25,7 +25,7 @@ use super::confirm_proof::LinkingConfirmProof;
 use super::error::{LinkingBundleError, internal};
 use super::temporary_device_key::TemporaryDeviceAuthKey;
 use super::temporary_id::LinkingTemporaryId;
-use super::verified::{LINKING_DEVICE, LINKING_DEVICE_ID, VerifiedLinkingBundle, signed_message};
+use super::verified::{LINKING_DEVICE, LINKING_DEVICE_ID, VerifiedLinkingBundle, signed_fields};
 use crate::clock::{Clock, epoch_millis};
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::CryptoError;
@@ -47,7 +47,7 @@ use pigeon_keys::ids::{KyberPrekeyId, PrekeyTimestamp, SignedPrekeyId};
 use pigeon_keys::kem::KemPublicKey;
 use pigeon_keys::kem::generate_pair as generate_kem_pair;
 use pigeon_proto::challenge::ChallengeNonce;
-use pigeon_proto::mailbox_v1::IntroBlobNames;
+use pigeon_proto::mailbox_v1::{IntroBlobNames, LINKING_BUNDLE_DOMAIN};
 
 /// Length of the linking nonce (ADR 0025 §2.1, value LV4): 128 random bits.
 pub const LINKING_NONCE_BYTES: usize = 16;
@@ -300,16 +300,10 @@ impl TemporaryIdentity {
         &self.seen_base_keys
     }
 
-    /// The identity signer. Private: only this module signs with the temporary
-    /// identity key.
-    const fn signer(&self) -> &CurvePrivateKey {
-        self.identity.curve_key()
-    }
-
-    /// The same signer, for the tests that forge bundles with it.
+    /// The identity signer, for the tests that forge bundles with it.
     #[cfg(test)]
     pub(super) const fn test_signer(&self) -> &CurvePrivateKey {
-        self.signer()
+        self.identity.curve_key()
     }
 }
 
@@ -333,10 +327,10 @@ pub fn sign_linking_bundle(
 ) -> Result<VerifiedLinkingBundle, LinkingBundleError> {
     let mut fields = identity.template.clone();
     fields.created_at_ms = created_at_ms;
-    let message = signed_message(&identity.temporary_id(), &fields);
+    let signed = signed_fields(&identity.temporary_id(), &fields);
     fields.bundle_signature = identity
-        .signer()
-        .sign(&message, &mut AbortingRng)
+        .identity
+        .sign(LINKING_BUNDLE_DOMAIN, &signed)
         .map_err(internal)?;
     let bundle = LinkingBundle::from_fields(&fields)?;
     VerifiedLinkingBundle::verify(bundle).map_err(|_| LinkingBundleError::Internal)

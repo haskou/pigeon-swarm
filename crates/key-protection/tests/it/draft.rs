@@ -50,6 +50,7 @@ fn a_draft_wraps_its_root_key_under_the_password_only_and_the_wrap_opens_with_it
             &draft.wrapped_root_key,
             &right,
             RamPolicy::Checked,
+            &|| {},
             &environment,
             &KeyProtectionCharter::mint()
         )
@@ -60,6 +61,7 @@ fn a_draft_wraps_its_root_key_under_the_password_only_and_the_wrap_opens_with_it
             &draft.wrapped_root_key,
             &wrong,
             RamPolicy::Checked,
+            &|| {},
             &environment,
             &KeyProtectionCharter::mint()
         )
@@ -77,6 +79,7 @@ fn the_database_key_of_a_draft_opens_under_its_root_key_and_keys_a_database() {
         &draft.wrapped_root_key,
         &password,
         RamPolicy::Checked,
+        &|| {},
         &environment(&ports),
         &KeyProtectionCharter::mint(),
     )

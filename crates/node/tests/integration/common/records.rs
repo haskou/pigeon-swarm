@@ -12,6 +12,7 @@ use pigeon_crypto::identity_records::device_list::DeviceSet;
 use pigeon_crypto::intro_notify_proof::IntroNotifySubscribe;
 use pigeon_crypto::intro_read_proof::IntroReadProof;
 use pigeon_crypto::mothers;
+use pigeon_crypto::network_access_proof::AccessConnection;
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch,
 };
@@ -19,8 +20,9 @@ use pigeon_crypto::prekeys::generate_static_prekeys_with_registration_id;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::challenge::ChallengeNonce;
-use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
+use pigeon_proto::directory::{DeviceBundle, PrekeyBatch, ProveAccess};
 use pigeon_proto::mailbox_v1::notify::NotifySubscribe;
+use pigeon_proto::signing_domain::{DeviceAuth, SigningDomain};
 
 /// Two canonical test seeds (the vectors of ADR 0001 section 2.4), from the
 /// shared test mothers of `pigeon-crypto`; strings, not accounts
@@ -28,10 +30,8 @@ use pigeon_proto::mailbox_v1::notify::NotifySubscribe;
 const SEED_ALICE: &[u8; 64] = mothers::provisioning_a();
 const SEED_BOB: &[u8; 64] = mothers::provisioning_b();
 
-/// The network the open nodes of the tests serve, as text and as the
-/// hexadecimal that `--served-network` takes.
+/// The network of a connection that names none.
 pub const SERVED_NETWORK: &str = "public";
-pub const SERVED_NETWORK_HEX: &str = "7075626c6963";
 
 /// A test account: the shared `mothers::Account` (it derefs to it: keys, ids, signer,
 /// `doc`) plus the record builders this module needs.
@@ -146,6 +146,20 @@ impl Account {
         .encode()
     }
 
+    /// The proof that `device` is one of this account, for `connection` and the challenge
+    /// `nonce`. The device may be one of another account, to test that the key matters.
+    pub fn access_proof(
+        &self,
+        device: &Device,
+        connection: &AccessConnection<'_>,
+        nonce: &ChallengeNonce,
+    ) -> ProveAccess {
+        let account = *self.signer().keys().account_id();
+        connection
+            .sign(&device.key, &account, device.device_id(), nonce)
+            .unwrap()
+    }
+
     /// A signed `DeviceBundle` of `device` with fresh real prekeys.
     pub fn bundle(&self, device: &Device, version: u64) -> DeviceBundle {
         let clock = ManualClock::at_unix_secs(1_800_000_000);
@@ -213,9 +227,9 @@ impl Device {
         self.public
     }
 
-    /// The device key's `XEdDSA` signature over `message`, for a test that
-    /// builds a signed statement itself.
-    pub fn sign(&self, message: &[u8]) -> [u8; 64] {
-        *self.key.sign_for_tests(message).unwrap().as_bytes()
+    /// The device key's `XEdDSA` signature over `domain || fields`, for a test
+    /// that builds a signed statement itself.
+    pub fn sign(&self, domain: SigningDomain<DeviceAuth>, fields: &[u8]) -> [u8; 64] {
+        *self.key.sign_for_tests(domain, fields).unwrap().as_bytes()
     }
 }

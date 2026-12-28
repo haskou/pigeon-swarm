@@ -11,13 +11,62 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# ADR 0004 section 3: `secure_process` of `pigeon-platform` at start-up, and the generator check
-# of `pigeon-sdk` that it runs (ADR 0013 section 3.7).
+# ADR 0004: the client is a composition root, as `pigeon-cli` is. It reaches the
+# account calls through `sdk`, takes the process guards and the system clock
+# from `platform`, and hands the adapter of `libp2p-client` to `sdk`. It names
+# no crypto type.
 [dependencies]
-pigeon-platform = { workspace = true }
+# `Libp2pConnector`, named in `src/backend/connector.rs` only.
+pigeon-libp2p-client = { workspace = true }
+# `pasteboard` is the write of a public value, for the Copy button, and the clear of a pasted seed.
+pigeon-platform = { workspace = true, features = ["pasteboard"] }
+# The account calls, named under `src/backend/` and in `src/startup.rs` only.
 pigeon-sdk = { workspace = true }
+# The runtime of the account worker thread and the one-shot replies it sends.
+tokio = { workspace = true }
+# The parser and the renderer of the settings file of a profile, named in
+# `src/model/settings.rs` only. Already in the lock and in `deny.toml` (a
+# dev-dependency of pigeon-crypto); `serde` is the feature that holds its table
+# type and `display` renders it back, for the one key the client writes. The
+# client creates no file with it: the bytes go to `pigeon-platform`.
+toml = { version = "=1.1.8", default-features = false, features = ["std", "parse", "serde", "display"] }
+# The derive of the `Display` and `Error` impls of the error types of the client:
+# the settings errors (`src/backend/settings.rs`, `src/model/settings.rs`), the start
+# errors (`src/startup.rs`) and the profile folder error (`src/profile_dir.rs`).
+thiserror = { workspace = true }
+# `SecretText`: a typed password or seed group is wiped when dropped.
+zeroize = { workspace = true }
+# The translation layer: the message format Project Fluent, parsed and formatted
+# by the library, named in `src/text/` only. No default features: the crate
+# then builds no `fluent-pseudo` and no `unic-langid` macros (ADR 0037).
+fluent-bundle = { version = "=0.16.0", default-features = false }
+# The QR code of the own contact card: the encoder, named in `src/model/shell/qr.rs`
+# only. No default features: its defaults pull the `image` crate (and the `svg` and `pic`
+# renderers); with none it has no dependency and returns the modules as a plain grid, which
+# the client draws itself (ADR 0004 section 6 item 5).
+qrcode = { version = "=0.14.1", default-features = false }
+# The log set-up: `tracing` for the events, `tracing-subscriber` named in `src/logging.rs` only.
+# The workspace entries; the client builds no `EnvFilter` and reads no environment for its
+# levels, so only the registry, the formatter and the target filter are used.
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+# The UI runtime, exact pins and a closed feature list (ADR 0004 section 6 item 5).
+# Never `dioxus/desktop`, `devtools` or `logger`. `dioxus-desktop` is the patched
+# copy in `vendor/dioxus-desktop`. No `router`: the client has one window and no
+# route, and the feature would add `dioxus-router` and its procedural macro.
+dioxus = { version = "=0.7.10", default-features = false, features = ["macro", "html", "signals", "hooks"] }
+dioxus-desktop = { version = "=0.7.10", default-features = false, features = ["tokio_runtime"] }
 
 [dev-dependencies]
+# The syntax tree the catalogue check of `src/text/check.rs` walks. The same
+# version `fluent-bundle` takes.
+fluent-syntax = { version = "=0.12.0", default-features = false }
+dioxus-ssr = { version = "=0.7.10", default-features = false }
+# The QR decoder of the tests that prove a drawn code holds the card text: pure Rust, no
+# `image` crate, named in `src/model/shell/tests/qr.rs` only. Never under `[dependencies]`.
+quircs = { version = "=0.10.3", default-features = false }
+# The profile folder of `tests/sdk_backend.rs`.
+tempfile = { workspace = true }
 # The Argon2 group holder of `pigeon-crypto` exists only under its
 # `test-support` feature outside crypto's own unit tests: this entry compiles it
 # into every test build of this package, also `cargo nextest run -p pigeon-client`
@@ -26,6 +75,25 @@ pigeon-sdk = { workspace = true }
 # (`tools/guards` rules `direction` and `crypto-test-support`;
 # `tools/dev/nextest-groups-check.py` requires this entry).
 pigeon-crypto = { workspace = true, features = ["test-support"] }
+# `start_paused` for the lifecycle tests of `src/backend/chat/account/tests.rs`: a paused
+# clock runs every tick of a loop inside a sleep window, whatever the host load. Never
+# under `[dependencies]`.
+tokio = { workspace = true, features = ["test-util"] }
 # The seccomp runner of the start-up test that fails the generator of the real binary
 # (ADR 0004 section 13.3 item 5).
 pigeon-platform = { workspace = true, features = ["test-support"] }
+# The `test_support` module of the account library: the in-memory network and `OwnDeviceScene`, which
+# the unit test of `src/backend/chat/tests/removal_while_open.rs` runs the chat runtime against. The
+# feature turns on the `test-support` of the crypto, core, key protection, platform and store crates
+# and `test-util` of `tokio`, and compiles the `_for_test` methods; a dev-only edge (ADR 0004
+# section 9), never under
+# `[dependencies]` (`tools/guards` rule `sdk-test-support`: a normal edge that enables it is refused,
+# and `cargo tree -p pigeon-client -e normal -f '{p} {f}'` shows none).
+pigeon-sdk = { workspace = true, features = ["test-support"] }
+# The file reads, the file move and the process start of the tests: a dev-only edge (ADR 0004
+# section 9), never under `[dependencies]` (`tools/guards` rule `direction`).
+pigeon-test-support = { workspace = true }
+# The requests and the answers of the directory in memory of `tests/support/directory.rs`,
+# which the tests publish real accounts to: a dev-only edge (ADR 0004 section 9), never
+# under `[dependencies]`: the client never names the wire.
+pigeon-proto = { workspace = true }

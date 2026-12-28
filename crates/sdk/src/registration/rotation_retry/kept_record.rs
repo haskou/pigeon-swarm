@@ -28,7 +28,8 @@ pub(super) fn registers(
 }
 
 /// The [`Resend`] of a registration that sends once and gives up at the first
-/// failure, as `Once` does, with the record the retry kept for the version.
+/// failure, as `Once` does, with the record the retry kept for the version. A
+/// record it signs itself while the mailbox waits is the one the retry sends next.
 pub(super) struct KeptRecord<'a> {
     pub(super) retry: &'a RotationRegisterRetry,
 }
@@ -41,7 +42,9 @@ impl<N: OwnMailboxNode> Resend<N> for KeptRecord<'_> {
     }
 
     fn signed(&mut self, mailbox: &OwnMailbox) -> Result<MailboxRegistration, SdkError> {
-        self.retry.record_for(mailbox)
+        let record = self.retry.record_for(mailbox)?;
+        self.retry.keep_for_the_next_send(mailbox.network(), record);
+        Ok(record)
     }
 
     fn after_failure(

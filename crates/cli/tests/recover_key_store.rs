@@ -41,9 +41,10 @@ use notice_support::{OneDevice, account_with_one_device};
 
 /// The environment `notice_support` makes and opens its profiles in here: the
 /// one of the default entries, at the product cost, because the binary these
-/// tests spawn is a product build and refuses a key file at the test cost.
+/// tests spawn is a product build and refuses a key file at the test cost. The
+/// key store is the real one of the stage: it is the subject of these tests.
 fn notice_fixture_environment() -> pigeon_sdk::new_device_draft::ProfileEnvironment {
-    pigeon_sdk::new_device_draft::ProfileEnvironment::for_open()
+    pigeon_sdk::new_device_draft::ProfileEnvironment::for_open().with_real_key_store()
 }
 
 /// The password of the recovered profile; the marker lets a test prove that no
@@ -55,7 +56,7 @@ const PASSWORD_MARKER: &str = "RECOVER-PASSWORD-MARKER";
 /// prints for a key store that cannot serve now.
 const RETRY_TEXT: &str = "The key store is not available right now";
 /// The T2 banner (ADR 0008 section 2.3, rule 6).
-const T2_BANNER: &str = "No hardware or system key store";
+const T2_BANNER: &str = "No hardware or system key store protects this account";
 
 /// Runs `recover` on `profile` against the node of `account`, without
 /// `--password-only`, over the keyring of the stage: standard input is the

@@ -7,7 +7,7 @@ use clap::{Arg, Command, ValueHint, value_parser};
 use pigeon_sdk::MAX_INVITATION_TEXT_BYTES;
 use std::path::PathBuf;
 
-use super::{id, single_network_id, with_profile};
+use super::{id, network, with_profile};
 
 pub(super) fn accept_invitation() -> Command {
     with_profile(Command::new("accept-invitation"))
@@ -27,17 +27,10 @@ pub(super) fn accept_invitation() -> Command {
              sent once, with the first registration of the mailbox at that node. Contacts no \
              node. Delete the file afterwards: it still holds the token.",
         ))
-        .arg(
-            Arg::new(id::NETWORK)
-                .long("network")
-                .value_name("NETWORK")
-                .help(
-                    "The network the invitation is for, as the hexadecimal of its id (1 to 255 \
-                     bytes)",
-                )
-                .required(true)
-                .value_parser(single_network_id),
-        )
+        .arg(network(
+            "The network the invitation is for, as the hexadecimal of its id (1 to 255 \
+             bytes)",
+        ))
         .arg(
             Arg::new(id::INVITATION)
                 .value_name("PATH")

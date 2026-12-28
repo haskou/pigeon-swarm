@@ -16,7 +16,10 @@ use pigeon_core::profile_record::{
     ContactProfileVerdict, HeldProfileBytes, ProfileRecordError, check_received_pictures,
     read_contact_profile, verify_held_profile,
 };
-use pigeon_crypto::{account::AccountId, identity_records::AccountKeys};
+use pigeon_crypto::{
+    account::AccountId,
+    identity_records::{AccountKeys, profile::VerifiedProfile},
+};
 use pigeon_proto::directory::ErrorCode;
 use pigeon_store::{
     contacts::SignedRecord,
@@ -25,11 +28,11 @@ use pigeon_store::{
 
 use super::Messenger;
 use crate::{
-    contact_card::{CardNodes, ContactCard},
-    directory::{DirectoryClient, FetchKind},
+    directory::FetchKind,
     error::{ProfileRecordCause, RecordCause, SdkError, TransportError},
-    identifiers::AccountId as SdkAccountId,
+    identifiers::{AccountId as SdkAccountId, NetworkId},
     mailbox_vault::MailboxVault as _,
+    messaging_target::AsMessagingTarget,
     port::{DirectoryConnector, NodeConnector},
     public_profile::{ContactProfileFetch, PublicProfile},
 };
@@ -55,9 +58,10 @@ enum NodeSaid {
 }
 
 impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
-    /// Asks the directory nodes of `card`, in card order, for the profile of the contact it names,
-    /// and holds the first newer one that verifies (see the module documentation). The held
-    /// profile is shown by [`Messenger::contact_profile`].
+    /// Asks the directory nodes of `target` in `network`, in card order, for the profile of the contact it
+    /// names, and holds the first newer one that verifies (see the module documentation). The held
+    /// profile is shown by [`Messenger::contact_profile`]. `target` is a
+    /// [`ContactCard`](crate::ContactCard) or a [`MessagingTarget`](crate::MessagingTarget).
     ///
     /// Nothing is sent but the fetch of each node asked, and the asking stops at the first node
     /// that gives a verdict. A node that fails or serves a record the reader refuses is skipped; a
@@ -65,15 +69,18 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] for a removed device; [`SdkError::ProfileNotAContact`] when
-    /// this profile holds no contact for the account of `card` (no node is asked);
+    /// this profile holds no contact for the account of `target` (no node is asked);
     /// [`SdkError::PeerRecord`] with the first refusal of a served record (`WrongAccount`,
     /// `NotNewer`, `InvalidSignature`, a refused encoding); [`SdkError::Transport`] when no node
     /// answered; [`SdkError::Store`] when the held profile cannot be kept or was changed by
     /// another task.
-    pub async fn fetch_contact_profile(
+    pub async fn fetch_contact_profile<T: AsMessagingTarget + ?Sized>(
         &self,
-        card: &ContactCard,
+        network: &NetworkId,
+        target: &T,
     ) -> Result<ContactProfileFetch, SdkError> {
+        let target = target.messaging_target();
+        let card = target.card();
         let _ = self.profile.refuse_when_removed()?;
         let account_id = self
             .profile
@@ -85,12 +92,12 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             .ok_or(SdkError::ProfileNotAContact)?;
         let keys = contact.identity_doc_crypto().keys();
         let addresses: Vec<&str> = card.node_addresses().collect();
-        let nodes = CardNodes::of(&addresses)?;
+        let nodes = target.nodes(&addresses)?;
         let mut first_refusal: Option<SdkError> = None;
         let mut first_transport: Option<SdkError> = None;
         let mut not_published = false;
         for address in nodes.intro {
-            match self.ask_node(address, &account_id, keys).await {
+            match self.ask_node(network, address, &account_id, keys).await {
                 Ok(NodeSaid::Verdict(verdict)) => return Ok(verdict),
                 Ok(NodeSaid::NotPublished) => not_published = true,
                 Err(failed @ SdkError::Transport(_)) => {
@@ -112,12 +119,12 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// What the node at `address` serves for `account_id`, judged against the held profile.
     async fn ask_node(
         &self,
+        network: &NetworkId,
         address: &str,
         account_id: &AccountId,
         keys: &AccountKeys,
     ) -> Result<NodeSaid, SdkError> {
-        let node = self.connector.connect_directory(address).await?;
-        let mut directory = DirectoryClient::new(node);
+        let mut directory = self.directory_in(network.as_proto(), address).await?;
         let served = match directory
             .fetch_record(FetchKind::Profile, *account_id.as_bytes())
             .await
@@ -167,21 +174,49 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         &self,
         account: &SdkAccountId,
     ) -> Result<Option<PublicProfile>, SdkError> {
-        let contact = self
-            .profile
-            .contact_crypto(account.as_crypto())?
-            .ok_or(SdkError::ProfileNotAContact)?;
-        let Some(held) = self.profile.held_contact_profile(account.as_crypto())? else {
+        let Some(verified) = self.held_profile_verified(account.as_crypto())? else {
             return Ok(None);
         };
-        let verified = verify_held_profile(held.bytes(), contact.identity_doc_crypto().keys())
-            .map_err(reading_error)?;
-        if verified.version() != held.version() {
-            return Err(StoreError::Contact(ContactError::ContactProfileMalformed).into());
-        }
         let pictures = check_received_pictures(verified.content());
         Ok(Some(PublicProfile::of(&verified, pictures)))
     }
+
+    /// The record held as the profile of the contact `account`, verified again with the keys the
+    /// contact record pins, or `None` when no profile was fetched yet: the one path every part of
+    /// a held profile is shown through. Asks no node.
+    ///
+    /// # Errors
+    /// As [`Messenger::contact_profile`].
+    pub(super) fn held_profile_verified(
+        &self,
+        account: &AccountId,
+    ) -> Result<Option<VerifiedProfile>, SdkError> {
+        let contact = self
+            .profile
+            .contact_crypto(account)?
+            .ok_or(SdkError::ProfileNotAContact)?;
+        let Some(held) = self.profile.held_contact_profile(account)? else {
+            return Ok(None);
+        };
+        verified_again(&held, contact.identity_doc_crypto().keys()).map(Some)
+    }
+}
+
+/// The profile `held` for a contact, verified again with the `keys` its contact record pins: the
+/// one body every read of a held profile goes through.
+///
+/// # Errors
+/// [`SdkError::PeerRecord`] when the held bytes no longer verify; [`SdkError::Store`] when the
+/// held row states another version than its record.
+pub(super) fn verified_again(
+    held: &SignedRecord,
+    keys: &AccountKeys,
+) -> Result<VerifiedProfile, SdkError> {
+    let verified = verify_held_profile(held.bytes(), keys).map_err(reading_error)?;
+    if verified.version() != held.version() {
+        return Err(StoreError::Contact(ContactError::ContactProfileMalformed).into());
+    }
+    Ok(verified)
 }
 
 #[cfg(test)]

@@ -15,12 +15,21 @@
 //! (outside the data directory), `sealed_file` and `node_key` (the sealed secrets and the proof
 //! inside it); they reuse the create and the replace below.
 //!
+//! The settings file of the desktop client (`settings_file`) is judged owner-only on every read
+//! and replaced the same way; it holds no key material, so no lock binds its write.
+//!
 //! The exclusive owner-only create (step 1) and steps 2 to 4, the link of an exclusive create and
 //! every removal of a key file are the purpose-typed calls of `pigeon_fsio` (`owner_only` and the
 //! commits of its one barrier); every mutation of the key files next to the database is bound to
 //! the profile lock, every write of a node key file inside the data directory to its `DataDirLock`
 //! (the operator key create takes no lock); off unix all of it
 //! answers [`io::ErrorKind::Unsupported`] (reasons: ADR 0008 section 2.10).
+//!
+//! On macOS an extended ACL allow entry grants access whatever the mode says,
+//! so the owner-only answers also judge the extended ACL on the same
+//! descriptor, the restriction removes it, and a new owner-only file is made
+//! only in a folder without an allow entry, which it would inherit (module
+//! `owner_only` of this crate). On Linux the mode bits carry every grant.
 
 use std::fmt;
 use std::fs::{self, File};
@@ -31,8 +40,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pigeon_fsio::barrier::{SyncedTemporary, link_new, remove_durably, replace};
 use pigeon_fsio::owner_only::{self, NewFile};
 
+use crate::AclRefusal;
+
 mod attempt_list;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod descriptor;
 #[cfg(test)]
 mod error_text_tests;
@@ -46,6 +57,7 @@ mod read;
 #[cfg(target_os = "linux")]
 mod refusal_error;
 mod sealed_file;
+mod settings_file;
 mod standard_input;
 mod target;
 mod temporaries;
@@ -76,10 +88,17 @@ pub use sealed_file::{
     CreateNodeKeyError, CreatedOrRead, SEALED_FILE_READ_CAP, SealedFileError,
     create_node_key_or_read, read_node_proof, read_sealed_node_file,
 };
+pub use settings_file::{
+    SETTINGS_FILE_MAX_LEN, SETTINGS_FILE_NAME, SettingsFileError, SettingsUpdateError,
+    read_settings_file, update_settings_file,
+};
 pub use standard_input::{StandardInputError, read_standard_input_bounded};
 #[cfg(test)]
 pub(crate) use target::every_sibling_file;
 pub use target::{KeyFileTarget, SiblingFile, TargetRole};
+pub use temporaries::has_temporaries;
+#[cfg(unix)]
+pub(crate) use temporaries::remove_second_names_of_key_file;
 pub use user_file::write_user_file;
 
 #[cfg(not(unix))]
@@ -154,16 +173,20 @@ fn write_atomically_at(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// several callers on one path exactly one link succeeds and the file then
 /// holds that caller's bytes; every other caller gets
 /// [`io::ErrorKind::AlreadyExists`] and never a missing-file error, because
-/// no caller touches the temporary file of another: only a rewrite or a removal
-/// sweeps them, and that holds the profile lock, as the target of a create does
-/// (the sweep of the data directory holds its `DataDirLock`).
+/// no caller touches the temporary file of another: only a rewrite, a removal or
+/// the start of a program on the profile folder sweeps them, and each holds the
+/// profile lock, as the target of a create does (the sweep of the data directory
+/// holds its `DataDirLock`).
 ///
 /// Needs hard links: FAT and exFAT volumes are **not supported** for the
 /// profile directory (the link fails, so creation fails cleanly and nothing
 /// is overwritten). The result of the link is what counts: once it
 /// succeeded, a temporary file that cannot be removed is left behind and is
-/// not an error. A crash between the write and the link leaves one such
-/// file; nothing reads it, and the next rewrite or removal removes it.
+/// not an error: the file then has two names, as after a crash between the link
+/// and that removal, until [`crate::data_dir::prepare_held`] clears the second
+/// one. A crash between the write and the link leaves a temporary that is no
+/// name of the file; nothing reads it, and the next rewrite or removal removes
+/// it.
 ///
 /// # Errors
 ///
@@ -181,6 +204,8 @@ fn create_new_atomically_at(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// names (module `user_file`), which no other caller may hold either.
 fn write_unique_temporary(path: &Path, bytes: &[u8]) -> io::Result<SyncedTemporary> {
     let base = temporary_path(path)?;
+    #[cfg(target_os = "macos")]
+    crate::owner_only::require_no_grant_on_folder_of(&base)?;
     for _ in 0..MAX_TEMPORARY_ATTEMPTS {
         let number = NEXT_TEMPORARY_NUMBER.fetch_add(1, Ordering::Relaxed);
         let temporary = temporaries::numbered_path(&base, &number.to_string());
@@ -199,21 +224,27 @@ fn write_unique_temporary(path: &Path, bytes: &[u8]) -> io::Result<SyncedTempora
 /// stale `<file>.tmp` of a crash is removed durably first.
 fn write_temporary(path: &Path, bytes: &[u8]) -> io::Result<SyncedTemporary> {
     let temporary = temporary_path(path)?;
+    #[cfg(target_os = "macos")]
+    crate::owner_only::require_no_grant_on_folder_of(&temporary)?;
     remove_durably(&temporary)?;
     owner_only::create_new(&temporary)?.write_and_sync(bytes)
 }
 
 /// Creates `path` exclusively (`O_CREAT | O_EXCL`) with mode **0600** on unix
 /// and returns the new file, which may later remove only itself. Off unix
-/// nothing makes the file owner-only yet, so nothing is created. Used by the
-/// store for the database file next to the key files.
+/// nothing makes the file owner-only yet, so nothing is created. On macOS a
+/// folder with an extended ACL allow entry is refused first. Used by the store
+/// for the database file next to the key files.
 ///
 /// # Errors
 ///
 /// [`io::ErrorKind::AlreadyExists`] when `path` exists,
-/// [`io::ErrorKind::Unsupported`] off unix, or any I/O failure; `path` is then
-/// absent.
+/// [`io::ErrorKind::Unsupported`] off unix,
+/// [`io::ErrorKind::PermissionDenied`] for the ACL of the folder on macOS, or
+/// any I/O failure; `path` is then absent.
 pub fn create_new_private(path: &Path) -> io::Result<NewPrivateFile> {
+    #[cfg(target_os = "macos")]
+    crate::owner_only::require_no_grant_on_folder_of(path)?;
     owner_only::create_new(path).map(|file| NewPrivateFile { file })
 }
 
@@ -260,37 +291,68 @@ fn remove_at(path: &Path) -> io::Result<()> {
 }
 
 /// Whether only the owner may read or write `path` (mode `0o077` bits clear
-/// on unix). Off unix nothing proves it, so there is no answer.
+/// on unix; on macOS also no extended ACL allow entry, both read on one open
+/// descriptor). Off unix nothing proves it, so there is no answer.
 ///
 /// # Errors
 ///
-/// The file's metadata cannot be read; [`io::ErrorKind::Unsupported`] off
-/// unix, never `true`.
+/// The file's metadata cannot be read (on macOS: the file cannot be opened);
+/// [`io::ErrorKind::Unsupported`] off unix, never `true`.
 pub fn is_owner_only(path: &Path) -> io::Result<bool> {
-    metadata_is_owner_only(&fs::metadata(path)?)
+    #[cfg(target_os = "macos")]
+    {
+        Ok(owner_only_refusal(&File::open(path)?)?.is_none())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        metadata_is_owner_only(&fs::metadata(path)?)
+    }
 }
 
-/// Like [`is_owner_only`], for a file that is already open: the answer is
-/// about that file, not about whatever the path names a moment later (the
-/// password file of the CLI).
+/// Why an open file is not private to its owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotOwnerOnly {
+    /// The group or others have a permission bit on it.
+    OpenToOthers,
+    /// On macOS: its extended ACL was refused, for this reason.
+    ExtendedAcl(AclRefusal),
+}
+
+/// Like [`is_owner_only`], for a file that is already open, with the reason of
+/// a refusal (`None`: owner-only): the answer is about that file, not about
+/// whatever the path names a moment later (the password file of the CLI).
 ///
 /// # Errors
 ///
 /// The file's metadata cannot be read; [`io::ErrorKind::Unsupported`] off
-/// unix, never `true`.
-pub fn file_is_owner_only(file: &File) -> io::Result<bool> {
-    metadata_is_owner_only(&file.metadata()?)
+/// unix, never `None`.
+pub fn owner_only_refusal(file: &File) -> io::Result<Option<NotOwnerOnly>> {
+    if !metadata_is_owner_only(&file.metadata()?)? {
+        return Ok(Some(NotOwnerOnly::OpenToOthers));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsFd as _;
+        if let Err(reason) = crate::owner_only::judge_descriptor(file.as_fd()) {
+            return Ok(Some(NotOwnerOnly::ExtendedAcl(reason)));
+        }
+    }
+    Ok(None)
 }
 
-/// Sets `path` back to owner-only (0600 on unix). Called only after a
-/// successful unlock (ADR 0008 section 2.10).
+/// Sets `path` back to owner-only (0600 on unix; on macOS every extended ACL
+/// entry is removed too, and the file is judged again on the descriptor that
+/// was reset). Called only after a successful unlock (ADR 0008 section 2.10).
 ///
 /// # Errors
 ///
-/// The permissions cannot be changed; [`io::ErrorKind::Unsupported`] off unix,
-/// never success.
+/// The permissions or the ACL cannot be changed, or nothing shows that the file
+/// is closed to others; [`io::ErrorKind::Unsupported`] off unix, never success.
 pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
-    owner_only::restrict_to_owner(path)
+    owner_only::restrict_to_owner(path)?;
+    #[cfg(target_os = "macos")]
+    crate::owner_only::reset_extended_acl(path)?;
+    Ok(())
 }
 
 /// The permission bits of `path` (unix); `0o600` where the platform keeps none,
@@ -501,13 +563,14 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("password");
         pigeon_test_support::files::write(&path, b"x").expect("write");
-        for (mode, owner_only) in [(0o600, true), (0o400, true), (0o640, false), (0o604, false)] {
+        let open = Some(NotOwnerOnly::OpenToOthers);
+        for (mode, refusal) in [(0o600, None), (0o400, None), (0o640, open), (0o604, open)] {
             pigeon_test_support::files::set_permissions(&path, fs::Permissions::from_mode(mode))
                 .expect("chmod");
             let file = File::open(&path).expect("open");
             assert_eq!(
-                file_is_owner_only(&file).expect("mode"),
-                owner_only,
+                owner_only_refusal(&file).expect("mode"),
+                refusal,
                 "{mode:o}"
             );
         }

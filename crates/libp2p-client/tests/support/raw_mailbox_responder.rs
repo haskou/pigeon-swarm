@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A node that misbehaves, on a real libp2p connection (TCP, Noise, Yamux) that
+//! A node that misbehaves, on a real libp2p connection (TCP, TLS, Yamux) that
 //! speaks `/pigeon/mailbox/1`, for the tests that need an answer the real node
 //! cannot give. The real node's encoder validates every response, so it cannot
 //! emit an answer past the caps of `pigeon-proto`; this responder writes the
@@ -7,14 +7,11 @@
 //!
 //! What it does:
 //!
-//! - an "intro read" challenge is answered with a fixed nonce, so a test
-//!   draws no randomness here;
+//! - an "intro read" challenge is answered with a fixed nonce;
 //! - a read of an intro queue is answered with the bytes of the test, whatever
 //!   the proof says (this responder checks no proof: the real node's checks are
 //!   covered against the real node);
 //! - every other request is answered `DENIED`.
-//!
-//! Its libp2p identity is fixed too, for the same reason: no random draw.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions.
@@ -29,12 +26,10 @@ use std::{
 use libp2p::{
     StreamProtocol, SwarmBuilder,
     futures::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, StreamExt as _},
-    identity::Keypair,
     multiaddr::Protocol,
-    noise,
     request_response::{self, ProtocolSupport},
     swarm::SwarmEvent,
-    tcp, yamux,
+    tcp, tls, yamux,
 };
 use pigeon_net::mailbox_v1::protocol;
 use pigeon_proto::{
@@ -46,13 +41,10 @@ use tokio::task::JoinHandle;
 /// The nonce of every challenge this responder issues.
 pub const FIXED_NONCE: [u8; 32] = [7; 32];
 
-/// The seed of the fixed libp2p identity of the responder.
-const IDENTITY_SEED: [u8; 32] = [0x5a; 32];
-
 /// A responder that reads a request as raw bytes and writes a response as raw
 /// bytes.
 #[derive(Clone, Default)]
-struct RawCodec;
+pub struct RawCodec;
 
 impl request_response::Codec for RawCodec {
     type Protocol = StreamProtocol;
@@ -128,12 +120,11 @@ impl RawMailboxResponder {
     /// Starts a responder on a loopback TCP port of its choosing that answers a
     /// read of an intro queue with `read_answer`, byte for byte.
     pub async fn start(read_answer: Vec<u8>) -> Self {
-        let keypair = Keypair::ed25519_from_bytes(IDENTITY_SEED).unwrap();
-        let mut swarm = SwarmBuilder::with_existing_identity(keypair)
+        let mut swarm = SwarmBuilder::with_new_identity()
             .with_tokio()
             .with_tcp(
                 tcp::Config::default(),
-                noise::Config::new,
+                tls::Config::new,
                 yamux::Config::default,
             )
             .unwrap()

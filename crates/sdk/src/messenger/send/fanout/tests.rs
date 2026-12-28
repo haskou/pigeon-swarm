@@ -4,6 +4,7 @@
 //! and real libsignal sessions. Only the nodes are scripted (`mesh`).
 
 mod blob;
+mod closing;
 mod happy;
 mod intro_path;
 mod mesh;
@@ -13,8 +14,7 @@ mod scene;
 mod size;
 
 use crate::identifiers::NetworkId as SdkNetworkId;
-use crate::linking::InboxOutcome;
-use scene::{Correspondent, Scene, clock, two_node_roles};
+use scene::{Correspondent, Scene, two_node_roles};
 
 /// The seeds of the correspondents: the test mothers B, C and D.
 const SEED_B: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
@@ -33,8 +33,22 @@ fn in_64_kib_bucket(blob: &[u8]) -> bool {
     (16 * 1024 + 1..=64 * 1024).contains(&blob.len())
 }
 
-/// Runs the fan-out of `scene` for `public` over two nodes.
+/// How many grant-only messages the intro queue of device `device_id` of
+/// `correspondent` took: where the fan-out delivers, since a carried grant is
+/// never put (module documentation of `fanout.rs`).
+fn intros_to(scene: &Scene, correspondent: &Correspondent, device_id: u8) -> usize {
+    scene
+        .mesh
+        .intro_recipients()
+        .iter()
+        .filter(|stored| **stored == (correspondent.bytes(), device_id))
+        .count()
+}
+
+/// Runs the fan-out of `scene` for `public` over two nodes, the own mailbox being registered at
+/// the first one: the node the grants of the run name.
 async fn run(scene: &Scene) -> crate::messenger::FanoutReport {
+    crate::profile::test_mailboxes::register_at_the_test_node(&scene.profile, &scene.network);
     scene
         .messenger()
         .fan_out_grants(
@@ -43,17 +57,4 @@ async fn run(scene: &Scene) -> crate::messenger::FanoutReport {
         )
         .await
         .unwrap()
-}
-
-/// Whether the first device of `correspondent` opens `blob` as a control
-/// message: the message of the fan-out has no text.
-async fn opens_as_control(correspondent: &Correspondent, blob: &[u8]) -> bool {
-    let handle = correspondent.profile.device_account().unwrap();
-    let outcome = correspondent
-        .profile
-        .inbox(clock())
-        .open_or_link(&handle, blob)
-        .await
-        .unwrap();
-    matches!(outcome, InboxOutcome::Control)
 }

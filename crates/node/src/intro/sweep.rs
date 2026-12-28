@@ -11,7 +11,7 @@ use std::{ops::RangeInclusive, sync::Arc, time::Duration};
 
 use pigeon_platform::error_chain::chain_text;
 
-use super::service::IntroService;
+use super::{service::IntroService, store::IntroStoreError};
 
 /// Valid `--intro-expiry-sweep-secs`: a minute to a day. A shorter interval
 /// would only spend disk writes on a delete that finds nothing (blobs live for
@@ -48,6 +48,12 @@ impl ExpirySweepInterval {
     }
 }
 
+/// Runs the expiry sweep of the public intro queues, forever: spawn it and abort
+/// the task at shutdown.
+pub async fn run_expiry_sweep(service: Arc<IntroService>, every: Duration) {
+    run_watched_expiry_sweep(service, every, |_| {}).await;
+}
+
 /// Calls [`IntroService::expire`] every `every`, forever; the first call is one
 /// interval after the start (the service deletes what it finds when it is
 /// asked, so an immediate sweep adds nothing). Spawn it and abort the task at
@@ -61,12 +67,16 @@ impl ExpirySweepInterval {
 /// The delete is a blocking `SQLite` call under the service's lock, so it runs
 /// on the blocking pool, not on a runtime worker. A failure is logged without
 /// detail beyond the error text of the store (which never holds blob bytes) and
-/// the next interval tries again.
+/// the next interval tries again; `on_failure` gets the error too.
 #[expect(
     clippy::cognitive_complexity,
     reason = "the score comes from the `tracing` macro expansions inside one four-arm match in the sweep loop (26/25)"
 )]
-pub async fn run_expiry_sweep(service: Arc<IntroService>, every: Duration) {
+pub(crate) async fn run_watched_expiry_sweep(
+    service: Arc<IntroService>,
+    every: Duration,
+    on_failure: impl Fn(&IntroStoreError) + Send,
+) {
     let mut ticks = tokio::time::interval(every);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // The first tick of an interval is immediate.
@@ -79,6 +89,7 @@ pub async fn run_expiry_sweep(service: Arc<IntroService>, every: Duration) {
             Ok(Ok(removed)) => tracing::debug!(removed, "expired intro blobs deleted"),
             Ok(Err(error)) => {
                 tracing::error!(error = %chain_text(&error), "the intro expiry sweep failed");
+                on_failure(&error);
             }
             Err(error) => tracing::error!(%error, "the intro expiry sweep task failed"),
         }

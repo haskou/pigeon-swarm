@@ -28,6 +28,30 @@ fn a_head_is_ten_bytes_and_reads_back_what_was_written() {
 }
 
 #[test]
+fn the_two_flags_of_a_head_are_one_bit_each_and_each_value_reads_back() {
+    for (flags, tombstone_removed, text_not_kept) in [
+        (0, false, false),
+        (1, true, false),
+        (2, false, true),
+        (3, true, true),
+    ] {
+        let head = RequestHead::new(5, tombstone_removed);
+        let head = if text_not_kept {
+            head.with_text_not_kept()
+        } else {
+            head
+        };
+        let bytes = head.encode();
+        assert_eq!(bytes, [1, 0, 0, 0, 0, 0, 0, 0, 5, flags]);
+        let read = RequestHead::decode(&bytes).unwrap();
+        assert_eq!(read, head);
+        assert_eq!(read.first_seen(), 5);
+        assert_eq!(read.tombstone_removed(), tombstone_removed, "{flags}");
+        assert_eq!(read.text_not_kept(), text_not_kept, "{flags}");
+    }
+}
+
+#[test]
 fn a_head_of_another_length_format_or_flag_is_malformed() {
     let good = RequestHead::new(5, false).encode();
     assert!(is_malformed(RequestHead::decode(&[])));
@@ -40,7 +64,7 @@ fn a_head_of_another_length_format_or_flag_is_malformed() {
         other[0] = format;
         assert!(is_malformed(RequestHead::decode(&other)), "format {format}");
     }
-    for flag in [2, 0x80, 0xFF] {
+    for flag in 4..=0xFF {
         let mut other = good.clone();
         other[HEAD_LEN - 1] = flag;
         assert!(is_malformed(RequestHead::decode(&other)), "flag {flag}");

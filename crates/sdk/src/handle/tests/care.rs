@@ -8,26 +8,33 @@ use pigeon_crypto::clock::{Timer as _, timeout};
 use pigeon_platform::timer::TokioTimer;
 
 use super::{
-    fixture::{Home, network, roles, start, until, within},
+    fixture::{Home, PASSWORD, network, no_unsent, roles, start, until, within},
     net::{Net, Script},
 };
 use crate::{
-    ContactCard,
+    ContactCard, MessagingTarget,
     handle::{
-        GatePassword, HistoryPageSize, LinkConfirmation, LinkingCodeText, OutgoingText,
-        TypedSafetyNumber, TypedSeed,
+        ContactListPageSize, GatePassword, LinkConfirmation, LinkingCodeText, NewPassword,
+        OutgoingText, OwnDeviceChangeId, TypedSafetyNumber,
         command::{Command, Reply},
-        interrupts::{Care, Interrupts, Recheck},
+        deletion::{self, DeletionRequest, Deletions},
+        interrupts::{Care, Interrupts},
         lifecycle::lifecycle,
         linking::OfferId,
+        profile_command::ProfileCommand,
         receivers::{ReceiverId, ReceiverIds, Receivers},
         username_command::UsernameCommand,
         wire::Slot,
     },
     identifiers::AccountId,
-    messenger::MessageId,
+    messenger::{HistoryRowId, MessageId},
     profile::devices::own_observation::tests::Scene,
 };
+
+/// A change id of an owner thread that never ran: its command is built, not served.
+fn own_device_change_id() -> OwnDeviceChangeId {
+    OwnDeviceChangeId::of(0, crate::ChangeId::new(1))
+}
 
 fn receiver() -> ReceiverId {
     Receivers::<Net>::new(ReceiverIds::of_a_new_owner())
@@ -41,10 +48,12 @@ type Row = (&'static str, Command, Care);
 fn messenger_rows(card: &ContactCard) -> Vec<Row> {
     let (network, roles, receiver) = (network(b"public"), roles(), receiver());
     let card = || card.clone();
+    let target = || MessagingTarget::from(card());
     vec![
         (
             "ContactCard",
             Command::ContactCard {
+                network: Slot::new(crate::NetworkId::public()),
                 roles: Slot::new(roles.clone()),
                 reply: Reply::channel().0,
             },
@@ -62,6 +71,7 @@ fn messenger_rows(card: &ContactCard) -> Vec<Row> {
         (
             "AddContact",
             Command::AddContact {
+                network: Slot::new(crate::NetworkId::public()),
                 card: Slot::new(card()),
                 reply: Reply::channel().0,
             },
@@ -71,9 +81,19 @@ fn messenger_rows(card: &ContactCard) -> Vec<Row> {
             "Send",
             Command::Send {
                 receiver: Slot::new(receiver),
-                card: Slot::new(card()),
+                target: Slot::new(target()),
                 network: Slot::new(network.clone()),
                 text: Slot::new(OutgoingText::new(b"text".to_vec()).unwrap()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "SendUnsent",
+            Command::SendUnsent {
+                receiver: Slot::new(receiver),
+                target: Slot::new(target()),
+                row: Slot::new(HistoryRowId::from_bytes([7; 16])),
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -82,7 +102,7 @@ fn messenger_rows(card: &ContactCard) -> Vec<Row> {
             "Accept",
             Command::Accept {
                 receiver: Slot::new(receiver),
-                card: Slot::new(card()),
+                target: Slot::new(target()),
                 network: Slot::new(network.clone()),
                 reply: Reply::channel().0,
             },
@@ -91,7 +111,8 @@ fn messenger_rows(card: &ContactCard) -> Vec<Row> {
         (
             "ConfirmSenders",
             Command::ConfirmSenders {
-                card: Slot::new(card()),
+                network: Slot::new(crate::NetworkId::public()),
+                target: Slot::new(target()),
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -113,45 +134,45 @@ fn profile_rows(card: &ContactCard) -> Vec<Row> {
     let card = || card.clone();
     vec![
         (
-            "OwnProfile",
-            Command::OwnProfile {
+            "KeepNode",
+            Command::KeepNode {
+                node: Slot::new(super::fixture::known_node(1)),
                 reply: Reply::channel().0,
             },
             Care::Whole,
         ),
         (
-            "PublishOwnProfile",
-            Command::PublishOwnProfile {
-                roles: Slot::new(roles()),
-                edit: Slot::new(crate::ProfileEdit::default()),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "FetchContactProfile",
-            Command::FetchContactProfile {
-                card: Slot::new(card()),
+            "NetworksAtNode",
+            Command::NetworksAtNode {
+                node: Slot::new(super::fixture::known_node(1)),
                 reply: Reply::channel().0,
             },
             Care::Interruptible,
         ),
         (
-            "CheckPaperSeed",
-            Command::CheckPaperSeed {
-                typed: Slot::new(TypedSeed::new("0").unwrap()),
+            "PublishOwnProfile",
+            Command::Profile(ProfileCommand::PublishOwn {
+                network: Slot::new(crate::NetworkId::public()),
+                roles: Slot::new(roles()),
+                edit: Slot::new(crate::ProfileEdit::default()),
                 reply: Reply::channel().0,
-            },
+            }),
             Care::Whole,
         ),
         (
-            "ContactProfile",
-            Command::ContactProfile {
-                account: Slot::new(crate::identifiers::AccountId::from_crypto(
-                    *pigeon_crypto::mothers::account_keys_b()
-                        .unwrap()
-                        .account_id(),
-                )),
+            "FetchContactProfile",
+            Command::Profile(ProfileCommand::FetchContact {
+                network: Slot::new(crate::NetworkId::public()),
+                target: Slot::new(MessagingTarget::from(card())),
+                reply: Reply::channel().0,
+            }),
+            Care::Interruptible,
+        ),
+        (
+            "ChangePassword",
+            Command::ChangePassword {
+                current: Slot::new(GatePassword::new("password").unwrap()),
+                new: Slot::new(NewPassword::new("a different long passphrase 42").unwrap()),
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -174,6 +195,7 @@ fn username_rows() -> Vec<Row> {
         (
             "AddContactFromEntry",
             Command::Username(UsernameCommand::AddFound {
+                network: Slot::new(crate::NetworkId::public()),
                 entry: Slot::new(entry),
                 roles: Slot::new(roles.clone()),
                 reply: Reply::channel().0,
@@ -223,14 +245,6 @@ fn username_rows() -> Vec<Row> {
             Care::Whole,
         ),
         (
-            "UsernameStatus",
-            Command::Username(UsernameCommand::Status {
-                network: Slot::new(network.clone()),
-                reply: Reply::channel().0,
-            }),
-            Care::Whole,
-        ),
-        (
             "FindUsername",
             Command::Username(UsernameCommand::Find {
                 network: Slot::new(network.clone()),
@@ -268,22 +282,6 @@ fn trust_rows() -> Vec<Row> {
     let typed = || Slot::new(TypedSafetyNumber::new("0").unwrap());
     vec![
         (
-            "ContactTrust",
-            Command::ContactTrust {
-                peer: account(),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "ContactSafetyNumber",
-            Command::ContactSafetyNumber {
-                peer: account(),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
             "VerifyContact",
             Command::VerifyContact {
                 peer: account(),
@@ -304,27 +302,97 @@ fn trust_rows() -> Vec<Row> {
     ]
 }
 
-/// The command that deletes a contact: one store transaction, which must not stop half way.
+/// The commands on one network or on one stored contact: the end of the use of a network, its new
+/// use and the delete of a contact are each one store transaction, which must not stop
+/// half way; the name the user gave it is one store call, and its row is a run of store reads and
+/// signature checks with no await.
 fn contact_rows(account: &AccountId) -> Vec<Row> {
-    vec![(
-        "DeleteContact",
-        Command::DeleteContact {
-            account: Slot::new(*account),
-            reply: Reply::channel().0,
-        },
-        Care::Whole,
-    )]
+    vec![
+        (
+            "AcknowledgeContactDeviceChange",
+            Command::AcknowledgeContactDeviceChange {
+                change: Slot::new(super::contact_device_notices::a_line()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "EndNetwork",
+            Command::EndNetwork {
+                network: Slot::new(network(b"public")),
+                even_if_a_revocation_waits: Slot::new(false),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "UseNetworkAgain",
+            Command::UseNetworkAgain {
+                network: Slot::new(network(b"public")),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "DeleteContact",
+            Command::DeleteContact {
+                account: Slot::new(*account),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "SetContactLocalName",
+            Command::SetContactLocalName {
+                account: Slot::new(*account),
+                name: Slot::new(None),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+    ]
 }
 
-/// The commands of the local history: two reads and one delete, each a short store call.
+/// The commands of the message requests: the two deletes and the setting that refuses
+/// strangers, each one store call or transaction on the owner thread with no await and no node, so
+/// nothing could cut them.
+fn message_request_rows(account: &AccountId) -> Vec<Row> {
+    vec![
+        (
+            "DeleteMessageRequest",
+            Command::DeleteMessageRequest {
+                account: Slot::new(*account),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "DeleteMessageRequests",
+            Command::DeleteMessageRequests {
+                requests: Slot::new(Vec::new()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "SetRefuseStrangers",
+            Command::SetRefuseStrangers {
+                refuse: Slot::new(true),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+    ]
+}
+
+/// The commands of the local history: reads, a mark and one delete, each a short store call.
 fn history_rows(account: &AccountId) -> Vec<Row> {
     vec![
         (
-            "HistoryPage",
-            Command::HistoryPage {
+            "MarkConversationRead",
+            Command::MarkConversationRead {
                 account: Slot::new(*account),
-                cursor: Slot::new(None),
-                size: Slot::new(HistoryPageSize::default()),
+                place: Slot::new(super::read_place::a_place()),
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -338,14 +406,6 @@ fn history_rows(account: &AccountId) -> Vec<Row> {
             Care::Whole,
         ),
         (
-            "HistoryUsage",
-            Command::HistoryUsage {
-                account: Slot::new(*account),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
             "SetHistoryRetention",
             Command::SetHistoryRetention {
                 retention: Slot::new(None),
@@ -353,32 +413,27 @@ fn history_rows(account: &AccountId) -> Vec<Row> {
             },
             Care::Whole,
         ),
-        (
-            "HistoryRetention",
-            Command::HistoryRetention {
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
     ]
 }
 
-/// The commands of the durable outbox: two store reads and one resend, which is a `Whole` command
+/// The commands of the durable outbox: four store reads and one resend, which is a `Whole` command
 /// because a copy must not stop between the node taking it and its row saying so.
 fn outbox_rows(account: &AccountId, card: &ContactCard) -> Vec<Row> {
     vec![
         (
-            "OutboxState",
-            Command::OutboxState {
-                id: Slot::new(MessageId::from_bytes([7; 16])),
+            "KeepText",
+            Command::KeepText {
+                account: Slot::new(*account),
+                row: Slot::new(HistoryRowId::from_bytes([7; 16])),
                 reply: Reply::channel().0,
             },
             Care::Whole,
         ),
         (
-            "OutboxStates",
-            Command::OutboxStates {
-                ids: Slot::new(vec![MessageId::from_bytes([7; 16])]),
+            "ContactsToSend",
+            Command::ContactsToSend {
+                cursor: Slot::new(None),
+                size: Slot::new(ContactListPageSize::default()),
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -388,7 +443,7 @@ fn outbox_rows(account: &AccountId, card: &ContactCard) -> Vec<Row> {
             Command::ResendQueued {
                 receiver: Slot::new(receiver()),
                 account: Slot::new(*account),
-                card: Slot::new(card.clone()),
+                target: Slot::new(MessagingTarget::from(card)),
                 network: Slot::new(network(b"public")),
                 reply: Reply::channel().0,
             },
@@ -419,6 +474,15 @@ fn state_rows() -> Vec<Row> {
         (
             "StopRecheck",
             Command::StopRecheck {
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "AnswerOwnDeviceChange",
+            Command::AnswerOwnDeviceChange {
+                change: Slot::new(own_device_change_id()),
+                answer: Slot::new(crate::NoticeAnswer::Mine),
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -529,16 +593,8 @@ fn receiver_rows() -> Vec<Row> {
             Care::Whole,
         ),
         (
-            "LastMailboxError",
-            Command::LastMailboxError {
-                receiver: Slot::new(receiver),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "LastIntroError",
-            Command::LastIntroError {
+            "InboxReads",
+            Command::InboxReads {
                 receiver: Slot::new(receiver),
                 reply: Reply::channel().0,
             },
@@ -562,6 +618,7 @@ fn every_command(account: pigeon_crypto::account::AccountId, card: &ContactCard)
     rows.extend(username_rows());
     rows.extend(trust_rows());
     rows.extend(contact_rows(&AccountId::from_crypto(account)));
+    rows.extend(message_request_rows(&AccountId::from_crypto(account)));
     rows.extend(history_rows(&AccountId::from_crypto(account)));
     rows.extend(outbox_rows(&AccountId::from_crypto(account), card));
     rows.extend(state_rows());
@@ -577,7 +634,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 50, "one row per command");
+    assert_eq!(table.len(), 53, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }
@@ -598,6 +655,7 @@ fn only_the_reads_the_rotation_run_and_the_offer_may_be_cut_short() {
         cut,
         [
             "RunDueRotations",
+            "NetworksAtNode",
             "FetchContactProfile",
             "FindUsername",
             "SearchUsernames",
@@ -698,21 +756,37 @@ const STILL_RUNNING: Duration = Duration::from_millis(100);
 enum Reason {
     Shutdown,
     CallerLeft,
+    /// A request to delete the profile with the right password.
+    AllowedDeletion,
 }
 
 /// A held operation (a run of due rotations behind a stalling node never ends by itself) driven
 /// under the signals of the session: `Some(None)` when it was cut short, `None` when it still ran
 /// after the time given.
 async fn drive_a_held_operation(care: Care, reason: Reason) -> Option<Option<()>> {
+    let home = Home::new();
+    let profile = (home.opener())().unwrap();
     let (shared, shutdown, _end) = lifecycle();
-    let mut interrupts = Interrupts {
-        recheck: Recheck::stopped(),
+    let (ask, asked) = deletion::requests();
+    let mut interrupts = Interrupts::new(
         shutdown,
-    };
+        Deletions::new(asked, &profile),
+        no_unsent(&profile),
+    );
     let (mut reply, answer) = Reply::<Duration>::channel();
+    let (deletion_reply, _waiting) = Reply::<()>::channel();
     match reason {
         Reason::Shutdown => shared.request_shutdown(),
         Reason::CallerLeft => drop(answer),
+        Reason::AllowedDeletion => ask
+            .try_send(DeletionRequest::DeleteThisDeviceProfile {
+                password: Slot::new(
+                    GatePassword::new(std::str::from_utf8(PASSWORD).unwrap()).unwrap(),
+                ),
+                reply: deletion_reply,
+            })
+            .ok()
+            .unwrap(),
     }
     timeout(
         &TokioTimer,
@@ -724,9 +798,13 @@ async fn drive_a_held_operation(care: Care, reason: Reason) -> Option<Option<()>
 }
 
 #[tokio::test]
-async fn a_shutdown_or_a_caller_that_left_cuts_a_held_interruptible_command() {
+async fn a_shutdown_an_allowed_deletion_or_a_caller_that_left_cuts_a_held_interruptible_command() {
     within(async {
-        for reason in [Reason::Shutdown, Reason::CallerLeft] {
+        for reason in [
+            Reason::Shutdown,
+            Reason::CallerLeft,
+            Reason::AllowedDeletion,
+        ] {
             assert_eq!(
                 drive_a_held_operation(Care::Interruptible, reason).await,
                 Some(None),
@@ -738,9 +816,13 @@ async fn a_shutdown_or_a_caller_that_left_cuts_a_held_interruptible_command() {
 }
 
 #[tokio::test]
-async fn a_shutdown_or_a_caller_that_left_never_cuts_a_whole_command() {
+async fn a_shutdown_an_allowed_deletion_or_a_caller_that_left_never_cuts_a_whole_command() {
     within(async {
-        for reason in [Reason::Shutdown, Reason::CallerLeft] {
+        for reason in [
+            Reason::Shutdown,
+            Reason::CallerLeft,
+            Reason::AllowedDeletion,
+        ] {
             assert_eq!(
                 drive_a_held_operation(Care::Whole, reason).await,
                 None,

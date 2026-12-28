@@ -64,7 +64,7 @@ fn an_identity_doc_above_the_floor_is_dropped_by_a_full_gate_and_the_floor_stays
 #[test]
 fn a_first_identity_doc_with_a_free_place_is_dropped_by_a_full_gate_and_takes_no_place() {
     let gate = gate_of(LIMIT, QUEUE);
-    let node = Directory::with_gate(open_admission(2, &[SERVED]), gate.clone());
+    let node = Directory::with_gate(open_admission(2, SERVED), gate.clone());
     let alice = node.alice.account_id_bytes();
     let first = node.alice.doc(1, &[SERVED]);
     let saturated = Saturated::of(

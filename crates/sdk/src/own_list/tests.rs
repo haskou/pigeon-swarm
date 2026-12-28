@@ -10,7 +10,7 @@
 //! the tests that need a second round use [`MULTI_ROUND`].
 
 use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
-use crate::test_signing::listing_grant;
+use crate::test_support::signing::listing_grant;
 use std::{sync::Arc, time::Duration};
 
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
@@ -284,8 +284,12 @@ impl Bench {
                 spent,
                 received: &received,
             },
-            Op::RevokeDevice => OwnListOperation::DeviceRevocation(spent, second),
-            Op::RevokeOwn => OwnListOperation::OwnKeyRevocation(spent),
+            Op::RevokeDevice => OwnListOperation::DeviceRevocation {
+                spent,
+                key: second,
+                served: &[],
+            },
+            Op::RevokeOwn => OwnListOperation::OwnKeyRevocation { spent, served: &[] },
             Op::Linking => unreachable!("handled above"),
         };
         let subject = self.fixture.subject();

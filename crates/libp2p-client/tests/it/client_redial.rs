@@ -37,9 +37,14 @@ fn fetch() -> DirectoryRequest {
 async fn connect(address: &str) -> Connection<DirectoryClientCodec> {
     let offer = directory_offer(WireProtocol::Directory.newest()).unwrap();
     // The node is one that the test started: the low-level dial takes the typed admission.
-    Connection::open(address, offer, Admission::Typed)
-        .await
-        .unwrap()
+    Connection::open(
+        address,
+        offer,
+        Admission::Typed,
+        pigeon_libp2p_client::transport::Access::public(),
+    )
+    .await
+    .unwrap()
 }
 
 #[tokio::test]

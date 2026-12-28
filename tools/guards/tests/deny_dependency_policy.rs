@@ -13,6 +13,7 @@
 #[path = "support/policy_without_allow.rs"]
 mod policy_without_allow;
 
+use policy_without_allow::{Scratch, path_dependency, text};
 use serde_json::Value;
 use std::fmt::Write as _;
 use std::fs;
@@ -129,78 +130,6 @@ fn wrapper_rows() -> Vec<(String, Vec<String>)> {
     rows
 }
 
-/// A scratch workspace under the system temp directory, removed on drop.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("td-deny-deps-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        Self(path)
-    }
-
-    /// A library crate `name` at `version`, with `[features]` and `[dependencies]` text and any
-    /// extra tables.
-    fn krate(&self, name: &str, version: &str, body: &str) {
-        let directory = self.0.join(name);
-        fs::create_dir_all(directory.join("src")).expect("create crate directory");
-        fs::write(directory.join("src/lib.rs"), "").expect("write lib.rs");
-        let manifest = format!(
-            "[package]\nname = \"{name}\"\nversion = \"{version}\"\nedition = \"2024\"\nlicense = \"AGPL-3.0-only\"\npublish = false\n\n[workspace]\n\n{body}\n"
-        );
-        fs::write(directory.join("Cargo.toml"), manifest).expect("write Cargo.toml");
-    }
-
-    /// `cargo deny check bans` for crate `name` under `policy` without its closed `[bans] allow` list
-    /// (the stubs of these tests are not in it; `policy_without_allow.rs`).
-    fn check_bans(&self, name: &str, policy: &Path) -> Output {
-        let stripped = policy_without_allow::without_allow(policy);
-        self.deny_bans(name, stripped.path())
-    }
-
-    /// `cargo deny check bans` for crate `name` under exactly `policy`.
-    fn deny_bans(&self, name: &str, policy: &Path) -> Output {
-        let manifest = self.0.join(name).join("Cargo.toml");
-        let lock = Command::new("cargo")
-            .args(["generate-lockfile", "--offline", "--manifest-path"])
-            .arg(&manifest)
-            .output()
-            .expect("run cargo generate-lockfile");
-        assert!(
-            lock.status.success(),
-            "{}",
-            String::from_utf8_lossy(&lock.stderr)
-        );
-        Command::new("cargo")
-            .args(["deny", "--manifest-path"])
-            .arg(&manifest)
-            .arg("--config")
-            .arg(policy)
-            .args(["check", "bans"])
-            .output()
-            .expect("cargo-deny is part of the ./dev image; run this test through ./dev")
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn text(output: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
-}
-
-fn dependency(name: &str) -> String {
-    format!("{name} = {{ path = \"../{name}\" }}")
-}
-
 fn is_banned(report: &str, package: &str) -> bool {
     report.contains(&format!("crate '{package} = 0.0.0' is explicitly banned"))
 }
@@ -276,14 +205,14 @@ fn a_listed_parent_passes_and_any_other_parent_fails_for_every_wrapped_crate() {
                 .checked_sub(1)
                 .map(|below| exact_features(&chain[below]).1)
                 .unwrap_or_default();
-            allowed.krate(
+            allowed.krate_at(
                 name,
                 "0.0.0",
                 &format!("[features]\n{declared}\n[dependencies]\n{below}"),
             );
         }
         let top = chain.last().expect("a chain");
-        allowed.krate(
+        allowed.krate_at(
             "ours",
             "0.0.0",
             &format!("[dependencies]\n{}", exact_features(top).1),
@@ -300,8 +229,8 @@ fn a_listed_parent_passes_and_any_other_parent_fails_for_every_wrapped_crate() {
         for parent in ["somewhere-else", "pigeon-core"] {
             let refused = Scratch::new(&format!("refused-{package}-{parent}"));
             let (declared, enabled) = exact_features(package);
-            refused.krate(package, "0.0.0", &format!("[features]\n{declared}"));
-            refused.krate(parent, "0.0.0", &format!("[dependencies]\n{enabled}"));
+            refused.krate_at(package, "0.0.0", &format!("[features]\n{declared}"));
+            refused.krate_at(parent, "0.0.0", &format!("[dependencies]\n{enabled}"));
             let output = refused.check_bans(parent, &policy_file);
             let report = text(&output);
             assert!(
@@ -360,11 +289,11 @@ fn every_listed_parent_of_a_random_row_passes_and_only_crypto_and_the_key_adapte
         );
         for parent in wrappers {
             let scratch = Scratch::new(&format!("{package}-{parent}"));
-            scratch.krate(package, "0.0.0", "");
-            scratch.krate(
+            scratch.krate_at(package, "0.0.0", "");
+            scratch.krate_at(
                 parent,
                 "0.0.0",
-                &format!("[dependencies]\n{}\n", dependency(package)),
+                &format!("[dependencies]\n{}\n", path_dependency(package)),
             );
             let output = scratch.check_bans(parent, &policy_file);
             assert!(
@@ -422,8 +351,8 @@ fn a_random_libsignal_or_adapter_edge_is_refused_in_every_kind_target_optional_a
             for (name, body) in &planted {
                 let slug = name.replace(' ', "-");
                 let scratch = Scratch::new(&format!("planted-{package}-{member}-{slug}"));
-                scratch.krate(package, "0.0.0", "");
-                scratch.krate(member, "0.0.0", body);
+                scratch.krate_at(package, "0.0.0", "");
+                scratch.krate_at(member, "0.0.0", body);
                 let output = scratch.check_bans(member, &policy_file);
                 let report = text(&output);
                 assert!(
@@ -444,8 +373,8 @@ fn a_random_libsignal_or_adapter_edge_is_refused_in_every_kind_target_optional_a
         for (name, body) in &planted {
             let slug = name.replace(' ', "-");
             let scratch = Scratch::new(&format!("listed-{package}-{slug}"));
-            scratch.krate(package, "0.0.0", "");
-            scratch.krate(parent, "0.0.0", body);
+            scratch.krate_at(package, "0.0.0", "");
+            scratch.krate_at(parent, "0.0.0", body);
             let output = scratch.check_bans(parent, &policy_file);
             assert!(
                 output.status.success(),
@@ -491,11 +420,11 @@ fn narrowing_the_graph_hides_the_edge_so_the_graph_settings_are_pinned() {
         ),
     ];
     for (name, body, policy_text) in cases {
-        let policy_file = narrowed.0.join(format!("{name}.toml"));
+        let policy_file = narrowed.path().join(format!("{name}.toml"));
         fs::write(&policy_file, policy_text).expect("write the narrowed policy");
         let scratch = Scratch::new(&format!("narrowed-{name}"));
-        scratch.krate("getrandom", "0.0.0", "");
-        scratch.krate("pigeon-core", "0.0.0", body);
+        scratch.krate_at("getrandom", "0.0.0", "");
+        scratch.krate_at("pigeon-core", "0.0.0", body);
         let output = scratch.check_bans("pigeon-core", &policy_file);
         assert!(
             output.status.success(),
@@ -592,13 +521,13 @@ fn a_feature_outside_a_row_or_a_missing_one_fails_and_the_exact_set_passes() {
                     .iter()
                     .chain(features.iter().filter(|feature| !allowed.contains(feature))),
             );
-            scratch.krate(&name, &version, &format!("[features]\n{declared}"));
+            scratch.krate_at(&name, &version, &format!("[features]\n{declared}"));
             let enabled = features
                 .iter()
                 .map(|feature| format!("\"{feature}\""))
                 .collect::<Vec<_>>()
                 .join(", ");
-            scratch.krate(
+            scratch.krate_at(
                 parent,
                 "0.0.0",
                 &format!(
@@ -637,7 +566,7 @@ fn planted_policy(scratch: &Scratch, file: &str, rows: &[&str]) -> PathBuf {
         .iter()
         .map(|row| ["    { ", row, " },\n"].concat())
         .collect();
-    let path = scratch.0.join(file);
+    let path = scratch.path().join(file);
     fs::write(
         &path,
         format!(
@@ -655,9 +584,9 @@ const BAR: &str = "name = \"bar\", version = \"=2.0.0\"";
 /// `ours` (a member) depends on `foo` and `bar`; `foo` is locked at `foo_version`.
 fn planted_graph(name: &str, foo_version: &str) -> Scratch {
     let scratch = Scratch::new(name);
-    scratch.krate("foo", foo_version, "");
-    scratch.krate("bar", "2.0.0", "");
-    scratch.krate(
+    scratch.krate_at("foo", foo_version, "");
+    scratch.krate_at("bar", "2.0.0", "");
+    scratch.krate_at(
         "ours",
         "0.0.0",
         "[dependencies]\nfoo = { path = \"../foo\" }\nbar = { path = \"../bar\" }\n",
@@ -746,7 +675,7 @@ fn a_ban_row_still_fires_on_a_package_that_the_closed_allow_list_also_names() {
 /// identity (the positive control).
 fn real_graph_with(edit: impl Fn(&str) -> String) -> Output {
     let scratch = Scratch::new("allow-real");
-    let policy = scratch.0.join("deny.toml");
+    let policy = scratch.path().join("deny.toml");
     let source = fs::read_to_string(root_policy()).expect("read deny.toml");
     fs::write(&policy, edit(&source)).expect("write the edited policy");
     Command::new("cargo")
@@ -938,7 +867,7 @@ fn policy_of_rows(rows: &[(String, Vec<String>)]) -> String {
 /// `cargo deny check -D unused-wrapper bans` over the real lock under exactly `policy`.
 fn real_graph_strict(policy: &str) -> Output {
     let scratch = Scratch::new("strict-real");
-    let path = scratch.0.join("deny.toml");
+    let path = scratch.path().join("deny.toml");
     fs::write(&path, policy).expect("write the policy");
     Command::new("cargo")
         .args(["deny", "--offline", "--locked", "--manifest-path"])

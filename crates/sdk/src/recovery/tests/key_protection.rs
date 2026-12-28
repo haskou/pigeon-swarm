@@ -14,7 +14,7 @@ use crate::profile::test_environment::a_locked_store;
 use crate::{
     new_device_draft::ProfileEnvironment,
     profile::{
-        FirstRunChoice, KeyStoreClass, ProfileError,
+        FirstRunChoice, KeyStoreClass, Profile, ProfileError,
         test_environment::{CountingKeyStore, Script, with_key_store},
     },
     recovery::begin_recovery_in,
@@ -121,4 +121,27 @@ fn a_locked_store_does_not_refuse_a_recovery_whose_environment_carries_the_choic
         "the profile was made on T2"
     );
     assert_eq!(node.connections(), 1, "the profile was made, then the node");
+}
+
+/// A discarded profile takes its item out of the store it was made with, the
+/// choice of its environment (ADR 0008 section 2.13 rule (a)).
+#[test]
+fn a_discarded_profile_removes_its_item_from_the_store_it_was_made_with() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("profile.db");
+    let store = CountingKeyStore::new(Script::present());
+
+    with_key_store(&store, || {
+        let environment = ProfileEnvironment::for_open()
+            .test_cost()
+            .with_real_key_store();
+        let profile =
+            Profile::open_or_create_in(&path, PASSWORD, SEED.as_bytes(), &environment).unwrap();
+        assert_eq!(store.item_names().len(), 1, "the profile has its item");
+
+        crate::recovery::discard::discard_new_profile(profile);
+    });
+
+    assert_eq!(store.item_names(), Vec::<Vec<u8>>::new());
+    assert!(!path.exists(), "the database is gone");
 }

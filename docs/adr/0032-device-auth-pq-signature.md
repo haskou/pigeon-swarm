@@ -54,8 +54,8 @@ answer is a key of the device itself.
    the device's ML-DSA-87 public key under its own label (section 2.2). The entry is under the dual identity signature
    of the list, so the contact, the node and the sibling devices learn the key of a device from the same signed record
    that names its authentication key (section 3).
-3. **Six device proofs carry two signatures** (section 4): the device bundle, CB1, the intro read, the intro confirm,
-   the one-time prekey batch and the history request. Each carries the `XEdDSA` signature of the device authentication
+3. **Seven device proofs carry two signatures** (section 4): the device bundle, CB1, the intro read, the intro confirm,
+   the one-time prekey batch, the history request and the network access proof. Each carries the `XEdDSA` signature of the device authentication
    key and an ML-DSA-87 signature of the device PQ key over the same bytes, with the ML-DSA-87 public key (2 592
    bytes) beside them. A verifier requires both, in a fixed order, and checks the public key against the hash of the
    signer's entry.
@@ -64,7 +64,7 @@ answer is a key of the device itself.
    keeps the proof of the temporary identity (section 4.4): classical under `pigeon.intro-read.v1` until the hybrid
    temporary identity of milestone M2.6b is built.
 5. **The caps follow the limits-file rule** (section 6): the `DeviceEntry` is 86 bytes, a `DeviceList` holds at most
-   640 entries (lowered from 1 024), and the six messages grow by at most 7 243 bytes each.
+   640 entries (lowered from 1 024), and the seven messages grow by at most 7 243 bytes each.
 6. **A first message with its records always uses the 64 KiB bucket or the 256 KiB bucket** (section 6.3). No bucket
    is added and no record is fetched from a node.
 
@@ -75,6 +75,7 @@ answer is a key of the device itself.
 | Intro read | `pigeon.intro-read.v2` | ADR 0021 section 2.7 layout, the domain replaced | the custodian node | M2.6b |
 | Intro confirm | `pigeon.intro-confirm.v2` | ADR 0021 section 2.7 layout, the domain replaced | the custodian node | M2.6b |
 | One-time prekey batch | `pigeon.prekey-batch.v2` | ADR 0014 section 2.6.1 rule 3 layout, the domain replaced | the node on publish | M2.6b |
+| Network access | `pigeon.network-access.v2` | [ADR 0039 section 2.1](0039-account-proof-on-a-private-connection.md#21-the-proof) layout, the domain replaced; `.v1` is built with the classical signature alone | the node of a connection | M2.6b |
 | History request | fixed by the history synchronisation design | not designed yet (section 9.1, row V1) | the node that serves the history | M2.10 |
 
 The `DeviceList` itself keeps its identity-key signatures and moves from `pigeon.device-list.v2` to
@@ -99,7 +100,7 @@ The `DeviceList` itself keeps its identity-key signatures and moves from `pigeon
   `Serialize`; it is read only by the signing function of its module and by the sealing function of section 2.3.
 - **One signer, one verifier.** The signing randomness `rnd` is the one-shot draw of row 21 of ADR 0013 (the same code
   path as `IdentityPqKey::sign`: the build shares the ML-DSA wrapper and does not copy it). A device PQ key signs only
-  the six domains of section 4, given as a closed enumeration, never a free byte string. One function verifies a
+  the seven domains of section 4, given as a closed enumeration, never a free byte string. One function verifies a
   device proof and every carrier calls it (section 4.3); no carrier checks a signature on its own.
 - **Residual of the dependency.** `ml-dsa` 0.1.1 leaves some stack intermediates unwiped (ADR 0012 R8). The device key
   has the same residual as the identity key and no other.
@@ -245,7 +246,7 @@ with it is the served list (ADR 0011 merge list point 4, row D17), so a conflict
 **Stored forms.** Every stored form of a join keeps the hash of each entry, so rule 4 holds across a restart: the
 node's stored join (ADR 0014 section 2.4) takes the hash after `added_at` of each entry under the next format value,
 `0x03`, and a stored join of format `0x02` is then corruption, never read; the contact record (ADR 0011 merge list
-point 5) keeps the hash with each allowed pair and each pinned pair under the next store format, 6, so a pinned key
+point 5) keeps the hash with each allowed pair and each pinned pair under the next store format, 7, so a pinned key
 that a newer list relists under another hash joins to revoked after a restart too; the own observed set keeps it as
 section 3.5 says.
 
@@ -583,7 +584,7 @@ space limit exists yet and none is added here.
   profiles: two profiles have different root keys, so different `HK` and different ξ. Only a cloned profile repeats a
   draw, and a clone shares its device keys, so it lists one entry. An honest owner never signs a list that rule 2
   refuses (the planner check of rule 2).
-- **Key-use separation.** The device PQ key signs the six domains of section 4 only. The identity key never signs a
+- **Key-use separation.** The device PQ key signs the seven domains of section 4 only. The identity key never signs a
   device domain and the device PQ key never signs an identity domain; every domain is prefix-free against all others
   of all keys (registry test `no_two_signing_domains_are_prefix_related`). The identity ML-DSA key is never a device
   PQ key (rule 3).
@@ -601,7 +602,7 @@ space limit exists yet and none is added here.
   | ξ read only by signing and sealing | visibility (`pub(in crate::local_protection)` for the seal read); no seed read exists, so no pinned seed-reader row is added |
   | both signatures required, in order | one verifier function (section 4.3) taking a proof type that cannot be built with one half; a negative test per part |
   | the read proof form follows the queue owner, never the request | the node's intro read path (section 4.4); a negative test per mismatched shape and owner, and the equal-work test of ADR 0021 section 2.14 for both shapes |
-  | the device PQ key signs only device domains | a closed enumeration of the six domains as the signer's argument |
+  | the device PQ key signs only device domains | a closed enumeration of the seven domains as the signer's argument |
   | one hash function, one label | one function; the registry test `the_spec_registry_matches_the_code` holds the string |
 
   This ADR adds no guard, no source scan and no clippy ban: each rule is a type or visibility rule, a compile-fail
@@ -673,7 +674,7 @@ Reasons:
   expects many strangers raises the quota or the intro budget, both validated settings.
 
 **V3, the rotation cost: accepted as it is.** A grant-only message that starts a session is a frame of version `0x02`
-in the 64 KiB bucket (the smallest frame, 19 475 bytes, plus a grant of at most 329 bytes, fits its 62 459 bytes of
+in the 64 KiB bucket (the smallest frame, 19 475 bytes, plus a grant of at most 585 bytes, fits its 62 459 bytes of
 room); on a two-way session it stays 4 KiB. Reasons: a rotation runs only after a revoke of one of the account's own
 devices (ADR 0021 section 2.6.1), an action of the account that no other party can trigger; the 64 KiB messages go
 only to the devices of accepted correspondents that have no send-ready session with the rotating device, at most 127
@@ -688,7 +689,7 @@ The build of milestone M2.6a changes the frame with these answers; the history r
 | Document | Edit |
 |---|---|
 | ADR 0001 section 2.3.1 | new rows: `pigeon.device-pq-key-hash.v1` (28, hash prefix), `pigeon.random.device-pq-key.v1` (30, HKDF info), `pigeon.random.device-pq-key-nonce.v1` (36, HKDF info), `pigeon.store.device-pq-key.v1` (29, AEAD associated data); six new signing domains (`pigeon.device-list.v3`, `pigeon.device-bundle.v2`, `pigeon.prekey-batch.v2`, `pigeon.session-binding.v2`, `pigeon.intro-read.v2`, `pigeon.intro-confirm.v2`) with five old strings marked retired (`pigeon.device-list.v2`, `pigeon.device-bundle.v1`, `pigeon.prekey-batch.v1`, `pigeon.session-binding.v1`, `pigeon.intro-confirm.v1`) and `pigeon.intro-read.v1` kept for the temporary device key of a linking invitation only, until the linking work of milestone M2.6b changes that proof (section 4.4); closest pairs: each new `.v2` or `.v3` differs from its old neighbour at its last byte (bytes 20, 22, 21, 24, 19 and 22, in the order of the list), and `pigeon.device-pq-key-hash.v1` from `pigeon.device-list.v2` at byte 14 |
-| ADR 0011 | the `DeviceList` row of section 2.2 and "Fields and caps" (entry 86 bytes, cap 640, fixed part 9 459, bound 64 499; the `DeviceList` `format` 3, section 3.1); merge list points 1, 3, 5 (the pairs keep the hash, store format 6, section 3.4), 6.2, 6.3 and 6.6 (hash, conflict, counts, the 640-entry cap), 7.1 (the hash among the entry fields) and 7.7 (the node's stored join under format `0x03` and the contact store format 6, section 3.4); "The records in the first message" (frame version 0x02, sizes of section 6.3, the seal-only form of section 4.2); CB1 "What it does not give" (post-quantum authentication) |
+| ADR 0011 | the `DeviceList` row of section 2.2 and "Fields and caps" (entry 86 bytes, cap 640, fixed part 9 459, bound 64 499; the `DeviceList` `format` 3, section 3.1); merge list points 1, 3, 5 (the pairs keep the hash, store format 7, section 3.4), 6.2, 6.3 and 6.6 (hash, conflict, counts, the 640-entry cap), 7.1 (the hash among the entry fields) and 7.7 (the node's stored join under format `0x03` and the contact store format 7, section 3.4); "The records in the first message" (frame version 0x02, sizes of section 6.3, the seal-only form of section 4.2); CB1 "What it does not give" (post-quantum authentication) |
 | ADR 0012 | R3 and R17 closers; section 10.2 rows V5 (`DeviceList` format 3), V6 (the device-key domains and their second signature) and V15 (frame version 2, floor and newest 2), and rows for the key and the hash; section 2.8, the bullets "Device authentication keys stay `XEdDSA`" and "What it does not give"; section 10.6, "Which records" and "Not given", and its sizes |
 | ADR 0013 | rows 41 (ξ, hedged, as row 9) and 42 (the nonce of the sealed device PQ key); row 21 names both PQ keys; the shared context helper covers ten domains; the row numbers are reserved in the inventory of [ADR 0013 section 3.3](0013-randomness.md#33-inventory-every-random-value-with-a-security-role) |
 | ADR 0014 | section 2.6.1 (bundle fields, domains, the batch), section 2.8.1 (the caps of section 6.1; per account below 2 MiB), section 2.4 (the stored join keeps the hash per entry under format `0x03`; a list that carries a held key under another hash is `CONFLICT` and teaches the revocation, section 3.4; the 640-entry cap of the join and of its stale step) |
@@ -707,7 +708,7 @@ R3). The entry cap changes with the first of them, so a list of the new layout n
 
 ## Consequences
 
-- **A client** draws and seals one more key per device, signs each of six messages twice (177 us more per signature)
+- **A client** draws and seals one more key per device, signs each of seven messages twice (177 us more per signature)
   and keeps the PQ public key of every device it sends a first message from (inside the frame only). A first message
   is at least 64 KiB: a conversation start costs four times the bytes it did, once per session. Linking carries 32
   bytes more in the reply (section 9.2). A device that loses its sealed PQ key record is a lost device: it is replaced
@@ -715,7 +716,7 @@ R3). The entry cap changes with the first of them, so a list of the new layout n
 - **A node** verifies one more signature on every bundle, batch, intro read and intro confirm (31 us on top of 18 us),
   keeps 32 bytes more per join entry and up to 1.76 MiB per account instead of under 1 MiB, and serves a bundle of up
   to 9 336 bytes. An intro queue holds fewer first messages (V2).
-- **The protocol** gets one more required field in each of six messages and one in the list; every old fixture and
+- **The protocol** gets one more required field in each of seven messages and one in the list; every old fixture and
   vector is regenerated; nothing reads an old form.
 - **A contact or a custodian** learns nothing new from a signature: the public key travels with it and is already
   bound to the account and the device id.

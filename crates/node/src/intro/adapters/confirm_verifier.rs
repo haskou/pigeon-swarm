@@ -5,7 +5,8 @@ use pigeon_crypto::device_auth::{DeviceAuthPublicKey, DeviceAuthSignature};
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
-        IntroBlobNames, IntroQueueKey, limits::SIGNATURE_BYTES, linking_confirm_signed_bytes,
+        IntroBlobNames, IntroQueueKey, LINKING_CONFIRM_DOMAIN, limits::SIGNATURE_BYTES,
+        node_bound_confirm_fields,
     },
 };
 
@@ -20,7 +21,7 @@ use crate::intro::ports::LinkingConfirmVerifier;
 ///
 /// for **this node's** peer id: a proof made for another node, queue, nonce or
 /// list of names fails. The bytes are rebuilt from the values the node holds
-/// (`pigeon_proto::mailbox_v1::linking_confirm_signed_bytes`), never parsed
+/// (`pigeon_proto::mailbox_v1::node_bound_confirm_fields`), never parsed
 /// from the request, and the names are canonical by type, so one confirm has
 /// one encoding. The signature is checked by `pigeon-crypto`, which refuses a
 /// scalar `s >= L`, so one confirm has one valid signature encoding as well.
@@ -48,12 +49,11 @@ impl LinkingConfirmVerifier for CryptoLinkingConfirmVerifier {
         names: &IntroBlobNames,
         proof: &[u8; SIGNATURE_BYTES],
     ) -> bool {
-        let Ok(signed) = linking_confirm_signed_bytes(&self.node_peer_id, queue, nonce, names)
-        else {
+        let Ok(fields) = node_bound_confirm_fields(&self.node_peer_id, queue, nonce, names) else {
             return false;
         };
         DeviceAuthSignature::from_bytes(proof)
-            .and_then(|signature| key.verify(&signed, &signature))
+            .and_then(|signature| key.verify(LINKING_CONFIRM_DOMAIN, &fields, &signature))
             .is_ok()
     }
 }

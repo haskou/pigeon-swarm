@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Whether `zbus` 6.2.1 completes its handshake on the SASL answers the fake bus injected at step 0.
+//! Whether `zbus` 6.9.0 completes its handshake on the SASL answers the fake bus injected at step 0.
 //! Only then is the rest of the bytes the start of its message stream, whose first frame it takes as
 //! the answer to `Hello`; otherwise the client never reads a frame, and no frame may be paired with a
 //! call (O4 must not take an `Absent` proof from it).
 //!
-//! The rules mirror the `zbus` 6.2.1 source exactly; the parity check pins that version, and a version
+//! The rules mirror the `zbus` 6.9.0 source exactly; the parity check pins that version, and a version
 //! bump is a review of this module:
 //! - `connection/handshake/common.rs`, `read_commands`: a line ends at the first line feed, the byte
-//!   before it must be a carriage return (a line feed first is the F1 panic site, a refusal here), and
-//!   each line is UTF-8;
+//!   before it must be a carriage return (so a line feed first is refused), and each line is UTF-8;
 //! - `connection/handshake/command.rs`, `FromStr for Command`: the words of a line split at ASCII
 //!   whitespace; `OK` needs a GUID word (`Guid::from_str`, `uuid::Uuid::try_parse`) and ignores further
 //!   words; `AGREE_UNIX_FD`; `ERROR` with any text;
@@ -27,7 +26,7 @@ pub enum SaslReading {
         /// The offset of the first byte after the last answer `zbus` reads.
         stream_start: usize,
     },
-    /// The handshake fails (or panics at F1): the client reads no frame.
+    /// The handshake fails: the client reads no frame.
     Refused,
 }
 
@@ -61,7 +60,7 @@ fn answer_of(line: &str) -> Answer<'_> {
 fn next_line(bytes: &[u8], start: usize) -> Option<(&str, usize)> {
     let rest = bytes.get(start..)?;
     let line_feed = rest.iter().position(|byte| *byte == b'\n')?;
-    // `recv_buffer[lf_index - 1]`: a line feed first panics (F1), a refusal of the handshake.
+    // A line feed first has no byte before it: `zbus` refuses the handshake.
     let before = line_feed.checked_sub(1)?;
     if rest.get(before) != Some(&b'\r') {
         return None;

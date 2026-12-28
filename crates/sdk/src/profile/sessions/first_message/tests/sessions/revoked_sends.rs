@@ -9,7 +9,6 @@
 //! ([`OtherHandle`]); the gaps are the hook between seal and commit and a node
 //! that answers a bundle request only after the other handle has written.
 
-use crate::identifiers::DeviceId as SdkDeviceId;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -28,6 +27,7 @@ use super::{
 };
 use crate::profile::sessions::first_message::tests::sessions::is_device_not_active;
 use crate::{
+    ContactDeviceChangeKind,
     error::RecordCause,
     faulty::{FaultPlan, Faulty, Op, Rule},
     profile::sessions::device_send::test_hook,
@@ -624,28 +624,27 @@ async fn a_fork_that_teaches_is_stored_and_the_send_fails_closed_with_no_bundle(
     assert_eq!(alice.session_row_count(), 0);
 }
 
+/// The bytes of Bob's identity doc of `version`, signed again: every signature has other bytes.
+fn signed_doc(bob: &Party, version: u64) -> Vec<u8> {
+    let identity = bob.account.identity().unwrap();
+    let identity_pq = bob.account.identity_pq().unwrap();
+    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+    let networks = network_ids(&[b"public".to_vec()]).unwrap();
+    signer.identity_doc(version, networks, None).unwrap()
+}
+
 #[tokio::test]
 async fn a_refused_identity_doc_does_not_stop_its_list_on_a_send() {
     let alice = party("alice", 3).await;
     let mut bob = party("bob", 3).await;
-    // Alice holds version 2 of Bob's identity doc and his version 3 list.
-    let identity = bob.account.identity().unwrap();
-    let identity_pq = bob.account.identity_pq().unwrap();
-    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    let doc_two = signer
-        .identity_doc(
-            FIRST_VERSION + 1,
-            network_ids(&[b"public".to_vec()]).unwrap(),
-            None,
-        )
-        .unwrap();
+    // Alice holds another document of the version that the node serves, and a list of version 3.
+    let fork = signed_doc(&bob, FIRST_VERSION);
     let held_list = alices_list(&bob, FIRST_VERSION + 2, &alices_devices(&bob));
     alice
         .profile
-        .accept_contact_crypto(&bob.account_id(), &doc_two, &held_list)
+        .accept_contact_crypto(&bob.account_id(), &fork, &held_list)
         .unwrap();
-    // The node serves the older doc of version 1 with a newer list that revokes
-    // the key.
+    // The node serves its document with a newer list that revokes the key.
     let newer = revoking_list(&bob, FIRST_VERSION + 3);
     serve_list(&mut bob, newer.clone()).await;
 
@@ -654,12 +653,9 @@ async fn a_refused_identity_doc_does_not_stop_its_list_on_a_send() {
     assert!(
         matches!(
             refused,
-            Err(SdkError::PeerRecord(RecordCause(
-                pigeon_crypto::error::RecordError::NotNewer {
-                    received: 1,
-                    known: 2
-                }
-            )))
+            Err(SdkError::PeerEquivocation {
+                kind: crate::identifiers::RecordKind::IdentityDoc
+            })
         ),
         "{refused:?}"
     );
@@ -669,6 +665,27 @@ async fn a_refused_identity_doc_does_not_stop_its_list_on_a_send() {
         "the list was stored first"
     );
     assert_eq!(stored_list(&alice, &bob), newer);
+}
+
+/// The node of a private network can hold an older document than the one Alice knows from another
+/// network: the first message goes out all the same.
+#[tokio::test]
+async fn a_first_send_goes_out_when_the_node_serves_an_older_identity_doc() {
+    let alice = party("alice", 3).await;
+    let mut bob = party("bob", 3).await;
+    let newer = signed_doc(&bob, FIRST_VERSION + 1);
+    let list = alices_list(&bob, FIRST_VERSION + 2, &alices_devices(&bob));
+    alice
+        .profile
+        .accept_contact_crypto(&bob.account_id(), &newer, &list)
+        .unwrap();
+    serve_list(&mut bob, list).await;
+
+    send(&alice, &mut bob, b"first").await.unwrap();
+
+    let contact = alice.profile.contact_crypto(&bob.account_id());
+    let contact = contact.unwrap().unwrap();
+    assert_eq!(contact.identity_doc_bytes(), newer, "the newer one stays");
 }
 
 /// Case D1 of the notice of a removed contact device: the revocation
@@ -689,11 +706,13 @@ async fn a_learned_revocation_of_another_device_leaves_the_send_to_this_device_w
     learn(&alice, &bob, &list).unwrap();
     let second = send(&alice, &mut bob, b"second").await;
 
-    let notices = alice.profile.pending_contact_device_notices().unwrap();
-    assert_eq!(notices.len(), 1);
-    assert_eq!(notices[0].account_id().to_crypto(), bob.account_id());
-    assert_eq!(notices[0].device_id(), SdkDeviceId::from_crypto(removed_id));
-    assert_eq!(notices[0].key().serialize(), removed_key.serialize());
+    let changes = alice
+        .profile
+        .contact_device_changes(crate::identifiers::AccountId::from_crypto(bob.account_id()))
+        .unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].kind(), ContactDeviceChangeKind::Removed);
+    assert_eq!(changes[0].count(), 1);
     let second = second.unwrap();
     assert_eq!(open(&bob, &first).unwrap().as_slice(), b"first");
     assert_eq!(open(&bob, &second).unwrap().as_slice(), b"second");

@@ -33,6 +33,12 @@ impl Contact {
     /// A new account created and published at `address` the way F01 does,
     /// then reopened with its password alone, with a mailbox in `public`.
     pub async fn published_at(address: &str) -> Self {
+        Self::published_in(address, &[NETWORK]).await
+    }
+
+    /// As [`Contact::published_at`], with a document that lists `networks`: the records go to the
+    /// public network of the node.
+    pub async fn published_in(address: &str, networks: &[&[u8]]) -> Self {
         let (confirmed, seed) = confirm_new_identity();
         let account =
             Account::from_seed_bytes(seed.canonical.as_bytes(), RegistrationId::generate())
@@ -48,7 +54,7 @@ impl Contact {
                 &super::connector(),
                 &PublishRequest {
                     node_address: address.to_owned(),
-                    networks: vec![NETWORK.to_vec()],
+                    networks: networks.iter().map(|id| id.to_vec()).collect(),
                     one_time_prekeys: 3,
                 },
                 &SystemClock,

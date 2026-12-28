@@ -18,6 +18,7 @@ use super::extensions::RecordExtras;
 use super::fields::IdentityDoc;
 use super::profile_fields::{ImageFormat, ImageReference, Profile, Thumbnail};
 use super::{DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN, PROFILE_DOMAIN};
+use crate::signing_domain::{Identity, SigningDomain};
 
 /// Device state byte of a listed (not revoked) key.
 pub(super) const STATE_LISTED: u8 = 0x01;
@@ -124,7 +125,8 @@ pub(super) const fn image_format_byte(format: ImageFormat) -> u8 {
     }
 }
 
-fn header(domain: &[u8], account_id: &[u8; 32], version: u64) -> Vec<u8> {
+fn header(domain: SigningDomain<Identity>, account_id: &[u8; 32], version: u64) -> Vec<u8> {
+    let domain = domain.as_bytes();
     let mut message = Vec::with_capacity(domain.len() + account_id.len() + 8);
     message.extend_from_slice(domain);
     message.extend_from_slice(account_id);

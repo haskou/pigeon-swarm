@@ -21,9 +21,13 @@ async fn a_contact_the_handle_added_is_deleted_and_is_unknown_afterwards() {
         let bob = bob();
         let entry = found_bob(&scene, &bob).await;
         let id = AccountId::from_crypto(bob.account_id());
-        within(scene.handle.add_contact_from_entry(&entry, &roles()))
-            .await
-            .unwrap();
+        within(
+            scene
+                .handle
+                .add_contact_from_entry(&crate::NetworkId::public(), &entry, &roles()),
+        )
+        .await
+        .unwrap();
         assert!(
             within(scene.handle.contact_safety_number(&id))
                 .await

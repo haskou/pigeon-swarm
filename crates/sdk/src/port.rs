@@ -15,7 +15,7 @@
 //! connection takes a [`ViaClient`] that only [`DirectoryClient`](crate::directory::DirectoryClient)
 //! makes, so no request reaches a node past the typed calls (ADR 0027 section 2.2).
 
-use std::future::Future;
+use std::{future::Future, time::Duration};
 
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
@@ -35,17 +35,29 @@ use pigeon_proto::{
     mailbox_v1::{IntroBlobNames, IntroTicket, LinkingBundleBytes, MailboxBlobDigests},
 };
 
-use crate::error::{IntroSendError, TransportError};
+use crate::{
+    error::{IntroSendError, TransportError},
+    identifiers::NetworkId,
+};
 
+mod access_list;
 mod node_probe;
 mod notify_wait;
 mod own_intro_queue;
 
-pub use crate::profile::capability::IntroSigner;
+pub use crate::profile::capability::{AccessSigner, IntroSigner, NetworkEntry};
 pub use crate::{directory::ViaClient, linking::PreActivationPermit, mailbox_vault::SendPermit};
+pub use access_list::AccessList;
 pub use node_probe::{NodeProbe, ProbedNode};
 pub use notify_wait::{NoticeEvent, NotifyError};
 pub use own_intro_queue::OwnIntroQueue;
+
+/// How long one read of the own mailbox or of the own intro queue is worth waiting for, counted
+/// from the sending of its first request: 60 s, twice the limit of one request, because a read is
+/// two (ADR 0021 section 2.14, "The client connection"). The connection ends an older read as timed
+/// out, also when a request of it was sent again after a lost connection, and the receiver neither
+/// waits for one nor goes on with a round that has an older outcome.
+pub const READ_LIMIT: Duration = Duration::from_secs(60);
 
 /// What [`OutboundNode::put`] takes: the [`SendPermit`] of a device of the
 /// account, or the [`PreActivationPermit`] of a new device that puts its
@@ -94,10 +106,10 @@ pub trait OwnMailboxNode: Send {
     /// goes only to the node that issued it, and this is the one value that says which node
     /// answers (ADR 0021 section 2.3.1).
     ///
-    /// The provided answer is `None`: a connection that cannot name its node never gets a token.
-    fn node_peer_id(&self) -> Option<Vec<u8>> {
-        None
-    }
+    /// `None` for a connection that cannot name its node: it never gets a token, and no mailbox is
+    /// registered on it, because the record of the accepted version is kept by this id (ADR 0021
+    /// section 2.3).
+    fn node_peer_id(&self) -> Option<Vec<u8>>;
 
     /// As [`OwnMailboxNode::register`], with `token` in the request: the admission token of an
     /// invitation, sent only to the node that issued it (ADR 0021 sections 2.3.1 and 2.13.1).
@@ -122,6 +134,25 @@ pub trait OwnMailboxNode: Send {
         mailbox_key: &MailboxKey,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + MaybeSend;
 
+    /// As [`OwnMailboxNode::fetch`], but it goes on with the read of the same mailbox that an
+    /// earlier call left out, if one did: a call that was dropped while the node was asked leaves
+    /// its read with the connection. The answer may then be older than this call, but not older
+    /// than the first call of that read. With no such read it asks anew.
+    ///
+    /// [`OwnMailboxNode::fetch`] always asks anew and drops a read that was left out, so its answer
+    /// is never older than the call. The provided answer is that call: a connection that keeps no
+    /// read is slow on a slow line and never wrong.
+    ///
+    /// # Errors
+    /// As [`OwnMailboxNode::fetch`]; [`TransportError::TimedOut`] when a request of the read, or
+    /// the read ([`READ_LIMIT`]), is over its time, however many calls waited for it.
+    fn fetch_on(
+        &mut self,
+        mailbox_key: &MailboxKey,
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + MaybeSend {
+        self.fetch(mailbox_key)
+    }
+
     /// Confirms that the blobs with `digests` were processed, so the node deletes them
     /// (`ConfirmMailbox`, ADR 0021 sections 2.8 and 2.11). The mailbox key signs its own mailbox
     /// id, `confirm_ts_ms` (the reader's clock, milliseconds since the Unix epoch) and `digests`;
@@ -129,6 +160,10 @@ pub trait OwnMailboxNode: Send {
     /// one. A digest the node no longer holds is not an error; a `confirm_ts_ms` more than the
     /// replay window ahead of the node's clock is [`TransportError::TimestampRefused`] with the
     /// node's time.
+    ///
+    /// A connection that holds its reads ([`OwnMailboxNode::fetch_on`]) holds this request too: a
+    /// call for the same mailbox and digests goes on with the one that a dropped call left out,
+    /// whatever time each of them names. A refusal ends it.
     fn confirm(
         &mut self,
         mailbox_key: &MailboxKey,
@@ -187,23 +222,32 @@ pub trait OutboundNode: Send {
 /// Opens connections to nodes by address, one class at a time. Every call opens
 /// a connection of its own with a fresh peer id (ADR 0018 option A): a class U
 /// connection and a class N connection never share one.
+///
+/// Every connection names its network, and there is no way from a private network to the public one:
+/// a connection whose network the node did not open is an error, and nothing else is sent on it
+/// (ADR 0038 section 2.1). A connection of class N to a private network proves the account before its
+/// first request, once the handshake proved the node of the address (ADR 0039 section 2.1). One of
+/// class U never proves it: nothing on it names an account.
 pub trait NodeConnector: Send + Sync {
     /// The class U connection type this connector opens.
     type Own: OwnMailboxNode;
     /// The class N connection type this connector opens.
     type Outbound: OutboundNode + IntroNode;
 
-    /// Connects to the node at `address` for the device's own mailboxes (the
+    /// Connects to the node at `address` for the device's own mailbox in `network` (the
     /// form of the address is the connector's own; for the libp2p adapter it is
     /// a multiaddr ending in `/p2p/<peer-id>`).
     fn connect_own(
         &self,
+        network: &NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<Self::Own, TransportError>> + MaybeSend;
 
-    /// Connects to the node at `address` to write into another party's mailbox.
+    /// Connects to the node at `address` in the network of `entry` to write into another party's
+    /// mailbox or intro queue, or to read the own intro queue.
     fn connect_outbound(
         &self,
+        entry: NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + MaybeSend;
 }
@@ -305,6 +349,13 @@ pub trait LinkingNode: Send {
 /// 30 seconds (ADR 0021 section 2.7), so the reservation and the put run back to back on one
 /// connection. Every refusal of a reservation costs the node the same work (ADR 0021 section 2.14).
 pub trait IntroNode: Send {
+    /// Whether this connection is over for good: it proved the account and was lost. Every later
+    /// request on it fails, and the holder opens another one, with a proof of its own. The provided
+    /// answer is that of a connection that dials again by itself.
+    fn is_spent(&self) -> bool {
+        false
+    }
+
     /// Leaves `blob` in the intro queue of `device`: takes a ticket and spends it on one put, both
     /// on this connection. The ticket is not in the signature on purpose: it belongs to one blob
     /// and lives only inside this call, so no caller can keep one, spend it twice or put on another
@@ -324,6 +375,25 @@ pub trait IntroNode: Send {
         blob: Vec<u8>,
         permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<(), IntroSendError>> + MaybeSend;
+
+    /// As [`IntroNode::send_intro`], but a call that is dropped leaves its ticket or its put out,
+    /// and the next call for the same device and the same blob goes on with it: the node gets one
+    /// blob however often the caller stops waiting. It takes a new ticket only when the ticket is
+    /// too old or the connection it was given on is gone.
+    ///
+    /// It shares one place of the connection with [`IntroNode::confirm_own_intro`]: each replaces
+    /// what the other left out, so a caller finishes the one before it begins the other.
+    ///
+    /// # Errors
+    /// As [`IntroNode::send_intro`].
+    fn send_intro_on(
+        &mut self,
+        device: &RemoteDevice,
+        blob: Vec<u8>,
+        permit: SendPermit<'_>,
+    ) -> impl Future<Output = Result<(), IntroSendError>> + MaybeSend {
+        self.send_intro(device, blob, permit)
+    }
 
     /// Reads the intro queue of the own device with an "intro read" challenge signed by the device
     /// key over this node and that nonce. Reading removes nothing (the confirm is another request).
@@ -345,11 +415,28 @@ pub trait IntroNode: Send {
         signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + MaybeSend;
 
+    /// As [`IntroNode::read_own_intro`], but it goes on with the read of the own queue that an
+    /// earlier call left out, as [`OwnMailboxNode::fetch_on`] does for the own mailbox. `signer` is
+    /// spent also when the read needs no proof any more.
+    ///
+    /// # Errors
+    /// As [`IntroNode::read_own_intro`] and [`OwnMailboxNode::fetch_on`].
+    fn read_own_intro_on(
+        &mut self,
+        own: &OwnIntroQueue,
+        signer: IntroSigner<'_>,
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + MaybeSend {
+        self.read_own_intro(own, signer)
+    }
+
     /// Confirms that the blobs named by `names` of the own intro queue were processed, so the node
     /// deletes them and gives their share back (`ConfirmIntro`, ADR 0021 section 2.7): the names
     /// are signed with the device key over this node and a fresh "intro read" nonce. A name the
     /// queue no longer holds is not an error. `signer` is spent by this one confirm; the profile
     /// hands it out only to a device that is not removed (ADR 0027 section 2.4).
+    ///
+    /// A call with the same names as one that was dropped may go on with it: the confirm is the
+    /// same statement, and the node applies it once or twice with one result.
     ///
     /// # Errors
     /// [`TransportError::Rejected`] with `DENIED` when the node refuses the proof, does not serve
@@ -390,11 +477,13 @@ pub trait LinkingConnector: Send + Sync {
     type Node: LinkingNode;
 
     /// Connects to the node at `address`, a multiaddr ending in
-    /// `/p2p/<peer-id>`. The connection must be authenticated as that peer;
+    /// `/p2p/<peer-id>`, in `network`, and proves no account: a new device has none, and a node
+    /// serves the linking requests in the public network only (ADR 0038 section 2.2). The connection must be authenticated as that peer;
     /// a node that proves another peer id is an error (ADR 0025 section 2.7,
     /// E2).
     fn connect_linking(
         &self,
+        network: &NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend;
 }
@@ -415,6 +504,35 @@ pub trait DirectoryNode: Send {
         request: DirectoryRequest,
         via: &ViaClient,
     ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + MaybeSend;
+
+    /// As [`DirectoryNode::request`], but a call that is dropped leaves its request out, and the
+    /// next call with an equal request goes on with it. A call with another request replaces the
+    /// one that is out. For a caller that waits in short windows, on a line where no answer comes
+    /// in one.
+    ///
+    /// The limit of a request counts from its sending. A `FetchRecord` whose connection was lost
+    /// before the answer is asked anew, once. Any other request returns the error: the node may
+    /// have done what it asks, and only the caller can send it again as a second sending. An answer
+    /// waits until it is taken: only the caller knows how old an answer it can use
+    /// ([`DirectoryNode::forget_request`]).
+    ///
+    /// The provided body asks anew at every call. A connection with a real line overrides it.
+    fn request_on(
+        &mut self,
+        request: DirectoryRequest,
+        via: &ViaClient,
+    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + MaybeSend {
+        self.request(request, via)
+    }
+
+    /// Whether this connection is over for good, as [`IntroNode::is_spent`].
+    fn is_spent(&self) -> bool {
+        false
+    }
+
+    /// Forgets the request that a dropped [`DirectoryNode::request_on`] left out: the next call
+    /// asks anew. Nothing for a connection that leaves none out.
+    fn forget_request(&mut self) {}
 }
 
 /// Opens connections to the directory of nodes by address.
@@ -423,12 +541,29 @@ pub trait DirectoryConnector: Send + Sync {
     type Node: DirectoryNode;
 
     /// Connects to the directory of the node at `address` (for the libp2p
-    /// client a multiaddr ending in `/p2p/<peer-id>`).
+    /// client a multiaddr ending in `/p2p/<peer-id>`) in the network of `entry`, a connection of
+    /// class N as [`NodeConnector::connect_outbound`].
     fn connect_directory(
         &self,
+        entry: NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend;
+
+    /// Proves the account of `signer` to the node at `address`, on a connection of its own in the
+    /// network that `signer` names, and returns the networks of the node that the account is in
+    /// (ADR 0039 section 2.1). The connection carries nothing else and closes with the answer.
+    ///
+    /// A connector that has no way to ask refuses: nothing is dialled.
+    fn networks_of_account(
+        &self,
+        _signer: AccessSigner<'_>,
+        _address: &str,
+    ) -> impl Future<Output = Result<AccessList, TransportError>> + MaybeSend {
+        std::future::ready(Err(TransportError::build(AccessListUnsupported)))
+    }
 }
 
-#[cfg(test)]
-mod tests;
+/// Why a connector refused to ask a node for the networks of the account: it has no way to.
+#[derive(Debug, thiserror::Error)]
+#[error("this connector cannot ask a node for the networks of an account")]
+struct AccessListUnsupported;

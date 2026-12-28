@@ -16,8 +16,9 @@ use super::handle_limits::{
 };
 use super::limits::{
     ENVELOPE_FRAMING_BYTES, MAX_DEVICE_BUNDLE_BYTES, MAX_DIRECTORY_MESSAGE_BYTES,
-    MAX_FETCH_BUNDLE_RESPONSE_BYTES, MAX_FETCH_REQUEST_BYTES, MAX_PUBLISH_PREKEYS_REQUEST_BYTES,
-    MAX_SMALL_RESPONSE_BYTES,
+    MAX_FETCH_BUNDLE_RESPONSE_BYTES, MAX_FETCH_REQUEST_BYTES, MAX_OPEN_NETWORK_REQUEST_BYTES,
+    MAX_PROVE_ACCESS_REQUEST_BYTES, MAX_PROVE_ACCESS_RESPONSE_BYTES,
+    MAX_PUBLISH_PREKEYS_REQUEST_BYTES, MAX_SMALL_RESPONSE_BYTES,
 };
 
 /// A request: `DirectoryRequest.publish_record` (field 1).
@@ -39,6 +40,10 @@ const TAG_PUBLISH_HANDLE: u8 = 0x32;
 const TAG_LOOKUP_HANDLE: u8 = 0x3a;
 /// A request: `search_handles` (field 8).
 const TAG_SEARCH_HANDLES: u8 = 0x42;
+/// A request and its response: `open_network` (field 9 of both).
+pub(super) const TAG_OPEN_NETWORK: u8 = 0x4a;
+/// A request and its response: `prove_access` (field 10 of both).
+const TAG_PROVE_ACCESS: u8 = 0x52;
 /// A response: `error` (field 6).
 const TAG_ERROR: u8 = 0x32;
 /// A response: `fetch_handles` (field 7).
@@ -61,6 +66,8 @@ pub const fn request_cap(first_byte: u8) -> Result<usize, DirectoryWireError> {
         TAG_LOOKUP_HANDLE | TAG_SEARCH_HANDLES => {
             Ok(MAX_HANDLE_READ_REQUEST_BYTES + ENVELOPE_FRAMING_BYTES)
         }
+        TAG_OPEN_NETWORK => Ok(MAX_OPEN_NETWORK_REQUEST_BYTES),
+        TAG_PROVE_ACCESS => Ok(MAX_PROVE_ACCESS_REQUEST_BYTES),
         _ => Err(DirectoryWireError::UnknownBody),
     }
 }
@@ -75,9 +82,11 @@ pub const fn response_cap(first_byte: u8) -> Result<usize, DirectoryWireError> {
         | TAG_PUBLISH_BUNDLE
         | TAG_PUBLISH_PREKEYS
         | TAG_PUBLISH_HANDLE_RESPONSE
+        | TAG_OPEN_NETWORK
         | TAG_ERROR => Ok(MAX_SMALL_RESPONSE_BYTES),
         TAG_FETCH_RECORD => Ok(MAX_DIRECTORY_MESSAGE_BYTES),
         TAG_FETCH_BUNDLE => Ok(MAX_FETCH_BUNDLE_RESPONSE_BYTES),
+        TAG_PROVE_ACCESS => Ok(MAX_PROVE_ACCESS_RESPONSE_BYTES),
         TAG_FETCH_HANDLES => Ok(MAX_FETCH_HANDLES_RESPONSE_BYTES + ENVELOPE_FRAMING_BYTES),
         _ => Err(DirectoryWireError::UnknownBody),
     }

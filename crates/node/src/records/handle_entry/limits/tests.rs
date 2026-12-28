@@ -143,7 +143,7 @@ fn the_default_reserved_list_holds_the_seven_names_of_the_design() {
 
 #[test]
 fn the_default_configuration_refuses_each_reserved_name_at_step_four() {
-    use pigeon_crypto::handle::index_key::{HandleIndexKey, HandleSuffix};
+    use pigeon_crypto::handle::index_key::{HandleIndexKey, HandleSuffix, IndexKind};
     use pigeon_crypto::identity_records::handle_entry::{
         HandleEntryContext, HandleEntryDraft, HandleEntryError, PendingHandleEntry,
     };
@@ -160,6 +160,7 @@ fn the_default_configuration_refuses_each_reserved_name_at_step_four() {
             .signer()
             .handle_entry(&HandleEntryDraft {
                 kind: HandleKind::Entry,
+                index: IndexKind::FullHandle,
                 name: &name,
                 network_id: &network,
                 version: 1,

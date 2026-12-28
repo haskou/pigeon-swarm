@@ -3,7 +3,6 @@
 //! 2.6, its required tests): the initiator rules I1 to I4, the
 //! `SessionBinding` type and the frozen vector.
 
-use pigeon_proto::session_binding::session_binding_signed_bytes;
 use serde_json::Value;
 
 use super::*;
@@ -84,7 +83,7 @@ fn the_session_binding_bytes_and_signature_match_the_frozen_vector() {
     for case in positive {
         let (initiator, responder) = (&case["initiator"], &case["responder"]);
         let initiator_key_bytes: [u8; 33] = fixed(&initiator["device_key"]);
-        let rebuilt = session_binding_signed_bytes(&SessionBindingFields {
+        let rebuilt = session_binding_signed_fields(&SessionBindingFields {
             initiator_account_id: &fixed(&initiator["account_id"]),
             initiator_device_id: device_id_of(initiator),
             initiator_device_key: &initiator_key_bytes,
@@ -95,7 +94,7 @@ fn the_session_binding_bytes_and_signature_match_the_frozen_vector() {
         })
         .unwrap();
         assert_eq!(
-            rebuilt.to_vec(),
+            [SESSION_BINDING_DOMAIN.as_bytes(), &rebuilt].concat(),
             from_hex(case["signed_bytes"].as_str().unwrap()),
             "{case}"
         );
@@ -124,16 +123,21 @@ fn every_negative_vector_is_refused_and_libsignal_alone_accepts_only_the_added_g
         let message = from_hex(case["message"].as_str().unwrap());
         let signature_bytes: [u8; 64] = fixed(&case["signature"]);
         let signature = DeviceAuthSignature::from_bytes(&signature_bytes).unwrap();
-        let key = DeviceAuthPublicKey::from_serialized(&from_hex(
-            case["verifying_key"].as_str().unwrap(),
-        ))
-        .unwrap();
-        assert_eq!(
-            key.verify(&message, &signature),
-            Err(CryptoError::InvalidSignature),
-            "{}",
-            case["id"]
-        );
+        let key_bytes = from_hex(case["verifying_key"].as_str().unwrap());
+        let key = DeviceAuthPublicKey::from_serialized(&key_bytes).unwrap();
+        if let Some(fields) = message.strip_prefix(SESSION_BINDING_DOMAIN.as_bytes()) {
+            assert_eq!(
+                key.verify(SESSION_BINDING_DOMAIN, fields, &signature),
+                Err(CryptoError::InvalidSignature),
+                "{}",
+                case["id"]
+            );
+        } else {
+            // No signing domain has these bytes, so only the curve check takes them.
+            assert_eq!(case["id"], "other-domain-version");
+            let curve_key = CurvePublicKey::from_serialized(&key_bytes).unwrap();
+            assert!(!curve_key.verify_xeddsa(&message, &signature_bytes));
+        }
         // The planted-bug control: the raw libsignal check, without the `s < L`
         // rule, accepts exactly the signature with the group order added.
         let raw = pigeon_keys::test_support::libsignal_accepts(
@@ -399,7 +403,7 @@ fn a_base_key_in_a_second_encoding_is_refused() {
     let bob_account = PartyId::Account(*bob.contact.account_id());
     let bob_key = *bob.contact.key();
     let sign_over = |base_key: &[u8; 33]| {
-        let bytes = statement(&Parties {
+        let fields = statement(&Parties {
             initiator_account: alice.contact.account_id(),
             initiator_device: alice.device_id,
             initiator_key: &alice_key,
@@ -409,7 +413,8 @@ fn a_base_key_in_a_second_encoding_is_refused() {
             base_key,
         })
         .unwrap();
-        SessionBinding(*alice.device_key.sign(&bytes).unwrap().as_bytes())
+        let signature = alice.device_key.sign(SESSION_BINDING_DOMAIN, &fields);
+        SessionBinding(*signature.unwrap().as_bytes())
     };
     let verify = |binding: &SessionBinding, base_key: &[u8; 33]| {
         verify_for_responder(
@@ -484,11 +489,12 @@ fn the_binding_statement_carries_the_32_bytes_of_the_responder_party_id() {
         .unwrap()
     };
     let bob_account = statement_for(&PartyId::Account(*bob.contact.account_id()));
-    // The responder field of the ADR 0011 layout: bytes 91 to 122.
-    assert_eq!(&bob_account[91..123], bob.contact.account_id().as_bytes());
+    // The responder field of the ADR 0011 layout, bytes 91 to 122, without the
+    // 25 bytes of the domain.
+    assert_eq!(&bob_account[66..98], bob.contact.account_id().as_bytes());
     let temporary = LinkingTemporaryId::of(&bob.public());
     let bob_temporary = statement_for(&PartyId::LinkingTemporary(temporary));
-    assert_eq!(&bob_temporary[91..123], temporary.as_bytes());
+    assert_eq!(&bob_temporary[66..98], temporary.as_bytes());
     assert_ne!(bob_account, bob_temporary);
 }
 

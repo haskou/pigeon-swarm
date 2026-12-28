@@ -26,6 +26,7 @@
 mod counterexamples;
 mod kept;
 mod listing;
+mod other_node;
 mod refusals;
 mod revoke_flow;
 mod trace_logging;
@@ -47,7 +48,8 @@ use pigeon_crypto::{
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_sdk::{
-    DeviceFingerprint, Profile, directory::DirectoryClient, port::DirectoryConnector,
+    DeviceFingerprint, NetworkId, NetworkNodes, Profile, directory::DirectoryClient,
+    port::DirectoryConnector,
 };
 
 use super::{
@@ -311,17 +313,22 @@ async fn directory_of(
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
     DirectoryClient::new(
         crate::notice_support::connector()
-            .connect_directory(address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
             .await
             .unwrap(),
     )
 }
 
-/// The `DeviceList` the node serves now, verified under the account's keys.
+/// The `DeviceList` the node of the account serves now, verified under the account's keys.
 fn served_list(fixture: &Fixture) -> VerifiedDeviceList {
+    served_list_at(&fixture.address, fixture)
+}
+
+/// As [`served_list`], of the node at `address`.
+fn served_list_at(address: &str, fixture: &Fixture) -> VerifiedDeviceList {
     let keys = holder(fixture);
     runtime().block_on(async {
-        let bytes = directory_of(&fixture.address)
+        let bytes = directory_of(address)
             .await
             .fetch_device_list(*keys.account_id().as_bytes())
             .await
@@ -374,11 +381,12 @@ fn remove_at_the_node(fixture: &Fixture, profile: &Path) {
     let _slot = exclusive_memory_lock();
     let device = reopen(profile, PASSWORD.as_bytes());
     let authorization = device.authorize(PASSWORD.as_bytes()).unwrap();
-    runtime().block_on(async {
-        let mut directory = directory_of(&fixture.address).await;
-        device
-            .publish_own_key_revocation(authorization, &mut directory)
-            .await
-            .unwrap();
-    });
+    let connector = crate::notice_support::connector();
+    let nodes = [NetworkNodes::new(
+        NetworkId::public(),
+        vec![fixture.address.clone()],
+    )];
+    runtime()
+        .block_on(device.revoke_own_key_in_networks(authorization, &connector, &nodes))
+        .unwrap();
 }

@@ -27,8 +27,8 @@ use super::super::locator::{ItemName, StoreTag};
 use super::harness::{SESSION, require_the_session, stop_every_keyring_process};
 use super::witness::witnesses_of;
 use super::{
-    HeldKeyring, KEY_MISSING, LOGIN, MARKER_VALUE, SERVICE_INTERRUPTED, UNCLASSIFIED, a_new_buffer,
-    a_new_locator, a_prepared_locator, call_seam, create_of_its_boot,
+    ANOTHER_STORE, HeldKeyring, KEY_MISSING, LOGIN, MARKER_VALUE, SERVICE_INTERRUPTED,
+    UNCLASSIFIED, a_new_buffer, a_new_locator, a_prepared_locator, call_seam, create_of_its_boot,
     delete_the_item_past_the_adapter, name_in, of_another_boot, read_back, store_value, stored,
     this_boot,
 };
@@ -112,7 +112,7 @@ pub(super) type Shared = Arc<Mutex<Databases>>;
 pub(super) type Pause = Box<dyn FnOnce() + Send>;
 
 /// The database file under the data home `home`.
-fn database_file_in(home: &Path) -> PathBuf {
+pub(super) fn database_file_in(home: &Path) -> PathBuf {
     home.join("keyrings").join("login.keyring")
 }
 
@@ -638,8 +638,8 @@ fn without_a_switch_every_operation_sends_exactly_the_ruled_calls() {
 /// The reads and removals of the call-list test whose item the store proves absent, each with its
 /// answer asserted: `deleted` is a name of this boot whose item and witness a
 /// removal deleted, and `tag` the store tag of the mark here. A name of another
-/// store has no witness search; a name of the mark here has one, and only a key
-/// loss or a removal takes the closing mark read.
+/// store has no witness search and reads `AnotherStore`; a name of the mark here
+/// has one, and only a key loss or a removal takes the closing mark read.
 fn the_calls_of_each_proven_absence(deleted: &KeyLocator, tag: &StoreTag) -> Vec<RecordedCalls> {
     let never_created = a_prepared_locator();
     let lost = stored(MARKER_VALUE);
@@ -671,7 +671,7 @@ fn the_calls_of_each_proven_absence(deleted: &KeyLocator, tag: &StoreTag) -> Vec
         (
             "absent read, another store",
             &of_another_store,
-            UNCLASSIFIED,
+            ANOTHER_STORE,
             ruled_calls_of_a_proven_absence(&[]),
         ),
     ];

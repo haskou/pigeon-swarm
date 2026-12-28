@@ -4,8 +4,10 @@
 
 use std::path::PathBuf;
 
+use pigeon_platform::key_files::NotOwnerOnly;
 use pigeon_sdk::{
-    AnswerError, ProfileError, RecoveryError,
+    AnswerError, ContactDeviceChangeError, OutgoingTextError, OwnExitError, ProfileError,
+    RecoveryError,
     error::{SdkError, TrustError},
     profile::NodeFaultCause,
 };
@@ -19,6 +21,9 @@ pub enum CommandError {
     /// The domain or the network refused.
     #[error(transparent)]
     Sdk(#[from] SdkError),
+    /// `join-network`: no file was made.
+    #[error(transparent)]
+    JoinNetwork(#[from] pigeon_sdk::JoinNetworkError),
     /// A card file could not be read or written. The operating-system error is
     /// the `source`.
     #[error("cannot access {path}")]
@@ -35,15 +40,41 @@ pub enum CommandError {
     /// The network id is empty or longer than 255 bytes.
     #[error("the network id must be 1 to 255 bytes")]
     InvalidNetwork,
-    /// The message reached no device of the recipient, or only some of them: a
-    /// node refused it, or no node of the card took it. Nothing says why (a node
-    /// answers one way for every refusal).
-    #[error("the message was not delivered to every device of the recipient")]
+    /// `send`, `resend` and `receive` in a network whose use ended on this device: opening its
+    /// mailbox does not begin a new use. No node was asked.
+    #[error("this device no longer uses network {network}. Run use-network to use it again.")]
+    NetworkUseEnded {
+        /// The network, as `--network` takes it.
+        network: String,
+    },
+    /// `end-network` while a device removed from the account may still have access to the network.
+    /// Nothing was changed.
+    #[error("{}", revocation_waits(.network, *.record_unreadable))]
+    RevocationWaits {
+        /// The network, as `--network` takes it.
+        network: String,
+        /// It is not known whether a revocation has reached the network.
+        record_unreadable: bool,
+    },
+    /// `send`: standard input holds a text that no message can carry. No node was dialled and the
+    /// profile is as it was. What is wrong with the text is the `source`; no byte of it is in the
+    /// error.
+    #[error("the text cannot be sent; no node was asked and nothing was sent")]
+    TextNotSendable(#[source] OutgoingTextError),
+    /// No node took the message for every device of the recipient: a node refused
+    /// it, or no node of the card took it. Nothing says why (a node answers one
+    /// way for every refusal). The message is in the profile: a copy that is queued
+    /// or kept is sent again by a later `resend` or `send` to the same card, and the
+    /// same text is never sent again by hand, which would reach a device that took
+    /// its copy twice. A node that took a copy does not say that the device has it.
+    /// Every other failure of `send` means that nothing was written.
+    #[error("the message was not taken by a node for every device of the recipient")]
     NotDelivered,
-    /// After a `resend`, at least one queued copy is still queued: no node took
-    /// it, or an earlier copy of the same device is queued. It stays in the
-    /// profile and a later `resend` or `send` to the same card tries it again.
-    #[error("a queued copy was not delivered; it stays queued and can be sent again")]
+    /// After a `resend`, at least one queued copy or kept text is left to send: no
+    /// node took it, its address waits, or an earlier copy of the same device is
+    /// queued. It stays in the profile and a later `resend` or `send` to the same
+    /// card tries it again.
+    #[error("a copy or a kept text is left to send; it stays in the profile and can be sent again")]
     StillQueued,
     /// The received message differs from the expected one.
     #[error("payload mismatch")]
@@ -53,8 +84,9 @@ pub enum CommandError {
     #[error("sender mismatch: the message does not come from the account of the expected card")]
     SenderMismatch,
     /// With `--expect-sender`: no device list fetched in this run confirmed the
-    /// sender of the message, so it cannot be the expected one. Nothing of it
-    /// was written to standard output.
+    /// sender of the message, so it cannot be the expected one, or the message is
+    /// of an account the user did not accept, and stays with its message request.
+    /// Nothing of it was written to standard output.
     #[error("sender not confirmed: the message cannot be checked against the expected card")]
     SenderNotConfirmed,
     /// The linking handler took a blob of the mailbox although this command
@@ -72,9 +104,22 @@ pub enum CommandError {
     #[error("standard input ended before the seed group was typed")]
     NoAnswer,
     /// The profile could not be opened or created: a wrong password, a damaged
-    /// profile or a password that cannot be used.
+    /// profile or a password that cannot be used. A failure of the change of
+    /// the password is never this one, because the profile opened before it.
     #[error("cannot open the profile")]
     Profile(#[from] ProfileError),
+    /// `change-password`: the change was refused or failed, and the key file is the one it was.
+    /// The cause is the `source`.
+    #[error("the password was not changed; the old password is still the one to use")]
+    PasswordUnchanged(#[source] ProfileError),
+    /// `change-password`: the change ended with an error and the new key file may be in place, so
+    /// exactly one of the two passwords opens the profile (ADR 0008 section 2.10). No cause is
+    /// kept: it could name a refused character of the password.
+    #[error(
+        "the change of the password could not be confirmed: try the new password first; if it \
+         does not open the profile, use the old one, and keep both until one of them does"
+    )]
+    PasswordChangeNotConfirmed,
     /// The account was not found on the node, or the recovery stopped.
     #[error(transparent)]
     Recovery(pigeon_sdk::RecoveryError),
@@ -135,6 +180,52 @@ pub enum CommandError {
         /// The profile file.
         profile: PathBuf,
     },
+    /// A command that talks to a node found a profile whose first records were signed and kept
+    /// but that no node confirmed (`FirstPublication::Unconfirmed`). Nothing was sent.
+    #[error(
+        "the first records of this profile were signed and kept, but no node confirmed them, so \
+         this command cannot talk to a node yet: send them again with \
+         `resend-first-publication` (it signs nothing and sends the kept records to the node \
+         they are signed for), with the same --profile; nothing was sent"
+    )]
+    FirstPublicationUnconfirmed,
+    /// A command that talks to a node found a profile that never signed its first records
+    /// (`FirstPublication::NotSigned`). Nothing was sent.
+    #[error(
+        "this profile never signed its first records, so, as far as this profile knows, no node \
+         holds this account and this command cannot talk to a node with it; nothing was sent. \
+         Make an identity with `create-identity` on another --profile path"
+    )]
+    AccountNeverMade,
+    /// `create-identity` kept the first records of the identity at `profile` and the send did
+    /// not end in a read-back. `cause` is the failure of the send.
+    #[error(
+        "the first records of the profile at {profile} were signed and kept, but no node \
+         confirmed them: send them again with `resend-first-publication` and the same \
+         --profile, and do not make another identity; the send failed"
+    )]
+    FirstRecordsNotConfirmed {
+        /// The profile file the identity was made at.
+        profile: PathBuf,
+        /// What stopped the send.
+        #[source]
+        cause: SdkError,
+    },
+    /// `resend-first-publication` found a profile whose first publication a node confirmed
+    /// already. Nothing was sent.
+    #[error(
+        "the first records of this profile are confirmed by a node already, so there is nothing \
+         to send again; nothing was sent"
+    )]
+    FirstPublicationConfirmed,
+    /// `resend-first-publication` found a profile that never signed its first records. Nothing
+    /// was sent.
+    #[error(
+        "this profile never signed its first records, so there is nothing to send again and, as \
+         far as this profile knows, no node holds this account; nothing was sent. Make an \
+         identity with `create-identity` on another --profile path"
+    )]
+    FirstPublicationNotSigned,
     /// A command that opens a profile found none at its path. It is refused
     /// before the password is read, so nothing waited on standard input.
     #[error(
@@ -174,6 +265,36 @@ pub enum CommandError {
          same command again with `--accept-data-loss`, then run `recover` again"
     )]
     StuckNeedsAcceptance,
+    /// `recover --resume` found that the node's list revokes this device's key: the
+    /// device was removed from the account before its keys went out. The profile
+    /// is kept.
+    #[error(
+        "this device was removed from the account, so this recovery cannot be finished; nothing \
+         was sent. Delete its profile with `recover --give-up`, with the same --profile and \
+         --node, the password and the seed, then run `recover` again"
+    )]
+    RecoveredDeviceRemoved,
+    /// `recover --give-up` found the profile of a device that was removed from the
+    /// account and was not given `--accept-data-loss`. What the deletion removes
+    /// was printed.
+    #[error(
+        "nothing was changed: if you accept that loss, run the same command again with \
+         `--accept-data-loss`, then run `recover` again"
+    )]
+    RemovedNeedsAcceptance,
+    /// `recover --give-up` found a profile whose listing is confirmed, and the
+    /// node's list does not revoke its key: the node may serve an older list.
+    #[error(
+        "the listing of this profile is confirmed already and this node does not show that the \
+         device was removed; nothing was changed. If its keys are missing, publish them with \
+         `recover --resume`. If you removed this device, run `recover --give-up` with another \
+         node of the account"
+    )]
+    ConfirmedAndRemovalNotShown,
+    /// `recover --give-up` deleted the profile of a removed device, and something
+    /// of it is still there: the source names what.
+    #[error(transparent)]
+    ProfileNotWhollyRemoved(OwnExitError),
     /// `recover --finish` ended with the profile removed: the node's list
     /// revokes this device's key, or the profile never sent anything. The
     /// device is not recovered; a plain `recover` on the same path makes a new
@@ -238,6 +359,25 @@ pub enum CommandError {
          `add-contact`"
     )]
     NotAContact,
+    /// `contact-devices` for an account the profile holds no contact of. Nothing changed.
+    #[error("this profile holds no contact of this account; nothing was changed")]
+    NoContactOfAccount,
+    /// `contact-devices --got-it` for a kind the contact has no line of. Nothing changed.
+    #[error("there is no such line for this account; nothing was changed")]
+    NoContactDeviceChange,
+    /// `contact-devices --got-it` with a number that is not the one of the line, which may count
+    /// devices the user has not seen. Nothing changed.
+    #[error(
+        "the line counts {stored} now, not the number you gave, so nothing was changed; read the \
+         line again"
+    )]
+    OtherContactDeviceCount {
+        /// The number of devices the line counts.
+        stored: u32,
+    },
+    /// The line about the devices of a contact was not ended.
+    #[error(transparent)]
+    ContactDeviceChange(#[from] ContactDeviceChangeError),
     /// The number did not match, the contact is not in the state the command
     /// needs, or the trust state moved meanwhile (`verify`, `reconfirm`).
     #[error(transparent)]
@@ -334,15 +474,47 @@ pub enum CommandError {
          written"
     )]
     ForgetAttemptsFailed(#[source] ProfileError),
-    /// The password file can be read by other users.
-    #[error(
-        "the password file {path} can be read by other users; \
-         restrict it to its owner (chmod 600) and try again"
-    )]
+    /// The password file is not private to its owner.
+    #[error("{}", password_file_not_private(.path, *.reason))]
     PasswordFileNotPrivate {
         /// The file.
         path: String,
+        /// What lets other users in, or that nothing shows that they are kept out.
+        reason: NotOwnerOnly,
     },
+}
+
+/// The text of a password file that is not private: a mode is corrected by the
+/// person, an access list is not (it can hold rules that protect others).
+fn password_file_not_private(path: &str, reason: NotOwnerOnly) -> String {
+    match reason {
+        NotOwnerOnly::OpenToOthers => format!(
+            "the password file {path} can be read by other users; restrict it to its owner \
+             (chmod 600) and try again"
+        ),
+        NotOwnerOnly::ExtendedAcl(reason) => {
+            reason.refusal_of(format_args!("the password file {path}"))
+        }
+    }
+}
+
+/// The text of an `end-network` that a waiting revocation refused: why a removed device may still
+/// have access to `network`, and the two ways on.
+fn revocation_waits(network: &str, record_unreadable: bool) -> String {
+    if record_unreadable {
+        format!(
+            "it is not known whether a revocation has reached network {network}: its record on \
+             this device cannot be read. A removed device may still have access there. Run \
+             publish-device-list with a node of that network first, then repeat with \
+             --even-if-revocation-waits. Nothing was changed."
+        )
+    } else {
+        format!(
+            "a removed device may still have access to network {network}, because no node there \
+             has taken the device list yet. Run publish-device-list with a node of that network \
+             first, or repeat with --even-if-revocation-waits. Nothing was changed."
+        )
+    }
 }
 
 /// The text of a sibling's revocation that no node confirmed (spec section
@@ -354,7 +526,7 @@ fn sibling_not_published(device: u8, kept: bool) -> String {
             "the revocation of device {device} is kept on this device and no node confirmed it: \
              devices shows it revoked here, and nodes and contacts learn it only when a list \
              that revokes it reaches them; run pigeon-cli publish-device-list --profile \
-             <PROFILE> --node <NODE> to publish it."
+             <PROFILE> --node <NODE> --network <NETWORK> to publish it."
         )
     } else {
         format!(

@@ -31,7 +31,7 @@ fn a_creation_clears_an_incomplete_creation_and_creates() {
             let store = CountingKeyStore::new(script.clone());
             let old_key_file = plant_a_creation_stopped_before_its_rename(&store, &path);
             let old_items = store.item_names();
-            let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+            let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
 
             let created = with_key_store(&store, || {
                 if recovery {
@@ -62,7 +62,20 @@ fn a_creation_clears_an_incomplete_creation_and_creates() {
                     "{case}: the old item is retired"
                 );
             }
-            assert!(open_on(&store, &path).is_ok(), "{case}");
+            // A recovery's profile that kept no list opens for the recovery only.
+            let reopened = if recovery {
+                with_key_store(&store, || {
+                    Profile::open_unconfirmed_with_seed(
+                        &path,
+                        PASSWORD.as_bytes(),
+                        &seed,
+                        &crate::profile::environment::ProfileEnvironment::for_open(),
+                    )
+                })
+            } else {
+                open_on(&store, &path)
+            };
+            assert!(reopened.is_ok(), "{case}: {:?}", reopened.err());
         }
     }
 }

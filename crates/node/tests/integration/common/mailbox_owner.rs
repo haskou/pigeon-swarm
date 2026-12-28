@@ -8,12 +8,13 @@
 use libp2p::PeerId;
 use pigeon_crypto::{
     admission_token::AdmissionToken,
+    mailbox_confirm_proof::{MailboxConfirmProof, confirm_digest},
     mailbox_key::MailboxKey,
     mailbox_notify_proof::MailboxNotifySubscribe,
     mailbox_read_proof::MailboxReadProof,
     mailbox_registration::MailboxRegistration,
     mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey},
-    mailbox_write_proof::MailboxWriteProof,
+    mailbox_write_proof::{BlobDigest, MailboxWriteProof},
 };
 use pigeon_node::store::{MailboxStore, ProvenBlob, PutOutcome};
 use pigeon_platform::clock::ManualClock;
@@ -21,7 +22,8 @@ use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_id::MailboxId,
     mailbox_v1::{
-        Get, Put, Register, RegistrationRecord, Request, WriteProof, notify::NotifySubscribe,
+        ConfirmMailbox, Get, MailboxBlobDigests, Put, Register, RegistrationRecord, Request,
+        WriteProof, notify::NotifySubscribe,
     },
 };
 
@@ -104,6 +106,25 @@ impl Owner {
     /// The mailbox id derived from the key.
     pub fn id(&self) -> MailboxId {
         self.key.public_key().unwrap().mailbox_id()
+    }
+
+    /// The confirm of `blobs` at `confirm_ts_ms`, signed with the mailbox key.
+    pub fn confirm(&self, confirm_ts_ms: u64, blobs: &[&[u8]]) -> ConfirmMailbox {
+        let mut digests: Vec<_> = blobs
+            .iter()
+            .map(|blob| confirm_digest(&BlobDigest::of(blob)))
+            .collect();
+        digests.sort_unstable();
+        let digests = MailboxBlobDigests::new(digests).unwrap();
+        let signature = *MailboxConfirmProof::sign(&self.key, confirm_ts_ms, &digests)
+            .unwrap()
+            .as_bytes();
+        ConfirmMailbox {
+            mailbox_id: self.id(),
+            confirm_ts_ms,
+            digests,
+            signature,
+        }
     }
 
     /// A signed record at `version` listing the current write key.

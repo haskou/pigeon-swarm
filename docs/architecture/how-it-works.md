@@ -37,7 +37,8 @@ Looking for the rule, the explanation and the code of one topic or flow? Start a
 ## What happens when you use it
 
 Eight things a person does, each as plain steps and one diagram. All of them run today in
-`pigeon-cli`; the desktop and web client is not built (section 8). Each journey names its
+`pigeon-cli`. The desktop client runs all but two of them: adding a device and revoking one are
+not in it yet, and the web client is not built (section 8). Each journey names its
 command, links its walk-through in [the command-line guide](../guide/cli.md) and links the
 sections of this page that hold the rules. A step says no more than those sections and the code
 say. The journeys are checked against the code at each stage gate.
@@ -211,10 +212,13 @@ Commands: `pigeon-cli devices`, then `pigeon-cli revoke-device`
    ([3.3](#33-device-keys)).
 2. You run `revoke-device` with its id. The command shows the device and asks you to type `yes`,
    then your password.
-3. The device signs a `DeviceList` v+1 that marks the key revoked, keeps it and publishes it. A
-   revoked key never becomes active again ([4.3](#43-how-a-client-and-a-node-verify-a-record)).
-4. If no node can be reached, the list stays on this device and `pigeon-cli publish-device-list`
-   publishes it later.
+3. The device signs a `DeviceList` v+1 that marks the key revoked, keeps it and publishes it to
+   one node of each network of the account that it knows; it reads the newest identity document
+   first, because another device may have joined one. A revoked key never becomes active again
+   ([4.3](#43-how-a-client-and-a-node-verify-a-record)).
+4. When no network answers, nothing is signed. A network that did not take the list is named, also
+   after a restart: `pigeon-cli receive` in that network sends the list again, and
+   `pigeon-cli publish-device-list` finishes it when a new signature is needed.
 5. When another device of the account sees the new list, it raises a notice, and each remaining
    device registers its mailbox again with a new write key, at a random time some hours later.
 6. The revoked device finds out when it verifies its own list: it prints a notice and signs and
@@ -237,8 +241,8 @@ sequenceDiagram
     Note over O: Notice on each device, new write key some hours later
 ```
 
-Not built yet: the mailbox rotation and the re-check of the own list run in the `receive`
-command only ([section 8](#8-what-is-not-built-yet)).
+In the command line only `receive` runs the mailbox rotation and the re-check of the own list; the
+desktop client runs both while an account is open ([section 8](#8-what-is-not-built-yet)).
 
 Source: see sections 7.3 and 7.4.
 
@@ -297,7 +301,8 @@ Commands: `pigeon-cli add-contact`, then `pigeon-cli verify`
 5. You pipe the number into `verify`. If all 60 digits match, the contact is marked verified.
    If they differ, nothing is recorded.
 6. If a verified contact's identity changes later, `send` stops until you run `reconfirm` with
-   the number compared again.
+   the number compared again. An account whose identity changed before you accepted it is not
+   accepted at all until you do the same.
 
 ```mermaid
 sequenceDiagram
@@ -365,9 +370,9 @@ Source: see sections 5.1, 5.3 and 5.4.
 
 ## 1. The parts and how they fit
 
-Pigeon Swarm today is two programs that talk over the network: the headless client
-`pigeon-cli` and the node `pigeon-node`. The desktop and web client is a placeholder, and the
-Node.js binding for bots is empty.
+Pigeon Swarm today is three programs that talk over the network: the desktop client
+`pigeon-client`, the headless client `pigeon-cli` and the node `pigeon-node`. The web client is
+not built, and the Node.js binding for bots is empty.
 
 | Crate | What it holds today |
 | --- | --- |
@@ -379,10 +384,11 @@ Node.js binding for bots is empty.
 | `pigeon-store` | The client's encrypted local storage: a record backend behind a port, with `SQLCipher` as its one implementation, and the key files next to it. |
 | `pigeon-sqlcipher` | The `SQLCipher` backend of that port: the only openers of the database; only `pigeon-store` uses it. |
 | `pigeon-net` | The `libp2p` codecs of the two node protocols, shared by node and client. |
-| `pigeon-platform` | Operating-system services: the target gate, process hardening, clocks, durable key files, the system key store adapter, terminal input without echo, the profile lock, the data directory check, a memory probe. Its raw file and clock calls are in the leaf `pigeon-fsio`, its Secret Service bus in the leaf `pigeon-secret-bus`. |
+| `pigeon-platform` | Operating-system services: the target gate, process hardening, clocks, durable key files, the system key store adapter, terminal input without echo, the profile lock, the data directory check, a memory probe. Its raw file and clock calls are in the leaf `pigeon-fsio`, its Secret Service bus in the leaf `pigeon-secret-bus`, its macOS calls (Keychain, extended ACLs, the preferred languages) in the leaf `pigeon-macos`. |
 | `pigeon-fsio` | The raw file and clock calls of `pigeon-platform`, behind functions whose argument types carry the policy (owner-only create, the durability barrier, the lock sidecar, the data directory); only `pigeon-platform` uses it. |
 | `pigeon-secret-bus` | The checked D-Bus connection of the Secret Service adapter (Linux only); only `pigeon-platform` uses it. |
 | `pigeon-win32` | The only crate with Win32 `unsafe` calls, behind safe functions; only `pigeon-platform` uses it. |
+| `pigeon-macos` | The only crate with macOS `unsafe` calls: the Keychain calls of the system key store adapter, the extended ACL calls and the list of preferred languages, each behind a safe typed function; it depends on no internal crate and only `pigeon-platform` uses it. |
 | `pigeon-image` | A pure-Rust image codec: the check and decode of a received lossy WebP picture. Only `pigeon-core` may depend on it, and it does, to check the thumbnails of a `Profile`. |
 | `pigeon-new-device` | The new-device side of device linking: a state machine over ports. It has no edge to `pigeon-store` or `pigeon-platform`, so it holds the account secrets in memory only; only `pigeon-sdk` uses it. |
 | `pigeon-keys` | The key adapter: the only crate with an edge to libsignal, and its public API names Pigeon types only. `pigeon-crypto` depends on it. |
@@ -392,17 +398,18 @@ Node.js binding for bots is empty.
 | `pigeon-key-protection-charter` | `KeyProtectionCharter`, the last argument of the key protection callees of `pigeon-crypto`, `pigeon-store` and `pigeon-platform`; only those crates and `pigeon-key-protection` may depend on it, and only `pigeon-key-protection` makes one. |
 | `pigeon-sdk` | The use cases (create, recover, link, revoke, add a contact, send, receive, rotate the mailbox write key), the ports that reach a node, and `Handle`, the owned handle a front end holds (below). |
 | `pigeon-libp2p-client` | The `libp2p` adapters of the ports of `pigeon-sdk`. |
-| `pigeon-cli` | The headless client: twenty commands on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |
+| `pigeon-cli` | The headless client: its commands sit on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |
 | `pigeon-node` | The node: `libp2p`, the directory of identity records and prekeys, mailboxes, intro queues. |
 | `pigeon-node-charter` | `NodeCharter`, the argument of the challenge nonce draw of `pigeon-crypto` and the first argument of every node key function of `pigeon-crypto`; only `pigeon-crypto` and `pigeon-node` may name it, so no client can draw a node challenge or make a node key. |
 | `pigeon-store-charter` | `StoreCharter`, the argument of the raw constructors of the stored revoked set and reload state of `pigeon-crypto`; only `pigeon-crypto` and `pigeon-store` may name it, so only the rows of the store become a stored set. |
 | `pigeon-sdk-node` | Empty. |
 | `pigeon-test-support` | The file and process helpers of the tests of other crates; a dev-dependency only, so no product build contains it. |
-| `apps/client` | A binary that runs the start-up guards and exits. |
+| `apps/client` | The desktop client `pigeon-client`: one window with the first-run set-up and the app shell. It holds an open account through `Handle` and reaches a node over the adapters of `pigeon-libp2p-client`. The web client is not built. |
 
 ```mermaid
 flowchart TD
     cli["pigeon-cli"] --> adapters["pigeon-libp2p-client"]
+    client["pigeon-client"] --> adapters
     adapters --> sdk["pigeon-sdk"]
     adapters --> net["pigeon-net"]
     sdk --> newdev["pigeon-new-device"]
@@ -426,7 +433,7 @@ flowchart TD
 The diagram leaves out edges that a longer path already implies (for example `pigeon-sdk` also
 depends directly on `pigeon-crypto`, `pigeon-proto` and `pigeon-platform`, and `pigeon-cli` on
 `pigeon-platform`). The graph is fixed and checked by `tools/guards` (`just guards`, part of
-`just ci`): `crypto` <- `core` <- `new-device` <- `sdk` <- `libp2p-client` <- `cli`, and `node`
+`just ci`): `crypto` <- `core` <- `new-device` <- `sdk` <- `libp2p-client` <- {`cli`, `client`}, and `node`
 depends only on `proto`, `crypto`, `net` and `platform`, never on `core`, `sdk` or `new-device`.
 The node therefore runs none of the client's domain logic: it only checks signatures and sizes and
 stores bytes.
@@ -440,17 +447,23 @@ receives borrows it, so no async task of a Node.js binding or a desktop client c
 thread opens the profile, so the profile never leaves it, and keeps the messenger and every
 receiver. The caller sends one command of a closed list over a bounded queue and waits for the
 reply. The handle gives out no profile, no key and no closure to run on the profile, so what a
-caller can do is the list of commands. Commands run one at a time, in the order they arrive. A
+caller can do is the list of commands and reads. Commands run one at a time, in the order they
+arrive. Reads of the profile that ask no node have a queue of their own and are answered also while
+a command waits for a node, so a silent node does not hold up a list or a chat. A text that the
+person sent is stored beside the running command, so a silent node does not hold it up either. A
 full queue answers `Busy` and queues nothing. A caller that stops waiting cancels a read, but not
-a send: a message that was read is confirmed to the node only after the caller has it. Only the
-tests of `pigeon-libp2p-client` use the handle today; `pigeon-cli` calls the messenger itself, and
-the front ends that need the handle are not built (section 8).
+a send: a message that was read is confirmed to the node only after the caller has it. The
+desktop client uses the handle for every open account; `pigeon-cli` calls the messenger itself, and
+the Node.js binding, the other front end that needs the handle, is not built (section 8).
 
 Through the handle a front end shows the number of a held contact (`contact_safety_number`), reads
 its trust state (`contact_trust`) and takes the number the user typed (`verify_contact`,
 `reconfirm_contact`). The typed number crosses the queue in a type that prints no digit; the
 owner thread compares it with the number it computes from the keys the profile holds, a wrong
-number writes nothing, and the refusal carries no digit. None of the four asks a node.
+number writes nothing, and the refusal carries no digit. When an add is refused because the keys
+of the account changed, the front end may hold only a card or a search entry; it gets the account
+of the stored contact from `held_account_of_claim`, and that answer does not say that the contact
+is accepted or verified. None of the five asks a node.
 The paper-copy check (`check_paper_seed`) takes the seed the user typed in a type that prints
 nothing and answers only match, no match, which groups to retype, or that the text is not a
 seed; it compares the account the typed seed derives with the one of the profile and asks no
@@ -474,13 +487,14 @@ Source: `pigeon-sdk` `handle` (`Handle`, `Command`, `Handle::spawn`, `HandleErro
 [ADR 0028](../adr/0028-where-rules-and-ports-live.md) sections 2.5 and 2.9.
 
 Every native binary starts the same way, before it reads its command line: it refuses to start
-on a native target other than Linux, disables core dumps (core limit zero, and
-`PR_SET_DUMPABLE=0` on Linux), checks the operating-system random generator once and aborts the
-process if the check fails, and refuses to start when `SSLKEYLOGFILE` is set, so no TLS secret
-can reach a file.
+on a native target other than Linux and macOS, disables core dumps (on Linux a core limit of 1,
+at which the kernel starts no dump program, an empty dump filter and `PR_SET_DUMPABLE=0`), checks
+the operating-system random generator once and aborts the process if the check fails, refuses to start when `SSLKEYLOGFILE` is set, so no TLS secret
+can reach a file, and refuses to start when the cryptographic self-test gives a wrong answer.
 
 Source: `pigeon-platform` `target_gate`, `hardening`, `startup` (`secure_process`, called by
-`pigeon-cli`, `pigeon-node` and `pigeon-client`); [ADR 0013](../adr/0013-randomness.md) sections 3.6 and 3.7.
+`pigeon-cli`, `pigeon-node` and `pigeon-client`); [ADR 0013](../adr/0013-randomness.md) sections 3.6 and 3.7;
+`pigeon-crypto` `self_test`; [ADR 0001](../adr/0001-seed-and-identity-derivation.md) section 2.15.
 
 The client and the node speak two request-response protocols over one authenticated `libp2p`
 connection:
@@ -510,7 +524,7 @@ depends on the part. This table says what the code does; the roadmap is
 | The `AccountId` | Commits to both identity public keys | Yes: the ML-DSA-87 key cannot be swapped under the same account |
 | Who is on the other end of a session | The classical identity key, prekey signatures and the `XEdDSA` session binding | **No**: an attacker with a quantum computer who derives a listed device's key from its public key can open a session as that device |
 | Mailbox, intro and device proofs | `XEdDSA` | No |
-| The `libp2p` connection between client and node | Noise and TLS with X25519 | No: it protects metadata only |
+| The `libp2p` connection between client and node, and between nodes | TLS 1.3 with the hybrid X25519MLKEM768 key exchange and no other group; classical signatures | Yes, against recorded traffic. It protects metadata only |
 | Community (group) messages | Not built | Not applicable |
 
 Source: [ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) sections 2.5, 2.6, 2.8 and 2.10
@@ -604,11 +618,12 @@ Source: `pigeon-core` `padding` (`PADDED_PLAINTEXT_BYTES`, `BUCKET_BYTES`);
 [ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) section 2.5 names the stages. Q0, the
 confidentiality of 1:1 chats, and Q2, the dual signatures on the records, are built and are
 described above. Q1, post-quantum community messages, is not built: OpenMLS is not a dependency
-yet (section 8). A hybrid post-quantum key exchange for the `libp2p` connection (X25519MLKEM768
-on the TLS handshake, classical-only peers refused) is decided and not built (ADR 0012 section 7,
-item 9, and residual R5 in section 8); it covers QUIC, and TCP only if TCP moves from Noise to
-`libp2p` TLS. Post-quantum authentication inside libsignal and of the connection is not planned;
-the roadmap's review at each stage gate (PQ-16) watches the libraries for it. Pigeon's own session
+yet (section 8). The hybrid post-quantum key exchange of the `libp2p` connection is built, over TCP
+and over QUIC: the TLS handshake offers X25519MLKEM768 and nothing else, so a peer without that
+group gets no connection (ADR 0012 section 7, item 9, and residual R5 in section 8). Post-quantum
+authentication of the connection is planned for the nodes of a private network only (milestone M3,
+not built yet), and inside libsignal it is not planned; the roadmap's review at each stage gate
+(PQ-16) watches the libraries for it. Pigeon's own session
 binding gets a second, post-quantum signature by a per-device ML-DSA-87 key in milestone M2
 (planned, not built; ADR 0012 residual R3). Until then the classical authentication of sessions
 stays the residual of section 2's table, and the safety number does not show an attacker with a
@@ -844,7 +859,7 @@ keyring) stops the creation instead, unless the user asks for T2 with `--passwor
 per-profile attempt list (at most 8 entries), so an item whose creation answered late can be
 found and removed later. The hardware tier T0 (Secure Enclave, TPM) and the factor-only mode
 `pigeon.unlock.nopw.v1` exist in the code, but no hardware adapter is built, so the product
-never selects them. Every native target other than Linux refuses to create or open a profile,
+never selects them. Every native target other than Linux and macOS refuses to create or open a profile,
 so no other key store adapter is needed yet.
 
 Source: `pigeon-crypto` `kdf::combine`, `factor`, `local_protection::factor_modes`,
@@ -1091,8 +1106,19 @@ keeps a join of every `DeviceList` it accepted, refuses a
 list that would make a revoked key active again, and deletes a device's bundle and one-time
 prekeys in the same transaction as soon as its key is no longer the active holder of its id.
 
+A client can ask one node whether it holds an account (`directory::account_at_node`), so that a node
+without the account is told apart from a node that did not answer. It fetches the `IdentityDoc` and
+nothing else, on a connection of its own, and stores nothing. The node **holds** the account when the
+document it serves verifies and names that account, also when it is an older one; it does **not hold**
+it when it answers that it has no such record or account. Every other case (another refusal, no
+answer, a time-out, bytes that do not verify, the document of another account) is an error and says
+nothing about the account. The node learns that this account was asked for, from this internet
+address, at this time. That a node holds the document is no proof that it serves the account: the
+records are public, and a node can lie.
+
 Source: `pigeon-node` `records`, `records::device_list`, `records::identity_doc`,
 `records::bundle`, `records::prekeys`; `pigeon-crypto` `identity_records::device_join`;
+`pigeon-sdk` `directory`;
 [ADR 0014](../adr/0014-identity-record-transport.md) sections 2.4 and 2.9.
 
 ### 4.4 What a device signs
@@ -1117,7 +1143,7 @@ Source: `pigeon-proto` `directory::bundle`, `directory::prekey_batch`; `pigeon-c
 `device_bundle`, `prekey_batch`; [ADR 0014](../adr/0014-identity-record-transport.md) section 2.6.
 
 Every signing domain the code registers, and who signs it. The list is the one in
-`crates/proto/src/signing_domains.rs`, which the tests compare with the registry of
+`crates/proto/src/signing_domains/registry.rs`, which the tests compare with the registry of
 [ADR 0001](../adr/0001-seed-and-identity-derivation.md) section 2.3:
 
 | Signed by | Domains | Over |
@@ -1128,21 +1154,30 @@ Every signing domain the code registers, and who signs it. The list is the one i
 | Device key | `pigeon.session-binding.v1` | The CB1 binding of a first message |
 | Device key | `pigeon.intro-read.v1` | Read of an intro queue (also by a temporary device key) |
 | Device key | `pigeon.intro-confirm.v1` | Confirm of read intro blobs; the custodian node deletes them |
+| Device key | `pigeon.intro-notify.v1` | Subscribe to the notices of an intro queue |
+| Device key | `pigeon.network-access.v1` | Proof of an account on a connection, for the networks it opens |
 | Temporary device key | `pigeon.linking-close.v1`, `pigeon.linking-confirm.v1` | Device linking: close an invitation, confirm its intro queue |
 | Mailbox key `MK` | `pigeon.mailbox-keys.v1` | Mailbox registration record |
 | Mailbox key `MK` | `pigeon.mailbox-read.v1` | Read of a mailbox |
 | Mailbox key `MK` | `pigeon.mailbox-confirm.v1` | Confirm of read blobs; the node deletes them and keeps their digests |
+| Mailbox key `MK` | `pigeon.mailbox-notify.v1` | Subscribe to the notices of a mailbox |
 | Write key `WK` | `pigeon.mailbox-put.v1` | Write of a blob |
 | Device key, retired | `pigeon.mailbox-get.v1`, `pigeon.mailbox-register.v1` | Nothing signs them any more; they stay registered |
 | Identity key, retired | `pigeon.identity-doc.v1`, `pigeon.device-list.v1`, `pigeon.profile.v1` | The first layout of the identity records; nothing signs or reads them, they stay registered |
 | Registered, no code yet | `pigeon.governance-op.v1`, `pigeon.mls-binding.v1`, `pigeon.account-seal.v1` (identity key); `pigeon.rendezvous-envelope.v1` (node key) | Designed, not built (section 8) |
+
+A domain of the device key, the identity key, the mailbox key or the write key has a type
+that names its key kind (`SigningDomain<K>`). These keys sign and verify only under a domain
+of their own kind: anything else does not compile. A test that reads the source holds that
+every other `pigeon.` string is registered.
 
 A test refuses any two registered domains, across all keys, where one is a prefix of the other.
 An identity-key domain also never starts with a libsignal key type byte (`0x05`, `0x07`, `0x08`,
 `0x0A`), because the identity key also signs serialized prekeys, so a signed record can never be
 read as a signed prekey.
 
-Source: `pigeon-proto` `signing_domains` (the lists and the tests), `session_binding`,
+Source: `pigeon-proto` `signing_domain` (the type), `signing_domains` (the lists and the
+tests), `session_binding`,
 `mailbox_v1::domains`, `challenge`; `pigeon-crypto` `mailbox_confirm_proof`,
 `intro_confirm_proof`; [ADR 0011](../adr/0011-identity-signing-domains.md) section 2.2.
 
@@ -1153,9 +1188,10 @@ Source: `pigeon-proto` `signing_domains` (the lists and the tests), `session_bin
 Two CLIs exchange messages through nodes. `pigeon-cli receive` registers a mailbox, writes a
 contact card and waits. `pigeon-cli send` reads that card, proves the account it names, starts a
 session with every active device of the account and delivers one message per device. A device
-whose write grant the sender holds gets the message in the mailbox it granted, with a `Put`. Any
-other device gets it in its intro queue. A first message therefore goes by the intro queue and
-carries no grant, because a grant in a first message is dropped. The receiver reads its intro
+whose write grant the sender holds gets the message in the mailbox it granted, with a `Put` at the
+node the grant names (ADR 0021 section 2.16.1). Any other device gets it in its intro queue. A first message
+therefore goes by the intro queue and carries no grant, because a grant in a first message is dropped. The
+receiver reads its intro
 queue and opens the message, and a reply to it carries a grant of the replier's mailbox. From
 then on the first sender holds a grant and the next message is a `Put`. The end-to-end test of
 the two CLIs (`e2e/flows/skeleton_two_cli_roundtrip`) asserts both routes on the CLI log, and
@@ -1164,28 +1200,78 @@ conversation and there is no group. The SDK stores every sealed copy in a durabl
 same transaction that moves the ratchet; a copy that no node took stays queued, is sent again by
 `Handle::resend_queued` (also after a restart), and ends when a node took it, when it is
 older than 7 days or when its key is revoked; the drop on an account seal waits for the seal path.
+A send answers with an error only when nothing was committed (a contact with no active device
+included); once one copy is committed it answers with a report that names the committed copies and
+marks the rest failed, and its `taken_for_every_device` says that a node took a copy for every
+device, never that a device has the message (only an acknowledgement says that). The report of
+`resend_queued` also says what is left after the run, read from the stored rows: the copies and
+kept texts to send, the copies that await an acknowledgement and the time of the next attempt, so
+the same numbers come back after a restart. Every message of the history, sent or received, also has
+one lasting id of its own, 16 random bytes that stay on the device: a send names the id of its row,
+a history page gives the same id for each message also after a restart, and `delivery_of_rows` reads
+the delivery of a page of own messages by those ids (at most 100), device by device, saying `Gone`
+for a copy whose finished record was pruned and `Unknown` for an id no own row has. After a
+restart `contacts_to_send` lists, page by page and without asking a node, the contacts that still
+have a queued copy, a kept text or a copy awaiting its acknowledgement.
 Every text carries the id of its copy inside the session. The receiving device acknowledges each
 text of an accepted correspondent with an acknowledgement-only message, queued like any copy and
-sent into the sender's mailbox after a jittered delay; a copy of a text a node took shows as sent
-until that acknowledgement arrives, then as acknowledged. A copy that no acknowledgement answers
+sent into the sender's mailbox after a jittered delay, at the node of the grant held, also when the
+contact is reached by a target made of a held contact (ADR 0021 section 2.16.1, item 5); a copy of a text a node
+took shows as sent until that acknowledgement arrives, then as acknowledged. An acknowledgement means that the receiving
+device stored the text in its history: a text the history refuses (conversation or profile full, damaged, unavailable) is handed out
+once, marked as not saved, and acknowledged by nobody; its second copy is stored and acknowledged once there is room, and while the
+history stays full a text may be shown twice. A text that is handed out with no sender has no history row either and is
+acknowledged by nobody. A copy that no
+acknowledgement answers
 within 72 hours (a setting from 1 hour to 7 days) is sealed again once, from the text in the local
-history, under the same message id; if that gets no acknowledgement either it ends as failed (not
-acknowledged, or not answered when the contact never granted a mailbox), and the user can send it
-again by hand. A message request is acknowledged by nothing before the user accepts it. A
+history, under the same message id; the new copy goes on another session state than the first one,
+started from fresh keys when needed, so it also reaches a person who deleted the contact or the
+request; if that gets no acknowledgement either it ends as failed (not acknowledged, or not answered
+when the contact never granted a mailbox), and the user can send it again by hand. The new seal does not
+wait that long in two cases: when the device of the contact starts a new session, all the texts that a
+node took for that device and that still wait for their first new seal follow at the next try, and when
+one text got no answer on a session state, the other such texts sealed on that state follow it. A message request
+is acknowledged by nothing before the user accepts it. Its texts are stored with the
+request, in the encrypted profile, and the user reads them there (`message_request_texts`) before the decision: at most 64 KiB for each
+request, and the list says when a text did not fit and was not kept, which is then never acknowledged. When the user accepts, by an
+answer, a first message or an add, the texts move into the chat in their order; a text of a device that the account has
+removed is deleted and counted, not moved. An acceptance is refused, with the request as it was, when the chat history has no room for the
+texts. Once the account is accepted the answer says so, also when the reply to it could not be made. A
 profile keeps at most 64 message requests: when a stranger's first message arrives at that number,
 the request first seen longest ago is evicted with everything stored for it and the new one is
-kept, and an evicted account that writes again is a new request. A first message is refused for
+kept, and an evicted account that writes again with a text this device has not shown is a new request. The user can
+see the open requests in a list of their own, apart from the contacts, and delete one or all of them; a delete removes
+everything kept for the request through the same body as the eviction, settles the acknowledgements owed for its texts and
+makes no network request. A text that was already shown builds no request again when it arrives again, and a message of
+the session that the delete removed is refused when it is a ratchet message or rests on a one-time prekey, and makes a new
+request when it is a text on the last-resort prekey. Its sender seals the text again after 72 hours on a new session, and it
+then appears as a new request, with the time it arrived. A first message that carries no text is refused for an
+account with no request that the user did not accept, and nothing of it is stored: it makes no empty request and no
+other request is evicted for it. One limit is known: a delete is not synchronised to the other devices of the account, each of
+which keeps its own requests. A setting, off by default and of this device only, refuses the first messages of strangers: a message of an account
+that this device holds neither as a contact nor as a request is dropped before it is decrypted and is confirmed to the node.
+The node still stores such messages until the device reads them, and can tell a refused one from an opened one (ADR 0021
+section 4, "Refusing strangers"). A first message is refused for
 good, and nothing of it is stored, when its account would list more live base keys than it may (64
 for a request, 254 for an accepted correspondent or the own account), or when it is a request
 whose session data would pass one largest message. The
 receiver shows a text once, by its message id: the original and its new seal both open and are
 acknowledged under the one id, and the second one is not shown again (the ids it keeps are bounded
 per sender and expire).
+A message never leaves the network it was sent in: each stored copy names that network, and a send or a resend in another
+network neither tries it nor asks a node for it (ADR 0021 section 2.6.2, "The network of a copy").
+`Handle::end_network` ends the use of one network on this device: its inbox closes, its unsent texts are deleted, the copies that
+wait there end, and no node and no contact is told. Contacts, the history and the other networks stay. Opening an inbox there is
+refused until `Handle::use_network_again`, which takes the same mailbox back with a new write key and tells the contacts once the
+inbox is open. While a revocation has not reached the network the end is refused, unless the caller says to go on (ADR 0021
+section 2.6.2, "The end of the use of a network"). The command line has both as `end-network` and `use-network`.
 The CLI sends the queued copies again with `resend --to <card>`, and `send` does it first. A text
-for a stored contact that could not be sealed yet, because no node gave the keys of the contact,
+for an accepted contact that could not be sealed yet, because no node gave the keys of the contact,
 is kept in the same outbox with no text of its own (the text stays in the local history), shows as
 queued, and is sealed by the next resend that reaches a node; it is dropped when its contact, its
-device or its conversation is gone and fails as expired after 7 days. The
+device or its conversation is gone and fails as expired after 7 days. A front end that has no open
+inbox yet, because the own node was not reached since the start, keeps a text the same way with
+`Handle::keep_text`; it goes out, in the order written, once the inbox is open. The
 SDK keeps the text of a 1:1 chat in a local history ([section 5.7](#57-local-chat-history)).
 
 Source: `pigeon-cli` `commands::messaging`; `pigeon-sdk` `messenger`, `messenger::send`,
@@ -1199,13 +1285,28 @@ hold the device's bundle and one-time prekeys and its intro queue. The sender pr
 by fetching the `IdentityDoc` from a card node and checking that its two keys hash to the
 account on the card, and only then fetches the device list and the bundles.
 
+A contact added by its card keeps the nodes of the card that served the records it holds after the
+add, at most three and never the mailbox node of a card with more than one. They stay with the
+contact until the user adds it again or deletes it, also after a restart and after the contact sent
+a write grant. `Messenger::target_of_contact` makes the target of a held contact: the kept nodes
+when there are some, or else the directory node of the device (a contact added by its username has
+none), never both. A second card of the same account replaces them, and the add says so. The kept
+nodes are not copied to a linked device ([ADR 0021](../adr/0021-mailbox-write-permission.md) section
+2.16.1, item 4).
+
+A card also has a text form, for a person to paste: `PIGEON://CARD/` followed by the card bytes in
+Crockford base32, upper case, with no checksum and one canonical text per card
+([ADR 0021](../adr/0021-mailbox-write-permission.md) section 2.12). The reader takes that text only,
+within fixed size limits, and then checks the bytes as a card.
+
 Every conversation is device-bound: a session is stored per device and the stored record
 carries a provenance byte. `0x02` ("send-ready") means the session was started here from a
 bundle this device verified, or was confirmed once against a device list fetched from a node.
 `0x01` means a first message was bound but not yet confirmed. Only a send-ready session may
 carry a secret, a write grant included.
 
-Source: `pigeon-sdk` `contact_card`, `messenger::send`, `profile::sessions`;
+Source: `pigeon-sdk` `contact_card`, `messaging_target`, `messenger::contact_target`, `messenger::send`,
+`profile::sessions`; `pigeon-store` `kept_nodes`;
 `pigeon-core` `outbound`, `inbox`; `pigeon-crypto` `session::provenance`;
 [ADR 0011](../adr/0011-identity-signing-domains.md) section 2.6.5.
 
@@ -1235,7 +1336,7 @@ device sign the next version with a new write key.
   verify. A client that sets the flag is refused with `INVALID`.
 - **Granting**: the owner gives the private `WK` to a correspondent inside an encrypted session, as
   a grant record (`u8 version || u8 len(network id) || network id || mailbox id (32) || WK private
-  (32) || u64 registration version`, at most 329 bytes). The received key is kept sealed and can
+  (32) || u64 registration version || u8 len(node) || node`, at most 585 bytes). The received key is kept sealed and can
   only sign a `Put`.
 
 A grant goes only to the active devices of an **accepted correspondent**: an account the user
@@ -1244,7 +1345,7 @@ goes only on a send-ready session. A received grant is stored only when the send
 holder of its device id in the verified list, the network is one the receiver is in, and the
 mailbox id and version agree with what is already held. A grant that arrives on a `0x01` session
 is held in memory and stored only after the receiver fetched the sender's device list and that
-list promoted the session to `0x02`.
+list promoted the session to `0x02`. One fetch serves the grants of that device for every network.
 
 The node answers every refusal of a registration, a read or a write with the same `DENIED`, so
 it does not tell a prober which mailboxes it holds; the quota and closed-node answers go only
@@ -1316,14 +1417,18 @@ A message names its sender only when a `DeviceList` that a node served in this o
 profile names the device it opened on; the list that a first message carries confirms nothing,
 and the confirmation lives in memory and is never read from the store. After a lock the open
 profile has fetched nothing yet, so a receiver that has a directory connection fetches the list
-of an accepted correspondent once per contact per open, when a message of that contact opened
+of an accepted correspondent when a message of that contact opened
 and no list of this open names its device. The trigger is the open itself, never the claim in
 the envelope: the first open authenticates the device on the stored session (or binds a first
 message to a device the contact rules accepted) and is rolled back whole, the receiver fetches
-and verifies the list, and the blob is opened once more; that second open is final. The message
-is held while the fetch is pending. A fetch that fails, a list the contact rules refuse and a
-device the list does not name leave the message with no sender, with no retry in this open, and
-a stranger, a sender of a message request, a claim that does not open and a control message or a
+and verifies the list, and the blob is opened once more; that second open is final. A node that
+answers with no usable list leaves the message with no sender at once, and a message of a device
+the list does not name is refused. While no node answers, the message waits at the node,
+unopened and with nothing stored, and the fetch is tried again every 15 to 30 seconds; the wait
+ends 10 minutes after the first failed fetch (a setting from 1 to 30 minutes), or when the clock
+is set back, and the text is then handed out once with no sender, no history row and no
+acknowledgement. A crash during the wait loses nothing, because the node still holds the
+message. A stranger, a sender of a message request, a claim that does not open and a control message or a
 copy of an established-session text shown before start no fetch. A receiver without a directory
 connection never holds a message back (ADR 0002 section 2.10, R7).
 
@@ -1415,10 +1520,14 @@ A contact is marked changed when a record signed by its identity key carries ano
 key than the pinned one (section 4.3). A verified contact stays verified, and `send` refuses it
 until `reconfirm`, which accepts the changed key after the user has typed the number again. A
 changed contact that was never verified still gets the message, with one warning line on standard
-error.
+error, but only when the user had accepted it before the change. An account that was marked before
+it was accepted, for example the writer of an open message request, is refused, verified or not:
+the answer to its request, a first `send` and `add-contact` end with one error that says to compare
+the safety number and reconfirm it, nothing is sent, and the request waits. After `reconfirm` the
+same action goes on. A person with a new seed has another account, so the rule does not touch them.
 
-Source: `pigeon-cli` `commands::contacts`; `pigeon-sdk` `contacts`, `contact_card`;
-`pigeon-crypto` `safety_number`; [ADR 0001](../adr/0001-seed-and-identity-derivation.md)
+Source: `pigeon-cli` `commands::contacts`; `pigeon-core` `contacts::trust`; `pigeon-sdk` `contacts`,
+`contact_card`, `profile::directory::stored_contacts::accept`; `pigeon-crypto` `safety_number`; [ADR 0001](../adr/0001-seed-and-identity-derivation.md)
 section 2.11.
 
 ### 5.7 Local chat history
@@ -1431,28 +1540,45 @@ message ids keep it, for the eviction watermark). Two messages are stored: a
 text the user sent, once per send and only when the transaction that queues a copy for at least one device of the
 contact committed (a node may not have taken the copy yet), and a
 text the contact sent, once per message and only after the sender is confirmed by a fetched device
-list. A message that fails any check, a message of an unconfirmed sender, a control message and a
-message of a sibling device are never stored. A history that cannot be written does not lose a
+list. A message that fails any check, a message of an accepted contact whose device no list confirmed, a control message and a
+message of a sibling device are never stored. The text of a message request is kept with its request and becomes part of the
+conversation when the user accepts it. A history that cannot be written does not lose a
 received message: the text is still handed out, with a typed error beside it. A send is refused,
 before anything is sent, when its text cannot be stored.
 
 The history is bounded in bytes, so that opening the profile stays quick: one bound for the whole
 history (64 MiB by default, 4 to 64 MiB) and one for each conversation (32 MiB by default, 1 to 32 MiB,
 at most half of the first). Each message counts its stored size plus 1 024 bytes, so many short
-messages count too. At a bound nothing is deleted: a send is refused with an error that names the
-conversation or the whole history, and a received text is shown once and not saved; the user makes
-room by deleting a conversation. `history_usage` reports what a conversation and the whole history
+messages count too; a sent message also counts the small record that joins it to its copies (1 024
+bytes plus 43 and 17 for each device it reached). At a bound nothing is deleted: a send is refused with an error that names the
+conversation or the whole history, and a received text is shown and not saved, and can be shown a
+second time when its sender sends it again; the user makes room by deleting a conversation. `history_usage` reports what a conversation and the whole history
 hold against the bounds. The CLI has `delete-history --to <card>` and `history-retention --keep <rows>
 | --off` for this, and a send it refuses names them ([the guide](../guide/cli.md#the-local-history)).
 
 The user may also turn on a retention rule (`set_history_retention`; off by default): each
 conversation then keeps its newest rows, 100 to 100 000 as chosen, and the older ones are deleted, a
-hundred rows at a time. The setting is stored in the profile, so it holds across opens. The rule
+hundred rows at a time. The other calls of the handle get their turn after each hundred, so a person
+can read and write while many old messages are deleted; the call that set the rule answers when the
+deletion is done. The setting is stored in the profile, so it holds across opens. The rule
 runs after the first receive round of each open, every 24 hours, and at once when it is turned on
-or lowered. A conversation with a text that is still queued or kept for a node is not touched; for a text
-not yet acknowledged, that row and every newer one stay, and only the rows below it are deleted.
+or lowered. A conversation with a text that may still go out to a node is not touched; for a text
+not yet acknowledged that may still be sealed again, that row and every newer one stay, and only the
+rows below it are deleted.
 The ids of the messages already shown stay, so a deleted text cannot come back.
 `history_retention` reads the setting.
+
+Each message has a lasting id of 16 random bytes, made when it is stored and never sent: a page
+carries it with every message, and the delivery of an own message is read by it, also after a
+reopen. After a delete, a new message that takes the place of an old one never answers for it.
+
+The device keeps the place up to which the user read each conversation, and the list of conversations
+gives the number of messages of the contact after it. A front end moves the place with
+`mark_conversation_read`, naming a message of a page it showed; the place never moves back. Messages the
+user sent are not counted, and neither are the texts of an open message request. The place is stored in the
+encrypted profile and goes nowhere else: it is not a read receipt, and no message or request carries it.
+Each row of the list also carries the local name and the trust state of the contact; a trust record that
+does not read back gives no state at all.
 
 A front end reads a conversation page by page, the newest messages first (50 by default, 1 to 100),
 and hands back the cursor of the last page to get the older one. It deletes a conversation whole, in
@@ -1466,19 +1592,25 @@ Source: `pigeon-store` `history`; `pigeon-sdk` `profile::history`, `handle::hist
 
 ### 6.1 Transport
 
-A node is one `libp2p` 0.57 swarm. It listens on TCP with Noise (which authenticates the peer
+A node is one `libp2p` 0.57 swarm. It listens on TCP with TLS 1.3 (which authenticates the peer
 id) and Yamux. QUIC is built in, but the node listens on QUIC only on an address its owner
 passes to `--listen`, and warns once at start, because nothing limits QUIC handshakes yet. The
 behaviours are `identify` (protocol version string `/pigeon/0`), `ping` and the two
-request-response protocols. A client must dial an address that ends in `/p2p/<peer-id>`, so the Noise
+request-response protocols. A client must dial an address that ends in `/p2p/<peer-id>`, so the TLS
 handshake proves it reached the right node.
+
+For each private network that its owner lists, the node runs one more swarm, with an identity, a port and
+connections of its own: TCP with the key of the network (`pnet`), TLS and Yamux, for other nodes only. It
+serves `identify` and nothing else; clients of every network use the swarm above
+([ADR 0003](../adr/0003-private-network-transport.md) section 4,
+[ADR 0038](../adr/0038-client-access-to-the-networks-of-a-node.md)).
 
 The node identity is an Ed25519 key built at every start from the identity seed that the node keeps
 sealed in its data directory ([ADR 0031](../adr/0031-node-key-at-rest.md)): the peer id and
 therefore the address stay the same across restarts. Peers come only from `--peer`; there is no discovery, no DHT and no
 replication. The node forwards nothing.
 
-Source: `pigeon-node` `node`, `node::swarm`, `main`; `pigeon-libp2p-client` `transport`.
+Source: `pigeon-node` `node`, `node::swarm`, `private_network`, `networks`, `main`; `pigeon-libp2p-client` `transport`.
 
 #### What a client dials
 
@@ -1498,6 +1630,25 @@ carrier-grade NAT also pass; loopback, link-local, multicast, the unspecified ad
 IPv4-mapped addresses stay refused. Both kinds also refuse an address that no node can be at (the
 unspecified, a multicast and the IPv4 broadcast address).
 
+A refused address may still name the node that the person uses, for example when one of two people
+typed `127.0.0.1` and the other `localhost`. The dial then goes to the address that the person typed,
+when all three hold: the filter refused an address that someone else wrote; its `/p2p` id is the id
+of a typed node; and all the typed addresses end in that one id. The refused address itself is never
+dialled, the handshake proves the id as for any dial, and a redial follows the same rule. If the dial
+of the typed address fails, its failure is the one reported. No other failure (a failed lookup, a
+refused connection, a timeout, another node id) starts such a dial. The dial of the address in a
+linking code never does; the reply and the list fetch of the new device, which come after it, follow
+the rule. An address that the filter admits is dialled as written also when it names the own node, so
+no missing dial shows the author of a card that the person uses that node. The add of a contact asks
+the nodes of its card (at most three) at the same time and waits for each of them, so the time between
+two of the requests does not show it either. A later message, confirm or profile fetch still can: it
+stops at the first kept node that answers, and the write grant in a message names the node of the
+person in any case (threat model [2.1](../security/threat-model.md#21-network-and-node-attackers),
+"the nodes of a card are kept with the contact"). The own node sees the lookup of that
+contact, as it sees the lookup of a username. Two public spellings of one node are not covered,
+because neither is refused; nor is a person who typed two node ids, because the nodes may have split
+roles.
+
 The rule fails closed. The list of typed nodes is fixed when the connector is built, so a node typed
 later is judged as written by someone else until the connector is rebuilt; text that does not parse
 as an address names no typed node; an address written by someone else that does not start with a
@@ -1508,11 +1659,51 @@ Source: `pigeon-sdk` `node_address::{TypedNodes, ThirdPartyAddresses, check_dest
 `pigeon-libp2p-client` `resolve`; `pigeon-net` `dial_filter`; `pigeon-cli` `args`; threat model
 [2.1](../security/threat-model.md).
 
+#### Why a node cannot be used
+
+A client that is given a node it cannot use says why, with one state for each reason that a person can
+act on. Each state is classified where it arises and carries no address, no name and no text of the
+resolver or of the node: the person is shown only the node name and port that they typed.
+
+| State | What happened |
+| --- | --- |
+| Name lookup failed | The name did not resolve, or it resolved to no address of a usable family. A lookup that does not answer in time is a time-out, not this state. |
+| Destination refused | An address of the name is one that no node is dialled at (unspecified, multicast, broadcast), or, for an address that someone else wrote, one that the dial filter refuses under the setting and that does not name the one typed node (an address in a linking code is refused also when it names that node). Nothing was dialled. |
+| Connection refused | Every address that was dialled answered that nothing accepts the connection. A mix of refusals and other failures is a connection failure with no state. |
+| Changed node id | The node at an address proved another id than the one that is pinned. On the first use of a typed node the id is learned, and a later connection that proves another id is refused: nothing is stored, the connection is not used, and the person accepts the new id or does not. The connector reports the same fact, for an address that holds its id, when the handshake proves another peer. |
+| Registration closed | The node answered `REGISTRATION_CLOSED` to the first publication of an account or to the first registration of a mailbox of the device, on the authenticated connection. |
+
+A connection that fails in any other way is a connection failure with no state. Its cause names only
+the kind: no address gave a connection, the handshake failed, a limit of the client denied it, or the
+attempt was not carried out. The addresses that were dialled and the text of the transport library
+are dropped where the failure is classified, so neither the printed error nor a log line of the
+client that holds it shows an address that a name resolved to. At the levels that the programs start
+with, no line of the transport libraries names an address that they dial
+([log hygiene](../security/logging.md)). On the command line, `RUST_LOG` at `debug` or `trace` turns
+on lines of those libraries that do; the desktop client reads no `RUST_LOG`.
+
+Registration closed shows only after the attempt to join. For a mailbox the node answers it after the
+signature of the record is checked ([ADR 0021](../adr/0021-mailbox-write-permission.md) section 2.3.1), so only a
+device that holds a validly signed record sees it, and there is no anonymous query of that policy
+(that would tell anybody which nodes take new mailboxes). For an account the node answers before any
+signature check ([ADR 0014](../adr/0014-identity-record-transport.md) section 2.4.1), so whether a node takes new
+accounts is not secret. A mailbox that the node accepted before is not a join: its refusals stay
+transport answers.
+
+A typed host is lower-cased once when it is parsed, so letter case alone never gives two pins, and a
+host that ends in a number but is not a dotted IPv4 address (`127.1`, `0x7f.0.0.1`, `1.2.3`) is refused, because the
+system resolver reads it as an address and one destination would have two spellings. A
+stored node address is at most 255 bytes in binary form (the cap of a contact card and a linking
+code), so a node that is stored can always be written into either.
+
+Source: `pigeon-sdk` `node_address::{ConnectFailure, ReachError, NodeEndpoint}`, `registration`
+(`SdkError::RegistrationClosed`); `pigeon-libp2p-client` `resolve`, `learn`.
+
 ### 6.2 How a node starts
 
 ```mermaid
 flowchart TD
-    A["Refuse a non-Linux target, disable core dumps, check the random generator, refuse SSLKEYLOGFILE"] --> B["Parse flags and PIGEON_ variables"]
+    A["Refuse a target other than Linux and macOS, disable core dumps, check the random generator, refuse SSLKEYLOGFILE, run the cryptographic self-test"] --> B["Parse flags and PIGEON_ variables"]
     B --> C["Install the log filter"]
     C --> D["Runtime with a fixed blocking-thread cap"]
     D --> E["Validate every setting, else exit 1"]
@@ -1522,7 +1713,7 @@ flowchart TD
     G --> H["Open mailboxes.db (refuse a schema it does not know), compute the mailbox share"]
     H --> I["Open directory.db, bound to the peer id"]
     I --> J["Open intro.db and the mailbox service"]
-    J --> K["Build the swarm: TCP, QUIC if listed, Noise, Yamux"]
+    J --> K["Build the swarm: TCP with TLS and Yamux, QUIC if listed"]
     K --> L["Start the intro expiry sweep"]
     L --> M["Listen, print one LISTEN line per address, dial the --peer nodes"]
     M --> N["Serve until Ctrl-C or SIGTERM, then remove the status file"]
@@ -1550,6 +1741,9 @@ defaults and ranges. The main groups:
 - **Connections.** The connection gate is the first behaviour, so a refused connection costs no
   stream: 118 established and 128 in handshake by default, 4 per peer, 16 per source prefix
   (IPv4 /32, IPv6 /56), 4 streams per connection per protocol, an idle timeout of 60 s.
+  The established limit is the total of the node: each private network takes a fixed share of it
+  (16 by default) and the public instance keeps the rest, at least half. Each instance counts its
+  own connections, so a flood on one never takes a slot of another.
 - **Request rate.** Mailbox and directory requests spend tokens from one bucket per connection
   ([ADR 0014](../adr/0014-identity-record-transport.md#211-values-and-rules) section 2.1.1); the
   rate and the burst are node settings, with their defaults in the node guide. A request over
@@ -1614,7 +1808,8 @@ finds or withdraws one). The rules and every value are [ADR 0030](../adr/0030-us
 
 - **The record.** A username is a `HandleEntry`: a name, the account, both identity public keys, a
   version and a time, signed twice (XEdDSA and ML-DSA-87) by the account. A withdrawal is the same
-  record with another kind. The node checks the size, the form, the keys and the held version
+  record with another kind. Each record also says for which of the two keys it is, so an account
+  signs one record per key and a copy sent under the other key is refused. The node checks the size, the form, the keys and the held version
   before it checks any signature, and stores only a record whose two signatures it verified itself
   (ADR 0030 section 2.1).
 - **The node's store.** One table in `directory.db`, one row per network, index kind, key and
@@ -1626,14 +1821,19 @@ finds or withdraws one). The rules and every value are [ADR 0030](../adr/0030-us
 - **Three states.** The account chooses per network: not published, findable by full handle only, or
   findable by name too. A rename withdraws the old name and publishes the new one, at most once
   a day, and the client enforces that limit, because no node sees both names (ADR 0030 section 3).
+  A name counts as withdrawn only when the node confirmed it or serves no entry for it any more;
+  until then the status says it may be found, and no renewal takes it (ADR 0030 section 3).
 - **The SDK.** The owned `Handle` has `publish_username`, `rename_username`, `withdraw_username`,
-  `username_status`, `find_username`, `search_usernames`, `renew_username_if_due` and
-  `add_contact_from_entry`. Each signed step is kept in the store before it is sent, so an interrupted
+  `username_status`, `find_username`, `find_full_handle`, `search_usernames`,
+  `renew_username_if_due` and `add_contact_from_entry`. `find_full_handle` takes the text that a person
+  typed, reads it as a full handle, and then runs the lookup of `find_username`; text that is not a
+  full handle is refused before anything is queued. Each signed step is kept in the store before it is sent, so an interrupted
   call sends the same bytes next time. An entry is valid for 90 days from its signed time, so
   `renew_username_if_due` signs the next version once the entry is old enough (ADR 0030 section 3).
-  Nothing calls it on a schedule yet: the front end that does comes in milestone M2.10, and until
-  then a name lapses 90 days (plus the clock skew) after its last signed `published_at` that a node
-  holds, unless a caller renews it.
+  The desktop client calls it when an account opens and every 24 hours while it stays open; a name
+  whose device does not open the client lapses 90 days (plus the clock skew) after its last signed
+  `published_at` that a node holds.
+  A removed device publishes, renews and withdraws no username.
   A found entry names an account and no node; `add_contact_from_entry` then runs the add of a contact
   card, and the keys served for the account must hash to the account of the entry.
 - **Not a credential.** A username is an alias. The contact is pinned by account id and the safety
@@ -1754,7 +1954,10 @@ that another list was published meanwhile, it joins that list and signs again ab
 
 A recovery that stops after its list may have reached a node keeps its profile, marked
 **unconfirmed**, because its key may already be listed. `--finish`, `--give-up` (which
-publishes a list that revokes the key) and `--resume` settle it. Recovery brings back the
+publishes a list that revokes the key) and `--resume` settle it.
+If the device was removed from the account before its keys went out, `--resume` says so and
+`--give-up` deletes the profile, only when the node serves a list that revokes the key.
+Recovery brings back the
 identity only: the local chat history is not carried over ([section 5.7](#57-local-chat-history)).
 
 Source: `pigeon-sdk` `recovery`, `recovery::activate`, `recovery::finish`,
@@ -1772,41 +1975,67 @@ set, full at 1 024 entries, cannot hold. A notice is stored in the profile and p
 by every command that opens the profile, until the user answers it with `answer-change`. A notice that names a key shows the device by
 its id and its short fingerprint and says that, if the user did not make the change, someone
 else holds the seed. A device that sees its own key removed signs and sends nothing more for
-the account. When a verified list of a contact gains a revoked key, the profile keeps a notice
-about that too; the SDK exposes it, and no command prints it yet.
+the account.
+
+An app that holds the owned handle of the SDK lists the pending notices grouped by change
+(`Handle::own_device_notices`), answers one change as "mine" or "not mine"
+(`Handle::answer_own_device_change`) and is woken when a notice is raised or answered
+(`Handle::own_device_notice_wake`), which carries no notice itself: the stored list is read again. The
+answer is local: it signs, revokes and sends nothing. A device that was removed still lists and answers
+its notices and shows its history, and refuses every send.
+
+When a contact removes or adds a device, the app gets one line for each kind for that contact, with
+the number of devices removed or added since the user last said "got it"
+(`Handle::contact_device_changes`), a call that gives one line back
+(`Handle::acknowledge_contact_device_change`) and a wake
+(`Handle::contact_device_notice_wake`). Showing a line does not end it, and a change that came after
+it was shown stays to be seen while the app keeps one list of a contact and lists again after each
+answer. The first list of a contact raises nothing: there is nothing to compare it with. A line does
+not say who made the change, and it blocks no send. In the CLI, `receive` prints the lines beside a
+message of that account and `contact-devices` shows them and ends one.
+
+Each device of the user raises its own lines about a contact, and none is synchronised. So a line that
+was closed on one device still waits on the other, and it can have another time or another number there.
+A newly linked device receives the account ids of the contacts and not their lists, so the first list it
+fetches is its baseline and it shows no earlier change.
 
 Source: `pigeon-crypto` `identity_records::device_list::observation`; `pigeon-store`
-`own_device_notices`, `contact_device_notices`; `pigeon-sdk` `profile::devices::own_observation`;
-`pigeon-cli` `notices`; [ADR 0027](../adr/0027-own-device-list-change-notice.md) sections 2.2 and 2.4.
+`own_device_notices`, `contact_device_notices`; `pigeon-sdk` `profile::devices::own_observation`,
+`profile::contact_device_notices`; `pigeon-cli` `notices`, `commands::contact_devices`; [ADR 0027](../adr/0027-own-device-list-change-notice.md) sections 2.2 and 2.4.
 
 ### 7.4 Revoking a device
 
 `pigeon-cli devices` lists the devices of the account and `pigeon-cli revoke-device` revokes one
-by id. `pigeon-sdk` does the work: `publish_device_revocation` (another device's key) and
-`publish_own_key_revocation` (its own key) each sign a `DeviceList` that marks the key revoked,
-keep it and publish it in one call. Both take a `UserAuthorization`, made from a password
-confirmation and spent by the call, so a call without it does not compile; a standby or removed
+by id. `pigeon-sdk` does the work: `revoke_device_in_networks` (another device's key) and
+`revoke_own_key_in_networks` (its own key) each sign a `DeviceList` that marks the key revoked,
+keep it and publish it in each network of the account that the device knows, in one call.
+Both take a `UserAuthorization`, made from a password confirmation and spent by the call, so a call without it
+does not compile; a standby or removed
 device revokes no other device. When the node cannot be reached after the signature,
 `publish-device-list` publishes the list kept on the device. `recover --give-up` also revokes a
 key (section 7.2).
 
 A revocation by one device is followed by a **rotation** of the own mailbox: the revoked device
 may still hold the write key, so every remaining device registers its mailbox again with a new
-write key, at a time drawn at random some hours later, and sends the new grant to every active
-device of each accepted correspondent and, through their intro queues, to its own other devices.
-`receive` runs the rotation that is due, retries it on a doubling schedule when a node does not
-answer, and writes each change of its state on standard error. A contact that has not yet seen the
-new list still accepts the messages of the revoked device.
+write key, at a time drawn at random some hours later. Removing a device is finished when your node
+took the new key. Contacts are told one by one; until then their messages take a slower way. The new
+grant goes, through the intro queue, to every active device of each accepted correspondent that ADR
+0021 section 2.15 names and to the own other devices.
+`receive` and the desktop client run the rotation that is due and retry it on a doubling schedule
+when it does not complete; `receive` writes each change of its state on standard error.
+A contact that has not yet seen the new list still accepts the messages of the revoked device.
 
-While unlocked, a device fetches its own `DeviceList` again at a random interval of 15 to 45
-minutes, per network, on a short-lived class N connection, so a change by another holder of the
-seed shows up before the next unlock. Only `receive` drives this schedule today, for the network
-named by `--network`.
+While unlocked, a device fetches its own `DeviceList` at the unlock and again at a random interval
+of 15 to 45 minutes, per network, on a short-lived class N connection, so a change by another holder
+of the seed shows up before the next unlock. `receive` drives this schedule for the network named by
+`--network`, and the desktop client for its network while an account is open; the other commands of
+the command line do not.
 
-Source: `pigeon-sdk` `revocation`, `identity::revoke`, `profile::devices::own_exit`,
-`own_recheck`, `messenger::rotation_run`, `profile::sibling_grant_send`; `pigeon-cli`
+Source: `pigeon-sdk` `revocation`, `identity::revoke_in_networks`, `identity::revoke`,
+`profile::devices::own_exit`, `own_recheck`, `messenger::rotation_run`, `Messenger::fan_out_grants`,
+`profile::sibling_grant_send`; `pigeon-cli`
 `commands::revoke_device`, `commands::recheck`;
-[ADR 0021](../adr/0021-mailbox-write-permission.md) section 2.6.1;
+[ADR 0021](../adr/0021-mailbox-write-permission.md) sections 2.6.1 and 2.15;
 [ADR 0027](../adr/0027-own-device-list-change-notice.md) section 2.2.
 
 ## 8. What is not built yet
@@ -1821,24 +2050,34 @@ Each item is one line; the guides list the details of what the binaries cannot d
 - The write grants that do not fit the linking provisioning: they are held and not sent, and the
   new device reaches each of those contacts by a first message.
 - Linking by QR code: the CLI links by the pasted code only.
-- Hardware key stores (Secure Enclave, TPM) and the password-free mode; macOS and Windows
-  profiles (every native target other than Linux refuses to start).
+- Hardware key stores (Secure Enclave, TPM) and the password-free mode; Windows profiles
+  (the native target gate admits Linux and macOS and refuses every other target) and a supported
+  macOS build (a Mac keeps the login Keychain factor, tier T1, and the CLI and the
+  Keychain unlock, lock and upgrade paths have not been proven on a Mac).
 - Locked memory for the variable-length secret buffers, and Windows locked pages.
 - Replacing the root key: no command does it or re-encrypts the database (section 3.5).
-- The own-list re-check and the rotation run in the CLI `receive` command only.
+- The own-list re-check and the rotation in the command line outside `receive`: its other commands
+  run neither.
 - The synced history: `pigeon-crypto` seals and opens history objects for swarms, nothing stores them
   there; the local chat history of a device is built ([section 5.7](#57-local-chat-history)).
 - A `Profile` command in the CLI and the full-size avatar and banner (their references stay in
   the record; the bytes need the swarm storage). The SDK signs, publishes and reads the profile.
-- The hybrid post-quantum key exchange for the `libp2p` connection: decided, not built
-  ([ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) section 7, item 9, and section 8, R5).
-  A second, post-quantum signature on the session binding is planned for milestone M2, and
-  post-quantum authentication inside libsignal is not planned (section 2.5).
-- The new-message notice in the command line and the desktop client: the receiver of the SDK waits
-  on the stream ([section 6.6](#66-the-new-message-notice)), but neither front end is adapted or
-  measured yet (the desktop client is not built), so each still polls at the interval it passes.
+- Post-quantum authentication: a second, post-quantum signature on the session binding is planned for
+  milestone M2, that of the `libp2p` connection for the nodes of a private network only (milestone
+  M3), and inside libsignal it is not planned (section 2.5). The key exchange of the connection is
+  hybrid already.
+- The measurements of the new-message notice: the command line and the desktop client read at a
+  notice and poll only while no stream is up ([section 6.6](#66-the-new-message-notice)), but the
+  time from a send to its display and the requests of an idle client are not measured yet.
 - Discovery beyond the peer cache and invitations (mDNS, the public DHT, peer exchange), replication and swarm storage.
-- Private networks, governance and administration.
+- Private networks for clients: a node runs one instance for each private network and keeps stores of
+  its own for it ([ADR 0003](../adr/0003-private-network-transport.md) section 4,
+  [ADR 0038](../adr/0038-client-access-to-the-networks-of-a-node.md)). The owner of the node enters
+  accounts by command, and the node takes the proof of an account on a connection
+  ([ADR 0039](../adr/0039-account-proof-on-a-private-connection.md)); the client library and the
+  command line open a private network and prove the account, the desktop client names only the
+  public network, and the certificate half of the membership gate is not built.
+- Governance and administration.
 - OpenMLS and communities: OpenMLS is not a dependency yet.
-- The desktop and web client, and the Node.js binding, the two front ends of the owned handle
-  (section 1).
+- The web client and the Node.js binding (section 1).
+- Adding a device and revoking one in the desktop client; the command line does both.

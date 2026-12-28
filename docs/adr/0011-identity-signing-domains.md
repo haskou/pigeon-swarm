@@ -53,7 +53,7 @@ administrator key is sealed, equivocates or is stolen (2.7).
 Every record the identity key signs has its own domain `pigeon.<purpose>.v<N>`, the signed message is
 `domain || fields`, and the identity key signs nothing else for Pigeon: no bare protobuf, no bare hash, no unprefixed
 bytes. The single registry of strings is the table of ADR 0001 section 2.3.1 with `IDENTITY_KEY_SIGNING_DOMAINS` in
-`crates/proto/src/signing_domains.rs`; this ADR maps records to domains (2.2). Why:
+`crates/proto/src/signing_domains/registry.rs`; this ADR maps records to domains (2.2). Why:
 
 - One domain per record format keeps each format free: the separation does not sit in a field that every format must
   place identically forever (rejected alternative, section 4).
@@ -80,22 +80,22 @@ The account identity key (a libsignal `IdentityKeyPair`, [ADR 0001 section 2.1.1
 
 - Every record the identity key signs has **its own** domain `pigeon.<purpose>.v<N>`, and the signed message is `domain || fields` (ASCII domain, no NUL, no length prefix; [ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4), [A5]). All [A4] and [A5] rules apply: prefix-free, distinct from every other `pigeon.` string, defined in `pigeon-proto` next to the function that builds the message, never `.v10`, a retired domain stays registered.
 - **The identity key signs nothing else** for Pigeon: no bare protobuf, no bare hash, no unprefixed bytes. Its only other messages are the libsignal ones of [check (b)](#why-no-domain-collides-the-check-in-full), which libsignal builds itself.
-- The single registry of strings is the table of ADR 0001 section 2.3.1 with `IDENTITY_KEY_SIGNING_DOMAINS` in `crates/proto/src/signing_domains.rs`. The table below maps records to domains.
+- The single registry of strings is the table of ADR 0001 section 2.3.1 with `IDENTITY_KEY_SIGNING_DOMAINS` in `crates/proto/src/signing_domains/registry.rs`. The table below maps records to domains.
 - A record with several kinds keeps **one** domain and carries a kind byte right after it, as `HandleEntry` does (the table below; [ADR 0030 section 1](0030-usernames.md#1-what-a-username-is-as-built)). A different record format gets a different domain. Verifier rules for the kind byte:
   1. it is **exactly one byte**, right after the domain;
-  2. each domain has its **own closed list** of kind values (for `HandleEntry`: `0x01` entry, `0x02` withdrawal); a value not in that list is rejected before anything after it is decoded;
+  2. each domain has its **own closed list** of kind values (for `HandleEntry`: `0x03` entry and `0x04` withdrawal under the full-handle key, `0x05` entry and `0x06` withdrawal under the name key; `0x01` and `0x02` are retired); a value not in that list is rejected before anything after it is decoded;
   3. the kind byte **alone** decides how the following bytes are decoded: the record carries no second type tag, or, if its encoding has one, that tag must equal the kind byte and the verifier checks it;
   4. a kind value is **never reused**: a retired kind stays in the list as retired, as a retired domain stays registered.
 - **Canonical form** (the rule of `HandleEntry`, [ADR 0030 section 2.1](0030-usernames.md#21-the-refusal-order), applied to every identity-signed record): there is one encoding of the signed bytes. The verifier decodes the record, **rebuilds** `domain || fields` from the decoded values, and rejects the record if the received signed bytes differ from the rebuilt ones; it never verifies a signature over bytes it did not rebuild.
 - **Versions and floors.** Every domain, and every other versioned carrier, follows the agility rules of [ADR 0012 section 10.1](0012-crypto-agility-and-pq-roadmap.md#101-rules-ag1-to-ag9) (the version inside the authenticated bytes, a floor per verifier, a format ratchet per account) and has a row in the registry of [ADR 0012 section 10.2](0012-crypto-agility-and-pq-roadmap.md#102-registry-of-versioned-constructions).
-- **The fields bind their context.** The canonical bytes carry the values that fix where and when a signature is valid, so a signature cannot be moved to another account, version or log: `account_id` and `version` for the identity records (`IdentityDoc`, `DeviceList`, `Profile`), `network_id` and the id of the previous spine entry for governance operations (the signed messages of the governance design, not published yet). An administrator seal carries no position by design (its meaning does not depend on one).
+- **The fields bind their context.** The canonical bytes carry the values that fix where and when a signature is valid, so a signature cannot be moved to another account, version or log: `account_id` and `version` for the identity records (`IdentityDoc`, `DeviceList`, `Profile`), `network_id` and the id of the previous spine entry for governance operations (the signed messages of the governance design, not published yet). An administrator seal carries no position by design (its meaning does not depend on one). A `HandleEntry` also carries, in its kind byte, the index it is for, so a copy of it is not valid under the other key of the same name.
 
 #### The table of records and domains
 
 <!-- identity-signing-domains:start -->
 | Record | Domain | Signed message | Defined in |
 |---|---|---|---|
-| `HandleEntry` | `pigeon.handle-entry.v1` | `domain \|\| u8 kind \|\| u8 len(name) \|\| name \|\| account_id (32) \|\| identity_public_key (33) \|\| identity_pq_public_key (2592) \|\| u8 len(network_id) \|\| network_id \|\| u64 version (BE) \|\| u64 published_at (BE)`, kind `0x01` entry or `0x02` withdrawal | `crates/proto/src/handle_entry.rs`, ADR 0030 section 1 |
+| `HandleEntry` | `pigeon.handle-entry.v1` | `domain \|\| u8 kind \|\| u8 len(name) \|\| name \|\| account_id (32) \|\| identity_public_key (33) \|\| identity_pq_public_key (2592) \|\| u8 len(network_id) \|\| network_id \|\| u64 version (BE) \|\| u64 published_at (BE)`, kind `0x03` entry or `0x04` withdrawal under the full-handle key, `0x05` entry or `0x06` withdrawal under the name key (`0x01` and `0x02`, which named no index, are retired and refused) | `crates/proto/src/handle_entry.rs`, ADR 0030 section 1 |
 | `IdentityDoc` | `pigeon.identity-doc.v2` | `domain \|\| account_id (32) \|\| u64 version (BE) \|\| identity_public_key (33) \|\| identity_pq_public_key (2592) \|\| u8 count \|\| count x (u8 len \|\| network_id) \|\| extras`, network ids strictly ascending | ADR 0011 §2.6.1 |
 | `DeviceList` | `pigeon.device-list.v2` | `domain \|\| account_id (32) \|\| u64 version (BE) \|\| u64 floor (BE) \|\| u32 compacted_count (BE) \|\| u16 count (BE) \|\| count x (auth_public_key (33) \|\| u8 device_id \|\| u8 state \|\| u64 added_at (BE)) \|\| extras`, state `0x01` listed or `0x02` revoked, keys strictly ascending | ADR 0011 §2.6.1, ADR 0025 |
 | `Profile` | `pigeon.profile.v2` | `domain \|\| account_id (32) \|\| u64 version (BE) \|\| u16 len (BE) \|\| display_name \|\| u16 len (BE) \|\| bio \|\| thumbnail(avatar) \|\| thumbnail(banner) \|\| reference(avatar original) \|\| reference(banner original) \|\| extras`; thumbnail `0x00` or `u8 format \|\| u16 width \|\| u16 height \|\| u32 len (BE) \|\| image`; reference `0x00` or `u8 format \|\| sha256 (32) \|\| u32 byte_length (BE) \|\| u16 width \|\| u16 height`; format `0x03` WebP only (`0x01` and `0x02` reserved and refused) | ADR 0011 §2.6.1 |
@@ -114,7 +114,7 @@ The account identity key (a libsignal `IdentityKeyPair`, [ADR 0001 section 2.1.1
 
 `DeviceList` is signed by any device of the account (all share the identity key, [ADR 0001 section 2.1.1](0001-seed-and-identity-derivation.md#211-what-is-frozen-and-the-identity-the-seed-and-the-accountid)); governance operations are signed by the identity keys of the network's administrators (governance design, not published yet). The `AccountSeal` domain is registered as designed (`IDENTITY_KEY_SIGNING_DOMAINS` and `DESIGNED_NOT_YET_IN_CODE`; [ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4) row "not yet in code"); the seal build defines it in `pigeon-proto` ([ADR 0022 section 2.1](0022-account-seal.md#21-the-record); not built yet, planned for milestone M2.9).
 
-The domains of the **device authentication key** are not in this table. The nine domains of `DEVICE_AUTH_SIGNING_DOMAINS` (the mailbox get and register proofs, the device bundle, the prekey batch, the session binding `pigeon.session-binding.v1` of the [CB1 rules](#the-bound-reply-session-cb1), the intro-queue read and confirm, and the linking close and confirm) are registered in the [ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4) table, and the registry tests keep them prefix-free against the domains here.
+The domains of the **device authentication key** are not in this table. The eleven domains of `DEVICE_AUTH_SIGNING_DOMAINS` (the mailbox get and register proofs, the device bundle, the prekey batch, the session binding `pigeon.session-binding.v1` of the [CB1 rules](#the-bound-reply-session-cb1), the intro-queue read, confirm and notify, the linking close and confirm, and the account proof of a connection `pigeon.network-access.v1` of [ADR 0039 section 2.1](0039-account-proof-on-a-private-connection.md#21-the-proof)) are registered in the [ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4) table, and the registry tests keep them prefix-free against the domains here.
 
 **The temporary identity of device linking** ([ADR 0025 section 10](0025-device-linking-bundle.md#10-devices-the-user-steps) step 1, [ADR 0025 section 9.2](0025-device-linking-bundle.md#92-the-bundle-and-what-is-signed)) is a libsignal identity key, though not the account's. It signs its two libsignal prekeys, which check (b) of [section 2.2](#why-no-domain-collides-the-check-in-full) covers unchanged, and one Pigeon record, so its domain belongs to the identity-key list and its first-byte rule. The account identity key never signs `pigeon.linking-bundle.v1`, and the temporary identity signs nothing else (a separate `TemporaryIdentity` type, [ADR 0025 section 9.1](0025-device-linking-bundle.md#91-the-values-of-one-linking)).
 
@@ -169,8 +169,8 @@ whatever follows. The decision rests on three checks, each with a test over both
 
 A new record or a new protocol that the identity key signs gets a new domain by addendum, and its prefix goes into the
 libsignal context list and the table of check (b) of [section 2.2](#why-no-domain-collides-the-check-in-full) before the code ships; a libsignal bump re-reads every
-`calculate_signature` caller (ADR 0001 section 2.8.1). The tests are in `crates/proto/src/signing_domains.rs` and its
-submodules (each with planted-bug controls): prefix-freeness within and across the two key lists, the label form, the
+`calculate_signature` caller (ADR 0001 section 2.8.1). The tests are in the
+submodules of `crates/proto/src/signing_domains.rs` (each with planted-bug controls): prefix-freeness within and across the two key lists, the label form, the
 first-byte rule, the registry scan, the table check of 2.2, the libsignal contexts and the protobuf tests.
 
 ### 2.6 The identity records and the first message
@@ -296,14 +296,17 @@ identity key" below (points 1 to 3). A label names an existing list and changes 
   every device shares. This refusal binds an honest or locked revoked device only; a revoked device whose identity key
   is in an attacker's hands can name another device's address on a later message of a session it holds, which is the
   limit of ADR 0014 section 2.4 "What authorization does not give". Messages accepted before the commit stay, because a
-  `DeviceList` carries no revocation time. The safety number does not change, so sending is not blocked; one system
-  notice per removed device says it. The notice is stored in the same transaction as the revoked key, one per key newly
-  in the contact's revoked set (or held live and revoked by a floor) and none for a contact seen for the first time,
-  and it stays until the user acknowledges it, so a client that was closed, or a bot that never reads events, still
-  shows it (the pattern of ADR 0027 §2.5). A notice names a device only while the contact record holds its key as
-  revoked; the notices of keys the record no longer holds (a floor dropped them, [merge list](#devicelist-keys-ids-and-the-merge) point 7.7) are counted
-  in one aggregate notice per contact, so a contact keeps at most 1 024 + 1 notices and a full store of notices never
-  refuses a revocation ([merge list](#devicelist-keys-ids-and-the-merge) point 6.6).
+  `DeviceList` carries no revocation time. The safety number does not change, so sending is not blocked. The user is
+  told by one system notice for each kind (devices removed, devices added) and contact, with a count; it stays until the
+  user acknowledges it, and being shown is no acknowledgement. A stored notice of a removal is written in the same
+  transaction as the revoked key, one per key newly in the contact's revoked set (or held live and revoked by a floor)
+  and none for a contact seen for the first time; the added devices are one count, written in the transaction that
+  stores the list (["When an addition is counted"](#when-an-addition-is-counted)). So a client that was closed, or a bot
+  that never lists a notice, still shows it (the pattern of ADR 0027 §2.5). A notice names a device only while the
+  contact record holds its key as revoked; the notices of keys the record no longer holds (a floor dropped them, [merge
+  list](#devicelist-keys-ids-and-the-merge) point 7.7) are counted in one aggregate notice per contact, so a contact
+  keeps at most 1 024 + 2 notices, the count of the added devices included, and a full store of notices never refuses a
+  revocation or a list ([merge list](#devicelist-keys-ids-and-the-merge) point 6.6).
 - Residual (LOW, as on the node): a node or relay that holds a genuine stale list whose tombstone the client has not
   learned can corrupt its ML-DSA signature and make the client spend one ML-DSA-87 verification per answer, bounded by
   the fetches the client itself makes. A client cannot refuse a key for a revocation it was never given; the merged
@@ -339,9 +342,11 @@ what a device id proves outside first messages (receipts, read state):
    account, not only a reused one; this widens the exposure of the reply path (so the provenance rule matters for every
    id), but it is not a new attacker: it is the seed holder of reason 2.
 4. **What a client attributes.** The safety number, the conversation, the author line, delivery receipts and read state
-   are per account (not built yet); no screen of v1 shows the sending device of a message, and the device id on a receipt is
-   the same unauthenticated claim. A client must therefore never use the device id of a received message as an
-   authorization: those rest on the account or on signed records.
+   are per account. The desktop client has the safety number and the conversation; it shows an acknowledged message as
+   sent, and the place up to which a chat was read stays on the device. The author line is not built yet. No screen of v1
+   shows the sending device of a message, and the device id on a receipt is the same unauthenticated claim. A client must
+   therefore never use the device id of a received message as an authorization: those rest on the account or on signed
+   records.
 
 **The device bundle record is not signed by the identity key** (the *bundle list*). The bundle a device
 publishes in the swarms gets no Pigeon identity signature and no domain:
@@ -716,7 +721,7 @@ This block holds the values and rules of the identity records of section 2.6. Th
 
 **Text rule.** The display name refuses every control character (U+0000 to U+001F and U+007F to U+009F); the bio refuses the same set except the line feed U+000A. A program that prints a contact's text then cannot be made to rewrite a terminal with an escape sequence. Bidirectional controls stay allowed, since right-to-left scripts use them; a front end isolates the text it shows (FSI and PDI). There is no normalisation rule: the bytes are signed as they are. The rule and the caps run in the `pigeon-proto` decoder and in the encoder, before any signature, so a node that runs the decoder enforces them too, and a record that breaks them is refused with no signature run. A bio that is empty is absent: an explicit empty field, a repeated field and a field out of order fail the strict re-encode like any other default.
 
-**Writer and reader of a `Profile`.** The writer (`pigeon_core::profile_record::sign_own_profile`, called by `Messenger::publish_own_profile`) runs every check that needs no signature first: each thumbnail goes through the received-picture check of ADR 0017 section 2.4 (which refuses a container with an `EXIF`, `ICCP` or `XMP` chunk, so no camera metadata is signed), then the record rules (caps, text rule, critical extensions). The version is the held own version plus one, the unknown capabilities and non-critical extensions of the held profile are carried forward, and the signed bytes are kept in the profile file before the first request leaves, so a resend sends the very bytes (both signatures are randomized, and a second signature over one version is a fork to every holder of the first). When a node answers `STALE` (another device of the account published a version at or above this one) the writer reads the profile the node holds, verifies it with the own keys, holds it as the accepted profile and returns a typed error; it never overwrites a profile it did not see, and the caller applies the edit again on top of the adopted one. `UNKNOWN_ACCOUNT` is one typed error and no retry. The reader (`pigeon_core::profile_record::read_contact_profile`, called by `Messenger::fetch_contact_profile`) is the one path from served bytes to a profile a front end shows: the bytes identical to the held ones change nothing and run no signature; otherwise the record cap, the strict decode, the format, the caps and the text rule run, then the account of the record must equal the account of the contact, then the version must be above the held one, and only then both signatures are checked over the rebuilt bytes, `XEdDSA` first. The keys are the ones the stored contact record pins, never a key from the profile or from a served document. Only a verified newer profile replaces the held one, in one compare-and-swap; a refused record changes nothing. The pictures are checked after the signatures, and a picture that fails is dropped with the record kept. A held profile is verified again with the pinned keys every time it is shown. Not built: the original pictures themselves (the references stay in the record; the bytes need the M2 storage) and the second-source fetch of the profile of a first-time reader, which the multi-node fetch work closes, before Gate M2, as it closes residual R9 of ADR 0014 (a node that withholds a newer record can show an older one only until a newer one is fetched, because the held version never goes back).
+**Writer and reader of a `Profile`.** The writer (`pigeon_core::profile_record::sign_own_profile`, called by `Messenger::publish_own_profile`) runs every check that needs no signature first: each thumbnail goes through the received-picture check of ADR 0017 section 2.4 (which refuses a container with an `EXIF`, `ICCP` or `XMP` chunk, so no camera metadata is signed), then the record rules (caps, text rule, critical extensions). The version is the held own version plus one, the unknown capabilities and non-critical extensions of the held profile are carried forward, and the signed bytes are kept in the profile file before the first request leaves, so a resend sends the very bytes (both signatures are randomized, and a second signature over one version is a fork to every holder of the first). When a node answers `STALE` (another device of the account published a version at or above this one) the writer reads the profile the node holds, verifies it with the own keys, holds it as the accepted profile and returns a typed error; it never overwrites a profile it did not see, and the caller applies the edit again on top of the adopted one. `UNKNOWN_ACCOUNT` is one typed error and no retry. The reader (`pigeon_core::profile_record::read_contact_profile`, called by `Messenger::fetch_contact_profile`) is the one path from served bytes to a profile a front end shows: the bytes identical to the held ones change nothing and run no signature; otherwise the record cap, the strict decode, the format, the caps and the text rule run, then the account of the record must equal the account of the contact, then the version must be above the held one, and only then both signatures are checked over the rebuilt bytes, `XEdDSA` first. The keys are the ones the stored contact record pins, never a key from the profile or from a served document. Only a verified newer profile replaces the held one, in one compare-and-swap; a refused record changes nothing. The pictures are checked after the signatures, and a picture that fails is dropped with the record kept. A held profile is shown only after it was verified with the pinned keys: the read of one profile and the list of message requests verify it at every read, and the contact list verifies it once for the same stored bytes in an open account and again when one byte of the profile or of the contact record changed (ADR 0028 section 2.9). Not built: the original pictures themselves (the references stay in the record; the bytes need the M2 storage) and the second-source fetch of the profile of a first-time reader, which the multi-node fetch work closes, before Gate M2, as it closes residual R9 of ADR 0014 (a node that withholds a newer record can show an older one only until a newer one is fetched, because the held version never goes back).
 
 ##### `DeviceList`: keys, ids and the merge
 
@@ -726,14 +731,14 @@ This block holds the values and rules of the identity records of section 2.6. Th
 2. A device id is **reused** once its holder is revoked: `add` refuses only an id that an active key holds.
 3. The merge is a join **per key**: the entries of one key in two lists join to (the smaller device id, revoked in either). Minimum and logical or are semilattices, so their product is one: the merge is commutative, associative and idempotent, and a revoked key stays revoked in every merge. **Pinned keys:** a contact's reloaded list (point 5) can hold a key in a third state, pinned, never on the wire. The join of one key keeps the smallest id of all sides, revoked ones included; it is revoked if either side is; otherwise it is listed if a listed side carries that smallest id, and pinned if not (listed at x joined with pinned at x is listed at x, in both orders). It is the image of (smallest listed id, smallest pinned id, smallest revoked id), so it is still commutative, associative and idempotent (proptest `the_entry_join_with_pins_is_a_semilattice`). So a pin is **lifted** only by a newer list the join takes that lists the key live under an id at or below the pinned one, and the key is then listed under that id: exactly the state the joined list held before the reload. Another pin never lifts it. **Under floors** the join also takes the larger floor, the smaller `added_at` of each key and the revocations a floor implies, and drops the tombstones below its floor (point 7.3).
 4. **Which key holds an id** is computed when the set is read, never stored: among the keys that carry the id and are not revoked, the largest (byte order) is **active**; the others are **standby** (two devices linked concurrently under one id). A standby key is valid for nothing; the device sees it, revokes its own key and links again. Because the view is a function of the merged set, it does not depend on the order of merges, and a revoked key is never active. A pinned key (point 3; only in a contact's reloaded list) takes part in the choice of its id and never holds it: if the largest live key of an id is pinned, no key holds that id (fail closed), and a pinned key reads as standby. A pin counts as an entry for every cap and room check. **Contacts join and never replace**: a verifier that holds a list for the account passes it to `VerifiedDeviceList::verify(bytes, keys, Some(&known))`; the received version must be higher, and the result is `known ⊔ received` with the received version. An owner device may publish a higher version that did not see a revocation yet (a list that was never merged); replacing the held list with it would bring the revoked key back. Test `a_contact_joins_a_newer_unmerged_list_and_never_gets_a_revoked_key_back` (v4 with V3 revoked, then an unmerged v6 that lists V3), with the replacing result as its control. **An owner device adopts and never joins.** Its held own list is the `DeviceList` of its own records ([ADR 0025 section 9.10](0025-device-linking-bundle.md#910-the-new-device-after-the-reply)). Besides the keeps of gated operations ([ADR 0027 section 10](0027-own-device-list-change-notice.md#10-values-and-stored-forms-of-the-notice)), that list is replaced only by a list a node served on a learning fetch (the re-check of the own list, [ADR 0027 section 8](0027-own-device-list-change-notice.md#8-open-points) O1, the fetch of an own-device send and the one receive-side fetch of an own-account message), never by a list attached to a message nor inside an own-list publication, linking or recovery. It is replaced only when, in this order: the profile holds confirmed own records and no offered key ([ADR 0025 section 9.9](0025-device-linking-bundle.md#99-step-3-the-reply-and-step-4)); its own key is not revoked in the observed set; the served version is above the held one; the held list joined with the served one is the served one (point 3); the served list lists the own key as the active holder of its listing id; and both signatures verify. The replacement is a compare-and-swap in the transaction of the observation of that list (ADR 0027 §2.2 step 4); the `IdentityDoc` is not replaced. Any other served list teaches only through the observation step, which may refuse a key and never admits one. A message from a sibling the held list does not name is refused, fail closed; such a refusal triggers at most one learning fetch per profile open, after which the message is opened once more.
-5. Entry margin: the entry cap (1 024 entries per list, each 43 bytes in the signed layout) instead of 127 ids; at most 127 devices are active at once. Tombstone compaction (point 7) makes it a cap per list: a writer that needs room drops the tombstones below a new floor. **At the cap** (enforced: `DeviceSet::add` and `DeviceSet::merge` return `RecordError::DeviceListFull`): a key is added only through compaction (point 7.4), which refuses with `DeviceListFull` when no tombstone can be dropped, and an owner merge whose union passes the cap is refused, but a **revocation still works and can be published**: it sets the flag of an existing entry and adds none, so the list stays at the cap and is signed as v+1 as usual. A contact whose join would pass the cap keeps its list and applies the tombstones of the received one by point 6.3 (a revocation it has room for is never lost; a key past the room stays unknown, and no later list can make it active, because at the cap every join with a new key takes this fallback again, and this holds across a restart, see point 5); it adds no listed key (an addition it cannot hold is not trusted). **Across a restart** the joined list is rebuilt, not re-derived: a contact stores, beside its newest signed list and its revoked set, the **allowed pairs** (the active keys of the joined list that the newest list lists under the same id) and the **pinned pairs** (every other live key of the joined list, under the id the joined list holds it), as the reload guard of the contact record (store format 5), made by `VerifiedDeviceList::reload_state` from the joined list and the newest list (no caller names a set), exactly when a rebuild from the newest list and the revoked set alone fails or differs from the rebuild with those pairs (a standby key alone makes them differ, although the plain rebuild then admits no more than the joined list; the rebuild with the pairs also takes the stored floor, count and `added_at` values of point 7.7, so a floor or an `added_at` the newest list does not carry makes them differ too). The load rebuilds the list from them (the allowed pairs listed, the pinned pairs pinned by point 3, the revoked keys applied), so a restart admits no more than the joined list did, frees no room (a pin counts for the cap) and never undoes a revocation. A joined-active device the newest list omits (or lists under another id) stays pinned, unusable, until a newer list the join takes relists it at or below its id (availability only, fail closed).
+5. Entry margin: the entry cap (1 024 entries per list, each 43 bytes in the signed layout) instead of 127 ids; at most 127 devices are active at once. Tombstone compaction (point 7) makes it a cap per list: a writer that needs room drops the tombstones below a new floor. **At the cap** (enforced: `DeviceSet::add` and `DeviceSet::merge` return `RecordError::DeviceListFull`): a key is added only through compaction (point 7.4), which refuses with `DeviceListFull` when no tombstone can be dropped, and an owner merge whose union passes the cap is refused, but a **revocation still works and can be published**: it sets the flag of an existing entry and adds none, so the list stays at the cap and is signed as v+1 as usual. A contact whose join would pass the cap keeps its list and applies the tombstones of the received one by point 6.3 (a revocation it has room for is never lost; a key past the room stays unknown, and no later list can make it active, because at the cap every join with a new key takes this fallback again, and this holds across a restart, see point 5); it adds no listed key (an addition it cannot hold is not trusted). **Across a restart** the joined list is rebuilt, not re-derived: a contact stores, beside its newest signed list and its revoked set, the **allowed pairs** (the active keys of the joined list that the newest list lists under the same id) and the **pinned pairs** (every other live key of the joined list, under the id the joined list holds it), as the reload guard of the contact record (store format 6), made by `VerifiedDeviceList::reload_state` from the joined list and the newest list (no caller names a set), exactly when a rebuild from the newest list and the revoked set alone fails or differs from the rebuild with those pairs (a standby key alone makes them differ, although the plain rebuild then admits no more than the joined list; the rebuild with the pairs also takes the stored floor, count and `added_at` values of point 7.7, so a floor or an `added_at` the newest list does not carry makes them differ too). The load rebuilds the list from them (the allowed pairs listed, the pinned pairs pinned by point 3, the revoked keys applied), so a restart admits no more than the joined list did, frees no room (a pin counts for the cap) and never undoes a revocation. A joined-active device the newest list omits (or lists under another id) stays pinned, unusable, until a newer list the join takes relists it at or below its id (availability only, fail closed).
 6. **Contacts learn the tombstones of a list below the one they hold** (the client side of [ADR 0014 section 2.4](0014-identity-record-transport.md#24-who-may-write)). Point 4 joins only a **newer** list, and the version rule refuses the others before any signature. So a verifier loses a revocation that reaches it late: it holds v6 from an owner device that never saw v4, then v4, which revokes key K, arrives; `verify` answers `NotNewer`, and K stays the active holder of its id for that verifier (it keeps encrypting to K and accepting K's messages) until a merged v7 reaches it, which may be never. The rule applies to every verifier that holds a list: a contact, and an owner device for its own account. An owner device reads the holder of a device id of its own account by the same rules: a key that a full list revoked by its floor is no holder (point 7.2), whichever own list still lists it.
    1. **Which lists.** Every `DeviceList` the verifier receives, on any path: a fetch from any node, each answer of a fetch that asks several nodes, a relay, a bridge. A version above the held one goes to `verify` (point 4); a version equal to or below it (lower, equal and identical, or an equal-version fork) goes to the stale step. A fetch that asks several nodes passes **every** answer on, the lower ones included; keeping only the highest answer would drop the revocation (the client form of ADR 0014 O7).
    2. **The stale step** is the node's rule of [ADR 0014 section 2.4](0014-identity-record-transport.md#24-who-may-write) and the same code (`new_tombstones`, `with_tombstones`): canonical decode, key forms and the account, with no signature; the format ratchet of [ADR 0014 section 2.9](0014-identity-record-transport.md#29-replay-and-rollback-version-floors) (AG6), applied by the client to the signing-domain version it holds for the account (the client floor is the one that counts for a reader): a list in a refused format teaches nothing; then the **new tombstones**: keys the list revokes that the held list has as not revoked, and keys it revokes that the held list lacks, while the held list has room under the 1 024-entry cap, in ascending key order. If there is none, nothing is learned and **no signature is verified**: a replay, an identical copy of the held version or an already learned list costs a decode and map lookups. Otherwise both signatures under the keys of ["Which keys verify"](#which-keys-verify-the-identity-conflict-the-version-rule) (`XEdDSA` first, ML-DSA-87 only if it passed); a failure teaches nothing. The result is the held list with only those tombstones applied: a held key is marked revoked and keeps its id, an unknown key is added as revoked under the list's id. No listed key, no addition, no id and no version of the stale list is taken. Under floors the new tombstones also hold the revocations the stale list's floor implies, and the result takes the larger floor and count (point 7.6). A pinned key of the held list (point 3) is read as listed, both for the check that finds nothing new and for the result: a stale tombstone of a pinned key is new (it revokes a live key), a pin counts for the room, and the stale step never lifts a pin (every pinned key it does not revoke stays pinned; one view, `PinnedView` in `crates/crypto/src/identity_records/device_list/reload.rs`, serves every such site).
    3. **A list that revives a key** (the `CONFLICT` list of [ADR 0014 section 2.4](0014-identity-record-transport.md#24-who-may-write)). A contact does not refuse it: point 4 joins, so a newer v6 that lists K (revoked in the held v4) and revokes J leaves K and J revoked, with v6's additions and version. The client keeps a `VerifiedDeviceList`, not the node's `DeviceListJoin`: `DeviceListJoin::accept` refuses such a list and keeps its floor, which a node needs (it serves the stored bytes, and its answer makes the publisher merge) and a contact does not (joining also gives it v6's new devices). **Exception at the cap:** the cap fallback of point 5 (`with_revocations_of`, `crates/crypto/src/identity_records/device_list/merge.rs`, called by `join_known`) applies the received list's tombstones by the rule of the stale step (2), so a revocation the contact has room for is never dropped, also one for a key the held list lacks. A fallback that marked revoked only the keys the held list has would drop that tombstone even with room for it, and a later newer list that lists that key, with a union under the cap, would then make it active for the contact although a verified list revoked it (reachable only near the 1 024 entries of a list, with a fork). The pins of the held list count for the cap decision and the room, and go through the same view as in the stale step (2): a tombstone of a pinned key revokes it, and the fallback never lifts a pin, even when the received list lists the key under its id. The fallback learns the revocations a floor implies as the stale step does (point 7.6).
    4. **Both orders** (v4 revokes K and lists J; v6 lists K, revokes J and never saw v4). v4 then v6: the join is v6 with K and J revoked. v6 then v4: the held list stays v6, K is learned from v4, K and J are revoked. The revoked set is the same in both orders, also when one of the lists carries a floor that implies a revocation (point 7.6; test `the_stale_step_learns_the_revocations_a_floor_implies`). The active set can differ only by the additions of the lower list, which the stale step does not take (a delay for a new device, never a revival); the merged v7 (ADR 0014 F6) closes it.
-   5. **Sessions and messages of a key that becomes revoked.** In the same SQLCipher transaction that stores the updated list, the client deletes every libsignal session record under that key's address (`device_address(account, key)`, ["The device address"](#the-device-address)) and every write grant that key gave, in every network (`received_grants::delete_sender_in`, [ADR 0021 section 2.5.1](0021-mailbox-write-permission.md#251-the-write-permission-holders-grants-accepting-a-grant-the-store-rules-values-and-rules)), and drops the outgoing copies queued for that device (they are not sent to another device). From that commit nothing is encrypted to the key (a send goes only to the `active_device` holders, and ["The device address"](#the-device-address) makes a new holder of the id a new address), and a message from it is refused: a message is accepted only from a device whose key is the active holder of its id in the held list (an address the held list does not name is accepted only from a session-starting message, judged by the records it carries with no node lookup, the [decrypt-then-bind list](#decrypt-then-bind) and the decision row "Sender records in the first message" of [2.6.6](#266-decision-rows-of-the-identity-records-and-the-first-message); any other message from it is refused; a message names its sender only once a `DeviceList` a node served in this open of the profile confirmed the device, [CB1 rule R4](#the-bound-reply-session-cb1)). The check uses the sender's address before decryption when the address is known, otherwise right after, and a session that the message created is deleted with it. So a `PreKeySignalMessage` that names the revoked address is refused too, although libsignal would accept it (it checks only the identity key, which every device shares). This refusal binds an honest or locked revoked device only: messages are not signed by the device key (except the CB1 binding of a session-starting message, the [CB1 rules](#the-bound-reply-session-cb1), which refuses a first message under another device's id) and every device shares the identity key, so a revoked device whose identity key is in an attacker's hands can name another device's address on a later message of a session it holds; that limit is [ADR 0014 section 2.4](0014-identity-record-transport.md#24-who-may-write) "What authorization does not give". A refused message is not shown or acknowledged. Messages accepted before the commit stay as they are: a `DeviceList` carries no revocation time, so they cannot be judged after the fact. At start-up the client deletes the sessions of every key its stored lists hold revoked, so a crash between learning and deleting leaves no usable session.
-   6. **What the user sees.** The safety number does not change (the identity key is the same), so sending is not blocked and no verification warning appears. In the conversations with that contact, one system notice says that one of their devices was removed and that its messages are no longer accepted. The notice is the same whether the revocation came in a newer list or was learned from a stale one. **The notices a contact keeps:** a notice that names a device (its id and key) exists only for a key that the stored contact record holds as revoked, a tombstone of its revoked set. In every transaction that writes the record (a newer list, the stale step, the cap fallback, a commit on the unchanged contact), after the new notices are raised, every pending notice of a key that the new record no longer holds (a tombstone a floor dropped, row D22 of ADR 0025 Appendix A, or a live key a floor revoked, which leaves no tombstone, point 7.2, raised in that commit) leaves and is counted in **one aggregate notice** of that contact: a count n of removed devices (at least 1, saturating at the `u32` maximum), with no device id and no key; a contact has at most one. The notice does not name the device to the user, so the count loses nothing shown. Bound, by construction: at most 1 024 notices that name a device (`MAX_REVOKED_KEYS`, the cap of the revoked set) plus the aggregate, 1 025 per contact; `ContactDeviceNoticesFull` stays as a check that no write reaches, so the notices never refuse a revocation. Acknowledging the aggregate subtracts the count the user was shown (the largest one acknowledged for that contact) and deletes it at 0, so a removal counted between the read and the acknowledge stays pending. The wording belongs to the UX design. The refusal of a revoked key (points 5 and 8) applies to sessions and messages **labelled with that key**; it does not apply to a stale first message under an id that a new device now holds, which is labelled with the new holder's key; such a message fails the CB1 binding and is refused (["What a device id proves"](#what-a-device-id-proves)).
+   5. **Sessions and messages of a key that becomes revoked.** In the same SQLCipher transaction that stores the updated list, the client deletes every libsignal session record under that key's address (`device_address(account, key)`, ["The device address"](#the-device-address)) and every write grant that key gave, in every network (`revoked_keys::delete_rows_in` of `pigeon-store`, for the sessions, the grants and the copies below, [ADR 0021 section 2.5.1](0021-mailbox-write-permission.md#251-the-write-permission-holders-grants-accepting-a-grant-the-store-rules-values-and-rules)), and drops the outgoing copies queued for that device (they are not sent to another device). The cost of that deletion follows the rows the account holds, never the length of the list: the names of the account are listed once for each family, a key that holds no row costs no store call of its own, a key that holds one costs the deletion in the families that hold it and in no other, and the finished records of the outbox are pruned once for all keys. A list of 1 023 revoked keys from an account with no row costs the same six store calls as a list with one. What a key that holds a row adds, and how many can, is in [ADR 0028 section 2.10](0028-where-rules-and-ports-live.md#210-the-local-chat-history), "Outside the measured figure". From that commit nothing is encrypted to the key (a send goes only to the `active_device` holders, and ["The device address"](#the-device-address) makes a new holder of the id a new address), and a message from it is refused: a message is accepted only from a device whose key is the active holder of its id in the held list (an address the held list does not name is accepted only from a session-starting message, judged by the records it carries with no node lookup, the [decrypt-then-bind list](#decrypt-then-bind) and the decision row "Sender records in the first message" of [2.6.6](#266-decision-rows-of-the-identity-records-and-the-first-message); any other message from it is refused; a message names its sender only once a `DeviceList` a node served in this open of the profile confirmed the device, [CB1 rule R4](#the-bound-reply-session-cb1)). The check uses the sender's address before decryption when the address is known, otherwise right after, and a session that the message created is deleted with it. So a `PreKeySignalMessage` that names the revoked address is refused too, although libsignal would accept it (it checks only the identity key, which every device shares). This refusal binds an honest or locked revoked device only: messages are not signed by the device key (except the CB1 binding of a session-starting message, the [CB1 rules](#the-bound-reply-session-cb1), which refuses a first message under another device's id) and every device shares the identity key, so a revoked device whose identity key is in an attacker's hands can name another device's address on a later message of a session it holds; that limit is [ADR 0014 section 2.4](0014-identity-record-transport.md#24-who-may-write) "What authorization does not give". A refused message is not shown or acknowledged. Messages accepted before the commit stay as they are: a `DeviceList` carries no revocation time, so they cannot be judged after the fact. A row that a damaged or restored file holds under a revoked key is deleted by a sweep that runs once in each open of the profile. The own account is swept at the open. A contact is swept before the first use of a session, a queued copy or a received grant of that account; every contact is swept before the first receive and before the received grants are listed for a new device; and the rest are swept one account at a time while the profile has nothing else to do (`crates/sdk/src/profile/directory/contact_sweep.rs`). The unlock does not wait for the contacts, because the number of accepted contacts has no cap. A sweep that fails is the error of the send or the receive that asked for it, which then does nothing, and the next one tries again. So no stored row of a contact is used before the sweep of its account. The refusals of this point do not depend on the sweep: they read the held list.
+   6. **What the user sees.** The safety number does not change (the identity key is the same), so sending is not blocked and no verification warning appears. In the conversations with that contact, the user sees one system notice for each kind and contact, with a count; it stays until the user acknowledges it, and being shown is no acknowledgement. The notice of the kind "removed" says how many devices were removed and that their messages are no longer accepted; it is the same whether the revocation came in a newer list or was learned from a stale one. The notice of the kind "added" says how many devices were added, and not who added them: a new phone and a thief who holds the seed look the same. **The notices a contact keeps:** a notice that names a device (its id and key) exists only for a key that the stored contact record holds as revoked, a tombstone of its revoked set. In every transaction that writes the record (a newer list, the stale step, the cap fallback, a commit on the unchanged contact), after the new notices are raised, every pending notice of a key that the new record no longer holds (a tombstone a floor dropped, row D22 of ADR 0025 Appendix A, or a live key a floor revoked, which leaves no tombstone, point 7.2, raised in that commit) leaves and is counted in **one aggregate notice** of that contact: a count n of removed devices (at least 1, saturating at the `u32` maximum), with no device id and no key; a contact has at most one. The notice does not name the device to the user, so the count loses nothing shown. Bound, by construction: at most 1 024 notices that name a device (`MAX_REVOKED_KEYS`, the cap of the revoked set) plus the aggregate and the count of the added devices, 1 026 per contact; `ContactDeviceNoticesFull` stays as a check that no write reaches, so the notices never refuse a revocation or a list. **The added devices** are one count of that contact (at least 1, saturating at the `u32` maximum) with the time of the last addition, and no device id and no key. The count has a place of its own, so an addition never pushes out a removal, and it goes down only when the user acknowledges it: a device that is added and then removed gives one line of each kind, both true. The user is shown at most two lines per contact: the removed devices, with the number of the named notices and of their aggregate together, and the added devices. A line is taken back by value, once, and by one rule for both kinds: the acknowledgement removes the notices it counted and subtracts the count it was shown, a count is deleted at 0, and the line of the other kind stays, so a change that came between the read and the acknowledgement stays pending. A shown count above the stored one is **stale** (an earlier acknowledgement took it) and removes nothing from that count, so a count taken back a second time takes no newer change while fewer than that count have come since. Limit: a program that lists one contact twice and takes both lines back can end as many unseen changes as the second line counts without a name; so a program keeps one list of a contact and lists again after each acknowledgement. **When an addition is counted:** in the transaction that stores a verified list, for each key that is live in the new joined list (active or standby) and that the held joined list, the one read for the compare-and-swap, holds in no state (every case: ["When an addition is counted"](#when-an-addition-is-counted)). The wording belongs to the UX design. The refusal of a revoked key (points 5 and 8) applies to sessions and messages **labelled with that key**; it does not apply to a stale first message under an id that a new device now holds, which is labelled with the new holder's key; such a message fails the CB1 binding and is refused (["What a device id proves"](#what-a-device-id-proves)).
    7. **Cost.** No signature work when nothing is new. A list with a new tombstone costs at most one dual verification, once; after it is learned, every replay is nothing new. A forged tombstone costs one `XEdDSA` verification, as a forged newer list does. Residual (LOW, as on the node): a node or relay that holds a genuine stale list whose tombstone the client has not learned can corrupt its ML-DSA signature and make the client spend one ML-DSA-87 verification per answer, bounded by the fetches the client itself makes.
    8. **Timing.** A client refuses a key from the commit of the **first verified list that revokes it to reach that client, whatever its version** (the client form of "refused throughout", [ADR 0014 section 2.4](0014-identity-record-transport.md#24-who-may-write)). No client can refuse a key for a revocation it was never given; the merged list (ADR 0014 F6) and the reconciliation of ADR 0014 O7 bound how long that lasts.
 
@@ -749,8 +754,31 @@ This block holds the values and rules of the identity records of section 2.6. Th
       - a newer list that lists a compacted key again under its original `added_at` (below F) is revoked by the held floor: it arrives revoked at a contact, and is a revival, so `CONFLICT`, at a node.
       A verifier that holds only a list from before the checkpoint is updated by the checkpoint itself: every held key the newer list omits with an `added_at` below its floor becomes revoked (rows D15, D19 and D21 by omission).
    6. **The stale step and the cap fallback** (points 6.2 and 6.3; node and client, the same code) learn implied revocations too: the new tombstones of a stale list are its tombstones, as before, and the held live keys whose `added_at` is below the stale list's floor and that it omits. Signatures are verified only when one of them is new, so the cost of point 6.7 is unchanged. The result takes the larger floor and the larger `compacted_count` and drops the tombstones below its floor; no listed key, id, addition or version of the stale list is taken.
-   7. **Retention.** Every holder keeps its state under its floor, in the commit that raises it (row D22 of ADR 0025 Appendix A): the node's join (stored layout `0x02`, [ADR 0014 section 2.4](0014-identity-record-transport.md#24-who-may-write)) and the floor rows of every dropped key ([ADR 0014 section 2.10](0014-identity-record-transport.md#210-what-a-node-stores-and-for-how-long); a bundle of a dropped key is refused, because the key is not listed); the contact store (its revoked set and its pairs carry `added_at`, and the record the floor and the count, in store format 5) and the contact's notices of the keys the floor drops, which are counted in its aggregate notice (point 6.6); the own observed set and the fixed anchor T (ADR 0027 §2.10). A dropped key is `absent`: it is never active again except as a new listing.
+   7. **Retention.** Every holder keeps its state under its floor, in the commit that raises it (row D22 of ADR 0025 Appendix A): the node's join (stored layout `0x02`, [ADR 0014 section 2.4](0014-identity-record-transport.md#24-who-may-write)) and the floor rows of every dropped key ([ADR 0014 section 2.10](0014-identity-record-transport.md#210-what-a-node-stores-and-for-how-long); a bundle of a dropped key is refused, because the key is not listed); the contact store (its revoked set and its pairs carry `added_at`, and the record the floor and the count, in store format 6) and the contact's notices of the keys the floor drops, which are counted in its aggregate notice (point 6.6); the own observed set and the fixed anchor T (ADR 0027 §2.10). A dropped key is `absent`: it is never active again except as a new listing.
    8. **What it does not change.** A seed holder can list a compacted key again with a new `added_at` at or above the floor. That is a new listing, accepted as a new key, as a revoked device that holds the seed can already authorize a new key of its own ([ADR 0014 section 2.4](0014-identity-record-transport.md#24-who-may-write), "What authorization does not give"); the own-device notice raises `DeviceAdded` (ADR 0027 §2.10). Disagreeing `added_at` values for one key, and concurrent compactions on two forks (then `compacted_count` is a lower bound), need the seed as well and are covered by ADR 0027 R1 and R2; no residual is added. **Availability, fail closed** (not a residual, like the standby state): a key added on a fork that the compacting device never saw, with an `added_at` below the floor, arrives revoked (test `a_key_added_below_the_floor_on_an_unseen_fork_arrives_revoked`); that device links again.
+
+##### When an addition is counted
+
+An addition is a device key that is live (active or standby) in the joined list that is stored and that the held joined
+list holds in no state. The first list of an account is the baseline: there is nothing to compare it with.
+
+| Case | What the user is told |
+| --- | --- |
+| The first list of an account; the list of a contact that was deleted and added again; the list of a message request that returns | nothing |
+| The same list again, an older list, a fork | nothing added: the stale step (point 6) takes no addition |
+| A key this device knows: pinned and then listed, on standby and then active, omitted and then listed | nothing |
+| An addition that the entry cap refused | nothing, until a list is held that takes it |
+| A key that arrives revoked and was never known | the line of the removed devices only |
+| A revoked key that is listed again | nothing: it stays revoked |
+| A key that a floor dropped, listed as a new one | one addition: it is a new key (point 7.8) |
+| Several new keys in one list | their number, in one write |
+| Devices added and removed in turn | both counts grow; the record stays under its bound |
+
+A contact that was deleted and added again starts from a new baseline because the tombstone of a contact keeps its
+revoked keys only: to keep the live keys would keep data that the user deleted.
+
+The verified mark speaks of the identity keys, and those are the keys that signed the new list, so an added device
+neither removes the mark nor blocks a send; the mark never said that only the contact holds them.
 
 ##### The device address
 
@@ -876,13 +904,13 @@ No kind byte: CB1 has one format, and a new format is a new domain ([section 2.2
 - **R1.** **One libsignal record per device address**, `device_address(account, key)` (["The device address"](#the-device-address)), holding every state of that device: the ones started here and the ones bound by CB1 (the provenance rule above). A state enters a stored record only through `initiate_to_device_with_registration_id`, `Session::start_new_state` (a new state from a verified bundle in the record a session already holds, R2 and R4) or a successful `bind`, and a stored record changes only in a commit transaction. The **current state can move back**: when a delayed session-starting message of an archived state commits after V5, libsignal makes that state current again, the responder's next send follows it, and the initiator opens it through its archived state; when both sides send at once, the pair settles after one more round. This is sound, since every state was bound at its own first message, and is the delivery-order behaviour of Signal itself (replay, below).
 - **R2.** **The provenance byte**, stored with the record in its opaque export. Layout: provenance (1) || device id (1) || device address name (129) || libsignal record; the address field must equal the row's address, and the libsignal record must re-encode to the same bytes. Closed list, in the sense of the kind-byte rules of [section 2.2](#the-rules): `0x01` **bound, not confirmed** (made by `bind`; may not send yet); `0x02` **send-ready** (started here from a verified bundle, or bound and then confirmed by R3). Import refuses a missing byte or any other value, and a refused import counts as no record (the next send starts from a bundle). The byte only moves from `0x01` to `0x02`: when R3 confirms, or when this client starts a state in that record from a verified bundle. A bound state that enters a `0x02` record leaves it `0x02` (same key, same address, already confirmed). Nothing moves it back: the record of a revoked key is deleted (point 6.5), not downgraded. **Simultaneous initiation:** when both devices start a session at once, each side's record is already `0x02` (each started its own state from a verified bundle at the address named by the peer's device key hash) and the peer-started state it then binds enters a `0x02` record and stays `0x02`, so the first send on that peer-started state needs no R3 fetch. The side whose next message goes out first picks the state; the peer opens it through its archived state, and with both sending at once the pair settles after one more round; no new rule is needed.
 - **R3.** **When an inbound-created session may send (confirmation).** Before the first send on a `0x01` record, and before it keeps a write grant received on one ([ADR 0021 section 2.5.1](0021-mailbox-write-permission.md#251-the-write-permission-holders-grants-accepting-a-grant-the-store-rules-values-and-rules)), the client fetches the initiator account's `DeviceList` from **the nodes a bundle fetch for that device would ask** (the same node set as the provenance rule, so one stale node cannot confirm alone) and passes every answer through the join or the stale step (point 6.1). When the fetch completes (every node asked has answered with a list, answered not found, or timed out), the client reads the active holder of the record's id in the list the join and the stale step leave, and decides in this order. **Another holder:** if that holder is not the record's key (revoked, standby, or the id reused), whichever answer taught it, nothing is sent to that key (the record of a revoked key is deleted by point 6.5; a standby key gets no send, because a send goes only to `active_device`) and the queued copy for that device is dropped, never sent to another device. **Confirmation:** otherwise, if at least one answer was a list that verified and is now the held list (a higher version, joined, or the same bytes as the held list) and no answer was an equal-version fork of it, the byte becomes `0x02` in the same transaction as the list update and the queued message goes out. **No confirmation:** in every other case (no answer, not found, a list that does not verify, a fork, a list older than the held one) the byte stays `0x01` and the message stays queued like any send while offline; what the answers taught is stored. Only a served list confirms: reading the holder from the held list after answers that taught nothing would let the list attached to the first message confirm itself (ADR 0021 section 2.0). No timeout moves the byte: while every node asked lacks the list or is behind the held one, the responder cannot reply. Why: the attached list is only as fresh as the initiator's own view, so a revoked device that never learned its revocation presents itself as active to a responder that has never seen the account; the fetch closes that gap exactly as the bundle fetch of the provenance rule did (a node serves no bundle for a revoked key). A node that hides the list costs availability only, and a node that serves the stale list the initiator holds still confirms: the fetch protects against honest staleness, not against a lying node (that is the timing limit of point 8). **Where the decision lives.** `pigeon-crypto` decides the confirmation on every answer of one fetch: `SendReadyConfirmation::decide_answers` takes the `FetchedAnswers` (every answer of the nodes asked, in the order asked, all fetched for one account), the list the verifier held before the fetch with its bytes, the stored state that list was made from, the account's verified keys and the record's device. It checks that the accounts of the set, the held list, the state, the keys and the device are one and that the stored state is the one the held list was made from, before any signature. It then reads each distinct answer once through the same join and stale step as every served list (`VerifiedDeviceList::learn_from_stale` and `verify`; one signature check at most per answer, none before the answer decodes), oldest version first, and applies the stored revocations. An answer that does not decode or verify teaches nothing and is skipped, and only when every answer failed does the decision fail, with the error of the answer asked first. It answers `AnotherHolder` when the record's key is not the active holder of its id in the held list joined with every newer answer and every tombstone any answer taught (a tombstone in an older or equal-version list included); `NotConfirmed` when two verified lists of one version at or above the held list's differ (two lists of an older version say nothing about the current holder and are not compared; the held bytes included; an answer of the held version whose signatures do not verify is junk, not a fork), when the rotation ended early (`AskedNodes::StoppedEarly`), when no answer came, or when no verified answer is at the newest version reached; and `Confirmed` otherwise. The session send asks one node: `SendReadyConfirmation::decide` takes its `FetchedDeviceList` and is the same rule on a set of one. `Confirmed` carries the `SendReadyConfirmation`, which has no public constructor, names the newest version the decision reached (`SendReadyConfirmation::version`, a number; no list or bytes leave with it, and the linking wait takes it as its floor, ADR 0025 section 9.10) and which `Session::confirm_send_ready` takes by value, so no crate promotes a bound session without this decision. A `FetchedDeviceList` and a `FetchedAnswers` are made only by `pigeon-directory` (`fetch_for_r3`, `fetch_every_answer`) through `pigeon-directory-charter` (ADR 0004 section 3, Graph rules 15 and 16); the SDK keeps the contact rules (what a fetch teaches is stored in every case) and the transport. **The linking reply** is the same rule with no store: the new device asks every node of its rotation once and `BoundProvisioning::decide_reply` decides on all the answers against the `DeviceList` the provisioning carried (ADR 0025 section 9.7); `BoundProvisioning::seal_confirmed_reply` takes the confirmation by value, and the one reply sealed without R3, the refused reply, takes a fixed padded body and no list.
-- **R4.** **The send rule.** **Every** send to a device uses the current state of its address's record only if the byte is `0x02`; on `0x01` it runs R3 first, except the one send of the refused reply of device linking (kind `0x02`), which goes out without R3 (["Bypass paths and session persistence"](#bypass-paths-and-session-persistence), [ADR 0025 section 9.7](0025-device-linking-bundle.md#97-provisioning-the-message-and-the-payload)). "Every send" includes grant-only and other control messages ([ADR 0021 section 2.5.1](0021-mailbox-write-permission.md#251-the-write-permission-holders-grants-accepting-a-grant-the-store-rules-values-and-rules): a write grant goes only on a bound and send-ready session), not only chat messages: a grant-only message sent before R3 would hand the write key to an honest stale device that a new responder bound from a stale attached list. **The first send per device address after each profile open** (the row "First send after a profile open" of [ADR 0021 section 10](0021-mailbox-write-permission.md#10-decision-rows-of-the-mailbox-limits)) runs the R3 fetch **whatever the byte says**, `0x02` as well as `0x01`, before any state is used, because a restored profile puts back session rows that a revocation had deleted and an older contact list, so a stored byte cannot prove the device is still active (ADR 0002 §2.10, R7). The answer goes through the contact rules like any served list (a newer list is joined, an older or forked one teaches its revocations, and the rows of every key it newly revokes go in the same transaction, the [merge list](#devicelist-keys-ids-and-the-merge) point 6.5), and the send then goes on from the stored contact; a `0x01` record confirms from that same answer, so a send asks once. The set of device addresses already fetched is in memory only (never in the database, so a restart, a restore and a second open all fetch again), and an address is added only after an answer that verified. **No answer seals nothing**: a node that does not answer, a `NotFound` and a list that does not verify return their typed error, add nothing and leave the row as it was; a message not sealed yet is not queued: the caller keeps it and retries (ADR 0021 section 2.6.2, "What stays open", item 2; closed in milestone M2.0a); a copy already sealed and queued stays queued when a resend gets no answer; only `DeviceNotActive` drops it. A device with no stored session fetches the records when it resolves (R4, below), and a send through the `Messenger` fetches the list on every send, so both are the fetch of this rule. What stays open is a node that withholds a newer list: the send goes on from the held list ([ADR 0014 section 2.9](0014-identity-record-transport.md#29-replay-and-rollback-version-floors), row 1; closing is planned, not built yet). **The receive side of this rule** (the row "Receive side of the first send after a profile open" of [ADR 0021 section 10](0021-mailbox-write-permission.md#10-decision-rows-of-the-mailbox-limits)): a received message names its sender only when a list a node served in this open recorded the device address of the session it opened on; every other message is handed out with its text and no sender (`InboxOutcome::UnconfirmedMessage`), and a client shows it with no sender name. The set is the same in-memory set, the receive path never adds to it, and the list a first message carries confirms nothing (it is the sender's own claim). A restored profile therefore shows no message of a removed device as the contact's at a node that serves the revoking list; a node that withholds that list is the same residual ([ADR 0014 section 2.9](0014-identity-record-transport.md#29-replay-and-rollback-version-floors), row 1; ADR 0002 §2.10, R7). "Current state" is read at send time, after any move back (R1). A record that is missing, empty or refused on import, or whose current state `message_encrypt` refuses as a stale unacknowledged start (I2, `SessionNotFound` after 30 days), means: start a new session from the device's verified bundle (byte `0x02`). **Replay and delivery order.** A replayed first message (the same bytes) changes no stored record: its base key matches a state of the record, libsignal promotes that state on the copy and refuses the used message key (`DuplicatedMessage`), and the copy is dropped (R1). A second ciphertext of one text (a re-seal, or the original arriving after it) is a different message to libsignal and opens; it is shown once, by its message id ([ADR 0021 section 2.6.2](0021-mailbox-write-permission.md#262-durable-outbox-sender-side), "Seen message ids (receiver)"). The cases where a replay opens again (after the record is lost, or without a one-time prekey) and the delivery-order rollback are residuals, stated in [2.6.3](#263-the-bound-reply-session-cb1), "Replay and delivery order". A binding moved to another session state fails V3 (another `base_key`); moved to another responder or responder device, V3 (other responder fields); made by another key of the same account (the revoked holder of a reused id, a sibling device that claims the id), V4 (it is verified only under the claimed id's active holder). A binding has no expiry: it names one session state, which only its initiator can extend, and the key it names is judged by the held list at every bind and every send.
+- **R4.** **The send rule.** **Every** send to a device uses the current state of its address's record only if the byte is `0x02`; on `0x01` it runs R3 first, except the one send of the refused reply of device linking (kind `0x02`), which goes out without R3 (["Bypass paths and session persistence"](#bypass-paths-and-session-persistence), [ADR 0025 section 9.7](0025-device-linking-bundle.md#97-provisioning-the-message-and-the-payload)). "Every send" includes grant-only and other control messages ([ADR 0021 section 2.5.1](0021-mailbox-write-permission.md#251-the-write-permission-holders-grants-accepting-a-grant-the-store-rules-values-and-rules): a write grant goes only on a bound and send-ready session), not only chat messages: a grant-only message sent before R3 would hand the write key to an honest stale device that a new responder bound from a stale attached list. **The first send per device address after each profile open** (the row "First send after a profile open" of [ADR 0021 section 10](0021-mailbox-write-permission.md#10-decision-rows-of-the-mailbox-limits)) runs the R3 fetch **whatever the byte says**, `0x02` as well as `0x01`, before any state is used, because a restored profile puts back session rows that a revocation had deleted and an older contact list, so a stored byte cannot prove the device is still active (ADR 0002 §2.10, R7). The answer goes through the contact rules like any served list (a newer list is joined, an older or forked one teaches its revocations, and the rows of every key it newly revokes go in the same transaction, the [merge list](#devicelist-keys-ids-and-the-merge) point 6.5), and the send then goes on from the stored contact; a `0x01` record confirms from that same answer, so a send asks once. The set of device addresses already fetched is in memory only (never in the database, so a restart, a restore and a second open all fetch again), and an address is added only after an answer that verified. **No answer seals nothing**: a node that does not answer, a `NotFound` and a list that does not verify return their typed error, add nothing and leave the row as it was; a text of a stored contact that could not be sealed because the node gave no answer is kept as pending and sealed later ([ADR 0021 section 2.6.2](0021-mailbox-write-permission.md#262-durable-outbox-sender-side), "Pending", which says for whom); a copy already sealed and queued stays queued when a resend gets no answer; only `DeviceNotActive` drops it. A device with no stored session fetches the records when it resolves (R4, below), and a send through the `Messenger` fetches the list on every send, so both are the fetch of this rule. What stays open is a node that withholds a newer list: the send goes on from the held list ([ADR 0014 section 2.9](0014-identity-record-transport.md#29-replay-and-rollback-version-floors), row 1; closing is planned, not built yet). **The receive side of this rule** (the row "Receive side of the first send after a profile open" of [ADR 0021 section 10](0021-mailbox-write-permission.md#10-decision-rows-of-the-mailbox-limits)): a received message names its sender only when a list a node served in this open recorded the device address of the session it opened on; when none did, the list of an accepted contact is fetched on receive and the message waits for it at the node, and only then it is handed out with its text and no sender (`InboxOutcome::UnconfirmedMessage`), which a client shows with no sender name ([ADR 0002 section 2.10](0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks), "Receive side"). The set is the same in-memory set, only a list that a node served adds to it, and the list a first message carries confirms nothing (it is the sender's own claim). A restored profile therefore shows no message of a removed device as the contact's at a node that serves the revoking list; a node that withholds that list is the same residual ([ADR 0014 section 2.9](0014-identity-record-transport.md#29-replay-and-rollback-version-floors), row 1; ADR 0002 §2.10, R7). "Current state" is read at send time, after any move back (R1). A record that is missing, empty or refused on import, or whose current state `message_encrypt` refuses as a stale unacknowledged start (I2, `SessionNotFound` after 30 days), means: start a new session from the device's verified bundle (byte `0x02`). The re-seal of a text does the same when the current state is the one that the unanswered copy was sealed on ([ADR 0021 section 2.6.2](0021-mailbox-write-permission.md#262-durable-outbox-sender-side), Re-seal). **Replay and delivery order.** A replayed first message (the same bytes) changes no stored record: its base key matches a state of the record, libsignal promotes that state on the copy and refuses the used message key (`DuplicatedMessage`), and the copy is dropped (R1). A second ciphertext of one text (a re-seal, or the original arriving after it) is a different message to libsignal and opens; it is shown once, by its message id ([ADR 0021 section 2.6.2](0021-mailbox-write-permission.md#262-durable-outbox-sender-side), "Seen message ids (receiver)"). The cases where a replay opens again (after the record is lost, or without a one-time prekey) and the delivery-order rollback are residuals, stated in [2.6.3](#263-the-bound-reply-session-cb1), "Replay and delivery order". A binding moved to another session state fails V3 (another `base_key`); moved to another responder or responder device, V3 (other responder fields); made by another key of the same account (the revoked holder of a reused id, a sibling device that claims the id), V4 (it is verified only under the claimed id's active holder). A binding has no expiry: it names one session state, which only its initiator can extend, and the key it names is judged by the held list at every bind and every send.
 
 **Revocation and newer lists.**
 
 - The initiator's key is revoked in the list the responder holds, or in the attached list (join or stale step, step 4): the id has another active holder or none, so V4 fails or `active_device` refuses. The message is refused: no prekey is spent and no session is stored. Only a revocation the stale step learned from the attached list (a list at or below the held version) is stored, as step 6 says (the [merge list](#devicelist-keys-ids-and-the-merge), point 6.8); a newer attached list that revokes the key is not kept, and when the held list already revokes the key and the attached list teaches nothing new, nothing is stored.
 - A newer `DeviceList` in the frame is joined before `active_device` (step 4): a newly linked device is accepted at once under a reused id, and its revoked predecessor is refused.
-- A key revoked after bind: point 6.5 deletes its record (whatever the byte) and its queued copies in the transaction that learns the revocation, and refuses its messages; at start-up the records of keys held revoked are deleted.
+- A key revoked after bind: point 6.5 deletes its record (whatever the byte) and its queued copies in the transaction that learns the revocation, and refuses its messages; a record found under a key held revoked is deleted before the first use of a session of that account in an open (point 6.5).
 - A key that becomes standby gets no send (R4 goes through `active_device`) and its messages are refused (point 6.5 accepts only the active holder); its record stays until the key is revoked.
 - Timing: point 8 (refused from the first verified list that revokes the key to reach the client), plus R3 for the first reply.
 
@@ -1025,31 +1053,58 @@ version is a fork to every holder of the first, ADR 0014 section 2.9).
 **Module notes: `crates/store/src/contact_device_notices.rs`.**
 
 **Persisted, like the own-device notices** (ADR 0027 section 2.5): a client
-that is closed, a command line or a bot that never reads the event stream
+that is closed, a command line or a bot that never waits for a wake
 still finds the notice, and a revocation the profile has learned is never
 learned again, so a lost notice would never be raised again.
 `raise_in` writes the notices in the caller's `Transaction`, the one that
-stores the revocation, so the revocation and its notices are stored together
+stores the list, so the list and its notices are stored together
 or not at all. A notice names a device only while the contact record holds
-its key as revoked; every other pending one is counted in the one aggregate
-of the contact, so a contact holds at most `MAX_REVOKED_KEYS` + 1 notices
-and a store of notices never refuses a revocation. `acknowledge` is the one
-other write: it only removes.
+its key as revoked; every other pending removal is counted in the one aggregate
+of the contact. The added devices are one count more, with no key and no id, in a
+place of its own. So a contact holds at most `MAX_REVOKED_KEYS` + 2 entries, an
+addition never pushes out a removal, and a store of notices never refuses a list.
+`acknowledge_removed` and `acknowledge_added` are the other writes: they only remove.
+
+**One line for each kind, taken back once.** `device_changes` reads the record of one
+contact and returns at most one `RemovedDevices` and one `AddedDevices`: the keys and the
+count it read, private, and to the caller only their number and the last time (none when
+one of the times is 0, a clock that could not be read). Neither is `Clone`, and each
+acknowledgement takes its own by value and leaves the other kind as it is. One rule holds
+for both: the named notices of the line go, and the stored count loses the count of the
+line, unless that count is above the stored one: then it is stale and the stored count
+stays as it is.
 
 One record per contact, `contact.device_notices.v1.<account id, 64 hex
 digits>` (the account digits of the record of the contact, see
 `contacts`), big endian, public data:
 
 ```text
-format (1) = 0x02 | count (2) 1..=MAX_REVOKED_KEYS + 1 | count × entry:
-  0x01 | device id (1) | device key (33) | raised_at (8)   ascending by key
-  0x02 | removed count (4), 1 or more | raised_at (8)       at most one, last
+format (1) = 0x03 | count (2) 1..=MAX_REVOKED_KEYS + 2 | count × entry:
+  0x01 | device id (1) | device key (33) | raised_at (8)   removed, ascending by key
+  0x02 | removed count (4), 1 or more | raised_at (8)       at most one, after the devices
+  0x03 | added count (4), 1 or more | raised_at (8)         at most one, last
 ```
+
+The largest record is 44 061 bytes: 1 024 devices, both counts and the 3 bytes in front.
 
 `raised_at` is local Unix seconds, display only. A record that is not
 exactly what `raise_in` writes is local corruption,
 `ContactError::ContactDeviceNoticesMalformed`, never skipped and never
-rewritten.
+rewritten. The prefix `contact.device_notices.v1.` is closed to the generic writers and
+deleters of the database (ADR 0028 section 2.1): only `contact_device_notices` writes and
+removes the record.
+
+**The open reads the layout only** (`check_notices_layout`): every rule of the
+record but the canonical form of its keys, and that a contact row stands
+under the same account digits. A record of another layout, or of no contact,
+refuses the open. No key is checked, because a stranger can fill the records
+of 64 message requests with 1 024 keys each. `device_changes` returns no key, so
+it checks the layout alone too, and no call lists the contacts together. The
+writers that read the record back, `raise_in` and the two acknowledgements, check each key.
+So a record whose only fault is a key that is not canonical opens and is listed,
+and every writer refuses it: a later revocation or addition in that
+contact's list fails with its whole transaction, with a typed error and with
+nothing stored, until the record goes with the contact.
 
 **Module notes: `crates/store/src/contacts.rs`.**
 
@@ -1062,8 +1117,8 @@ wire or from a field the bytes do not cover) and re-verifies the bytes it
 reads back, so an edited record is caught where the keys are known.
 
 One record per account, `contact.v1.<account id, 64 hex digits>`, so the
-two records, the pin, the revoked keys, the reload guard and the checkpoint
-are written together or not at all. One format; every other format byte is
+two records, the pin, the revoked keys, the reload guard, the checkpoint and the username the
+contact was added by are written together or not at all. One format; every other format byte is
 refused. The prefix `contact.v1.` is closed to the generic writers and deleters of
 `Database` and `Transaction`, like the tombstone prefix below: only `contacts` writes a contact
 row, through the crate-private raw-record writer that skips the namespace refusal; a test plants a
@@ -1071,16 +1126,18 @@ row only through the `test-support` planters of `pigeon-store`, which no product
 (`Rule::TestSupport`). Layout, all integers big endian:
 
 ```text
-format (1)                        = 5
+format (1)                        = 6
 identity_doc_version (8)
 device_list_version (8)
 floor (8)                         0 exactly when compacted_count is 0
 compacted_count (4)
+username_len (1)                  0 (no username) or 3..=MAX_HANDLE_NAME_BYTES, checked before the bytes are read
 pinned ML-DSA-87 identity key (2592)
 identity_doc_len (4)              1..=MAX_SIGNED_RECORD_BYTES
 device_list_len (4)               1..=MAX_SIGNED_RECORD_BYTES
 revoked count (2)                 0..=MAX_REVOKED_KEYS
 identity_doc bytes, device_list bytes
+username bytes                    username_len bytes: one canonical name (ADR 0030 section 1), never normalised
 per revoked key:                  device id (1), key (33), added_at (8), ascending by key
 guard (1)                         0: no reload guard, 1: the two sets follow
 allowed count (1)                 guard only: 0..=MAX_ALLOWED_PAIRS
@@ -1088,6 +1145,18 @@ per allowed pair:                 device id (1), key (33), added_at (8), ascendi
 pinned count (2)                  guard only: 0..=MAX_PINNED_PAIRS
 per pinned pair:                  device id (1), key (33), added_at (8), ascending by key, ids may repeat
 ```
+
+**The username** is the name the account showed in the lookup that added the contact by username
+(`add_contact_from_entry`); a contact added by card has none. It is a label and never an identity:
+the contact stays pinned to its account and keys, nothing looks the name up again or trusts it, and a
+later rename or withdrawal of the handle does not touch the record. The bare name is not unique:
+several accounts can carry the same username, so a front end tells the contacts apart by the suffix
+of their account id (spec 3.6.6 item 1), and the name says nothing about trust.
+`ContactRecord::with_username` takes a `HandleName`, so the store writes only a canonical name of
+at most `MAX_HANDLE_NAME_BYTES`; the load path reads it with `HandleName::from_canonical`, and any other bytes make the record
+`ContactMalformed`. A later accept keeps the held username; an add by username of a held contact
+replaces it; an add by card leaves it; a refused add stores none; deleting the contact removes it.
+The replacement rule (`is_followed_by`) has no rule for it.
 
 **Revoked keys** are the `(device id, device key)` entries the profile
 learned were revoked, from the newest `DeviceList` or from older or forked ones
@@ -1105,7 +1174,21 @@ nothing yet; the last two take a `&StoreCharter` of the leaf crate
 `pigeon-store-charter`, whose only dependents are `pigeon-crypto` and `pigeon-store` (ADR 0004 section 3). The canonical
 checks (canonical keys, ascending order, one entry per key in the three sets, one allowed pair per id, the caps, a checkpoint
 that holds exactly the held keys) are in `from_store`, so no value of either type is not canonical, and the store maps every
-refusal to `ContactMalformed`. Signatures are the caller's. A revoked key leaves only when the floor of the
+refusal to `ContactMalformed`. Signatures are the caller's.
+
+**A record is read in two steps.** The first reads the layout into a `RawReloadState` of `pigeon-crypto`: the lengths and
+counts, the type byte of each key and every rule above but the canonical form of a device key, by the one body that
+`from_store` uses too; more than 1 024 entries in all are refused before any key is looked at. The second checks each distinct
+key once and gives the `StoredReloadState` (`RawReloadState::checked`). A canonical check is a curve operation (32
+microseconds) and a contact holds up to 1 024 keys that its owner chose, so a read that returns no device key stops after the
+first step: the account of a row, its username, its identity document, a row of the conversation list. A key never leaves the
+first step: the raw state has no reader of a key, no bytes out and no `Debug`, and answers only the revoked keys whose hash a
+session name holds, each checked before it is returned (`revoked_in`, the filter hash of the address notes in 2.6.8). `load`
+and every other read that returns a key take both steps. So a record whose only fault is a device key that is not canonical,
+which only a writer with the database key can make, still names its account and shows its conversation, and every use of its
+devices, a send first, is refused with `ContactMalformed`.
+
+A revoked key leaves only when the floor of the
 replacement revokes it (its `added_at` is below that floor, row D22 of ADR 0025 Appendix A).
 
 **The reload guard** (section 2.6, merge list, points 3 to
@@ -1140,9 +1223,10 @@ caller cannot roll a contact back either.
 
 **Listing** (`stored_account_ids`) derives each account from the two keys of
 the stored `IdentityDoc`, whose ML-DSA-87 key must be the pin, and checks no
-signature, because it runs at every open (section 2.6 point 6.5; the
-rule is in `listing`). `held_account_of_claim` reads the one row a contact
-card's claim names, the same way.
+signature and no device key (the rule is in `listing`). `held_account_of_claim`
+reads the one row a contact card's claim names, the same way, and
+`identity_of_claim_in` gives its pin and its `IdentityDoc` too; that read alone
+refuses a contact beside a tombstone.
 
 The stored value is canonical, so one set and one record have one encoding:
 `load` refuses anything the `ContactRecord` encoder would not write, and
@@ -1154,9 +1238,9 @@ the record. The name does not start with `contact.v1.`, so no listing or lookup 
 and the prefix `contact.tombstone.v1.` is closed to the generic writers and deleters of
 `Database` and `Transaction`: only `contacts` writes it. An account holds the contact record or the
 tombstone, never both; a profile that holds both is damaged. Only the delete of a contact
-writes a tombstone, so no network input can create one: the one other writer is
-the eviction of a message request whose first message had removed a tombstone, which writes it back
-(below). Big endian:
+writes a tombstone, so no network input can create one. The two other writers are
+the removal of a message request whose first message had removed a tombstone, which writes it back, and
+the user's delete of a request whose damaged head no longer says so (below). Big endian:
 
 ```text
 format (1)                        = 0x01
@@ -1202,7 +1286,8 @@ first message as on a user add, so a deleted account costs a stranger no more th
 (an account that is no contact changes nothing); then, per account, it replaces the record by the
 tombstone and removes: every session row of every device address (`session.v1.<account>.`), the
 device notices (`contact.device_notices.v1.`), the cached public profile (`contact.profile.v1.`), the
-correspondent and trust records, the received write grants (`grant.v1.<account>.`), the fan-out
+correspondent and trust records, the mark that the contact wrote (`heard-from.v1.`), the local name,
+the kept nodes (`kept-nodes.v1.`), the received write grants (`grant.v1.<account>.`), the fan-out
 record, every queued copy and every copy awaiting its acknowledgement (ended as
 `Dropped(ContactGone)`, ADR 0021 section 2.6.2) and the local chat history. Each family is removed
 by the module that owns its names, and a row of a family that is not canonical is removed too: a
@@ -1212,8 +1297,12 @@ keys, used prekey ids and seen message ids.
 **The eviction of a message request** (`message_requests/evict.rs`) uses the same body
 (`remove_account_in`) as the delete, for an account that never became a correspondent. The
 head of a request (`message-request.v1.a.<account>`: format `0x01`, the unix seconds it was first
-seen, a flag) and the list of base keys of the account (`seen-base-key.list.v1.<account>`, ADR 0014 section
-2.6.2) are removed by both; the list goes by name, without being read. The
+seen, a byte of flags: bit 0 when the contact write of the request removed a tombstone, bit 1 when a text of the
+request was not kept, and no other bit), the texts of the request (`message-request.v1.t.<account>.<index>`, ADR 0028
+section 2.10) and the list of base keys of the account (`seen-base-key.list.v1.<account>`, ADR 0014 section
+2.6.2) are removed by both; the texts and the list go by name, without being read. The setting that refuses strangers
+(`message-request.v1.refuse-strangers`, ADR 0021 section 2.7.1) shares the reserved prefix and names no account, so no
+removal touches it and it never counts as a request. The
 differences: the eviction takes a token that `pigeon_core::message_requests::admit` decided (the
 victim, the exact bytes of its head and the count of requests, applied as a compare-and-swap on all
 three, ADR 0028 section 2.6); it refuses an account that has a correspondent record (a record that
@@ -1221,9 +1310,39 @@ does not read back counts as one) and a victim whose head, list, contact or hist
 read back, removing nothing; it removes the seen-base-key rows the list names, which a delete keeps;
 and it writes a tombstone only where the head flag says the contact write of that request removed
 one (`contacts::replace_in` returns it), so an account that was never deleted gets no tombstone and
-a deleted one gets back exactly the one its return replaced. The delete and the eviction remove the head and the list; the add of a
-correspondent removes the head and keeps the list, which belongs to the account and outlives the acceptance; only the delete and the
+a deleted one gets back exactly the one its return replaced. The delete and the eviction remove the head, the texts and the list; the add of a
+correspondent removes the head, refuses (`RequestTextsLeft`) while a text of the request is left, and keeps the list, which belongs to the account and outlives the acceptance; only the delete and the
 eviction remove the account. An account holds the correspondent record or the head, never both.
+
+**The delete of a message request** (`message_requests/remove.rs`, `delete_in` and `delete_named_in`) is the eviction
+without the token: the user names one request, or many that the list named, and the same function removes each
+(`remove_checked_in`, then `remove_account_in`), so there is one removal body for the delete of a contact, the eviction and
+the delete of a request. It refuses an account that has a correspondent record (a record that does not read back counts as
+one), so no call of it ever deletes an accepted contact, and it refuses an account without a head (`NotARequest`). It removes
+everything the eviction removes, including the seen-base-key rows the list names, and it writes a tombstone only where the
+head flag says the contact write of that request removed one. A head that does not read back no longer says so. The user can
+still delete that request, and the delete is then the one of a contact (`delete_contact_in`): it writes the tombstone, so the
+floors of an account that may have been deleted before are never lost, and it keeps the seen-base-key rows, which go with their
+prekey pair. A list of base keys that does not read back does not stop the user either: the head still decides the tombstone, and
+the rows the list named (at most 64) stay until their prekey pair is wiped, so a replay is still refused. An eviction never takes
+a request with a damaged head or list, and no network input can damage a head, so no stranger makes a profile
+write that tombstone. A request whose contact does not read back is refused (`RequestUnreadable`): the contact holds the floors
+that a tombstone needs. Where the removal writes the tombstone, the whole contact record is read before the first write, its
+device keys and the absence of a tombstone beside it included; where it writes none, nothing reads those keys, so a request
+whose only fault is a device key that is not canonical is removed. `delete_named_in` runs the one-request body for each stored head that a name fits (the account and the time first seen, or that the head does not read back, ADR 0028 section 2.9) in one
+transaction: a request that nobody named stays whole, a named one that the delete of one refuses as unreadable is skipped and counted in the answer (`unreadable`), an
+accepted account is never deleted, a named request that is gone is counted (`gone`), and any other failure rolls back the whole call, as a close of the handle does, which is asked for before each stored head. A malformed history counter is such a failure, a
+fault of the whole profile and not of one request: every removal reads the counter of every conversation to rebuild the total
+(ADR 0028 section 2.10), so while one is malformed the delete of any other request, and the delete of many when it has another
+request to remove, fails with `HistoryMalformed` and removes nothing. The request that owns the counter is refused as unreadable. Every removal of an account (the delete of a contact, the eviction and
+the delete of a request) ends, in the same transaction, with the settling of the acknowledgements owed to that account
+(`seen_messages::settle_account_in`, one scan and a swap of each owed entry without a second look-up, so an id held in both forms
+is repaired to its shown form and never fails the removal; at an eviction inside a receive this is at most the owed entries of one
+account, 4 096): the entries of its seen message ids that were owed become shown, so no deleted text is
+acknowledged when the user adds the person again, and the entries of every other account stay as they were. The seen message
+ids, the eviction watermark and the floor stay, as for the delete of a contact, so a text already shown builds no request
+again when it arrives again (ADR 0021 section 2.7). A delete is a local change: it makes no network request and is not
+synchronised to the linked devices of the account, each of which keeps its own requests.
 
 **Module notes: `crates/store/src/contacts/reload_pairs.rs`.**
 
@@ -1275,7 +1394,7 @@ last acknowledged (ADR 0025 section 10, "Verification", and section 3.6.6 item
 The record lives beside the correspondent record of `super` and is not a new
 format byte of it: a mark must be written for a held contact that is not a
 correspondent (a stranger whose first message stored it), no receive path
-may write the correspondent record, and `super::contains` stays exactly format 1 and stays the record that the authorization reader of grants and of the linking carrier reads. It is also never the contact record (`contacts`): replacing a
+may write the correspondent record, and `super::contains` answers only whether the account is accepted and stays the record that the authorization reader of grants and of the linking carrier reads. It is also never the contact record (`contacts`): replacing a
 contact keeps its trust state.
 
 **Record name and layout.**
@@ -1317,7 +1436,67 @@ the record of the contact it was decided for. A new record is written by
 the bytes the verdict carries, one statement each: of two writers that read the
 same state, exactly one wins and the other gets `ContactError::TrustChanged`
 and decides again. A verdict is consumed by the write, and a verdict that
-changes nothing (`Transition::Unchanged`) writes nothing.
+changes nothing (`Transition::Unchanged`) writes nothing. The prefix `trust.v1.`
+is closed to the generic writers and deleters of the database (ADR 0028 section
+2.1), so no call that was meant for another record changes or removes the record
+that decides whether a text may be sent to the contact.
+
+**Module notes: `crates/store/src/local_names.rs`.**
+
+The local name of a contact: a label the user gives a held contact, which only this
+profile keeps. Record `local-name.v1.<account id in lower-case hex>`: the format byte
+`1`, then the name behind a one-byte length, and nothing after it. A name is 1 to 128
+bytes of UTF-8 (the display-name cap of a `Profile`, section 2.6.4) with no control
+character (the text rule of section 2.6.4); `LocalName::new` is the one place that rule
+is applied, before any write and again on every read, so a name has one encoding. An
+empty name is refused: "no name" is the absent row and is cleared by its own call. A
+stored row that is not exactly that is `ContactError::LocalNameMalformed`: never read
+as "no name", and a set or a clear of the account replaces it, so the user can repair
+the label.
+
+The account must hold a contact record when a name is set or cleared
+(`ContactError::ContactUnknown` otherwise, nothing written); an accepted correspondent
+is not required. `contact_removal::remove_account_in` removes the row with every other
+family of the account, in the same transaction, for the delete of a contact and for the
+removal of a message request; an account added again after its delete has no name.
+
+The name is in no signed record, no published `Profile`, no message and no
+provisioning set of a linked device: it is a row of the profile file and nothing else,
+so no other device of the user and no contact learns it. It names a contact of the
+user, so the types have no `Debug`, `Display` or `Serialize` and an error carries no
+text of a name. It holds no key and no secret. The prefix `local-name.v1.` is closed to
+the generic writers and deleters of the database (ADR 0028 section 2.1).
+
+**Module notes: `crates/store/src/heard_from.rs`.**
+
+`heard-from.v1.<account id>`, the byte 1: a text of this contact was stored in the chat on this
+device since the contact was added. No record: no text was stored. Written with the received row, in its transaction, by the one
+write path of the history, so a text of a message request counts once the acceptance moved it into
+the chat; a message that is refused, a duplicate, a control message and a text whose sender is not
+confirmed store no row and leave no mark. Kept when the history is deleted or pruned; removed with
+the account by `contact_removal::remove_account_in`. Any other value is
+`ContactError::HeardFromMalformed`; the writer does not read a stored value, so a damaged mark stops
+no receive. No authorization rule reads it. It says who wrote to the user, so it is not logged.
+
+**Module notes: `crates/store/src/kept_nodes.rs`.**
+
+The nodes kept with a contact that was added by its card (ADR 0021 section 2.16.1, item 4).
+Record `kept-nodes.v1.<account id in lower-case hex>`: the format byte `1`, the count (one
+byte, 1 to 3), then for each node the length of its address (one byte, 1 to 255) and the
+address as a binary multiaddr, and nothing after the last one: at most 770 bytes. The store
+checks this layout at the write and at each read. The SDK checks, at the write and at each
+read, that every address is canonical and ends in `/p2p/<peer id>` and that no peer id appears
+twice, with the constructor of a contact card, so one list of nodes has one encoding. A row that
+fails either check is `ContactError::KeptNodesMalformed`: never read as "no kept nodes".
+
+`set_in` writes the row of an account that holds a contact record
+(`ContactError::ContactUnknown` otherwise, nothing written) and says whether a row was
+stored, was the same or was replaced; it compares the stored bytes and does not read them, so it
+also repairs a damaged row. Only the add of a contact by card calls it, and only the add by username and
+`contact_removal::remove_account_in` delete the row. The prefix is closed to the generic writers
+and deleters of the database (ADR 0028 section 2.1). The addresses name nodes that a contact of
+the user uses, so the type has no `Debug`, `Display` or `Serialize`, and an error carries
+no address. The row holds no key and no secret.
 
 **Module notes: `crates/store/src/sessions.rs`.**
 
@@ -1401,6 +1580,13 @@ The linking temporary identity has its own id type, and each form has a
 separately named entry for it (`temporary_device_address`,
 `temporary_protocol_address`); both entries share one body per form over
 the 32 id bytes, so a temporary id never converts into an `AccountId`.
+
+**The filter hash.** The sweep of the rows of revoked keys (section 2.6 point 6.5) compares the stored keys of a contact
+with the key hashes of its session names, and those of the own observed set with the key hashes of the own session names and
+of the received grants of the own account. It hashes a stored key before its canonical form is checked
+(`is_hash_of_unchecked_key_in`). That is the one place where bytes that are not checked are hashed under this prefix. The hash
+answers one yes or no and is never stored, returned, shown or signed. A session name is written from a canonical key only, so
+bytes that are not canonical match no name, and a key that matches is checked before anything is deleted for it.
 
 An address names an account; it never decides trust. Under `AccountId` v2
 one classical key belongs to many accounts, so the identity store
@@ -1669,8 +1855,9 @@ Two sides, both here:
 - **Responder** (rules V1 to V5): `UnboundFirstMessage::bind` in
   `first_message` calls the crate-private `verify_for_responder`.
 
-The statement is `pigeon_proto::session_binding::session_binding_signed_bytes`,
-rebuilt from authenticated values by the verifier and never parsed. The
+The statement is the domain and the fields of
+`pigeon_proto::session_binding::session_binding_signed_fields`, rebuilt from
+authenticated values by the verifier and never parsed. The
 signature is `XEdDSA` through `DeviceAuthKey::sign` and
 `DeviceAuthPublicKey::verify`; nothing new is signed, derived or drawn
 (ADR 0013 does not change). The signature is a transferable proof that the
@@ -1860,16 +2047,18 @@ the shared `mailbox_id::MailboxId`, its length and the
 
 `identity_records` holds the identity records of section 2.6 (`IdentityDoc`,
 `DeviceList`, `Profile`): their signing domains, the canonical bytes the
-identity signs and their protobuf form. It depends on nothing else in the
-crate.
+identity signs and their protobuf form. It depends only on `signing_domain`
+and on `one_body`.
 
 `directory` holds the messages of `/pigeon/directory/0` that a device
 signs with its authentication key (ADR 0014: the static device bundle and
 the one-time prekey batch), their signing domains and caps, and the wire
 layer of the whole protocol: the typed requests and responses, the size cap
 of each kind of message and the canonical-form rule (`pigeon-net` carries
-them over `libp2p`). It depends only on `identity_records` for the shared
-lengths and on `one_body`.
+them over `libp2p`). It depends on `identity_records` and `handle_entry` for the
+shared lengths and types, on `limits` for the length rule of a node peer id,
+on `challenge` for the nonce of a `ProveAccess`, on `signing_domain` and on
+`one_body`. The statement that a `ProveAccess` signs is in `network_access`.
 
 `mailbox_v1` holds the wire types of `/pigeon/mailbox/1` (ADR 0021 §2.12),
 the only mailbox protocol: the registration record, the write proof,
@@ -1882,7 +2071,23 @@ shared modules.
 of `directory` and depends on nothing in the crate.
 
 `session_binding` holds the CB1 session binding statement (ADR 0011 §2.6): the
-signing domain and the 190 bytes the initiating device signs.
+signing domain and the 165 bytes of fields the initiating device signs after it.
+It depends on `identity_records` for the lengths and on `signing_domain`.
+
+`network_access` holds the statement of the account proof of a connection (ADR
+0039 §2.1): the signing domain and the fields the device signs after it. It
+depends on `challenge` for the nonce, on `identity_records` for the lengths and
+the network id, and on `signing_domain`.
+
+`member_file` holds the layout of the file that brings an account into a private
+network (ADR 0038 §2.2): one function makes the bytes of the two signed records and
+one reads them. It depends on `identity_records` for the size of a record.
+
+`signing_domain` holds `SigningDomain<K>`, a signing domain typed with the kind of
+the key that signs it (`DeviceAuth`, `Identity`, `MailboxKey` or `MailboxWriteKey`).
+`challenge`, `directory`, `handle_entry`, `identity_records`, `mailbox_v1`,
+`network_access` and `session_binding` define their domains with it, and only this
+crate can. It depends on nothing else in the crate.
 
 `payload_envelope` holds the versioned payload envelope (ADR 0012 row
 V21): the version byte, the kind of each entry, the size limit
@@ -1902,9 +2107,10 @@ prefix-related (ADR 0001 §2.3, addendum A4).
 
 **Module notes: `crates/proto/src/session_binding.rs`.**
 
-The CB1 session binding statement (ADR 0011 §2.6, rules S1 and S2): the 190
-bytes that the initiating device signs with its authentication key, and the
-signing domain that starts them.
+The CB1 session binding statement (ADR 0011 §2.6, rules S1 and S2): the 165
+bytes of fields that the initiating device signs with its authentication key, and
+the signing domain that the signer and the verifier put in front of them (190
+bytes in all).
 
 The initiator signs, the responder rebuilds the same bytes from values it
 already holds and verifies; the bytes never travel and are never parsed, so
@@ -1948,8 +2154,9 @@ registered. A new domain cannot bypass them:
 `every_pigeon_literal_in_the_workspace_is_registered` scans every `.rs` file
 under `crates/` and `apps/` for string literals that start with `pigeon.`
 and fails on any that is in no list, and `the_spec_registry_matches_the_code`
-fails when the registry table (ADR 0001 §2.3.1) and the lists differ. This file is left out of
-the scan, so its fixtures cannot register anything.
+fails when the registry table (ADR 0001 §2.3.1) and the lists differ. The three files that
+write strings out to list or to plant them (`REGISTRY_FILES` of `scan`) are left
+out of the scan, so their fixtures cannot register anything.
 
 A string that is designed (in a design record) but not yet written in
 the code is listed in `DESIGNED_NOT_YET_IN_CODE` as well as in its kind's
@@ -1957,16 +2164,27 @@ list. The stale check skips it, and `no_designed_string_is_in_the_code_yet`
 fails as soon as the code defines it, so the change that implements it must
 take it off that list and change the registry row's "Defined in" cell.
 
-Known escapes: a
-literal built with `concat!` or from separate tokens, and a domain written
-as a byte array.
+**Which check holds what.** The type `SigningDomain<K>` (`signing_domain`) holds the
+signing calls: a signer or a verifier of the device auth key, the identity key, the
+mailbox key or the mailbox write key takes only a domain of its own key kind, and
+only this crate makes one. The literal scan holds that every `pigeon.` string of the
+workspace is registered. It is the only holder of the strings that have no type:
+HKDF infos, hash prefixes, hash-to-curve DSTs, hardware inputs, AEAD associated
+data, the node-key domain and the designed strings. The table tests hold the lists
+equal to ADR 0001 §2.3.1.
+
+Known escapes of the scan: a literal built with `concat!` or from separate tokens,
+and a domain written as a byte array.
 
 The module is compiled for tests only: nothing at run time reads the list.
 
-Submodules (ADR 0011): `cross_protocol` proves that no registered domain
-collides with a libsignal signing context or decodes as protobuf, and
-`spec_identity_domains` keeps the record table of ADR 0011 §2.2 equal to the
-identity-key list.
+Submodules: `registry` holds the lists and their rules, each list of a key kind
+typed with it (the node key has no type yet); `scan` walks the workspace for
+`pigeon.` literals and for uses of the retired proof domains; `adr_table` parses the
+registry table of ADR 0001 §2.3.1 and compares it with the lists; `cross_protocol`
+proves that no registered domain collides with a libsignal signing context or
+decodes as protobuf, and `spec_identity_domains` keeps the record table of ADR 0011
+§2.2 equal to the identity-key list.
 
 **Module notes: `crates/sdk/src/profile/sessions/first_message.rs` (accepting a message with the prekeys and the contacts the profile holds).**
 
@@ -2330,7 +2548,11 @@ Reasoning that the module docs of `crates/sdk` anchor here; what the sections ab
 verified and joined as `verify` does. A version equal to or below it teaches its revocations after both signatures, or
 teaches nothing and costs no signature at all (the same bytes again, a lower list, another list for the held version).
 The `IdentityDoc` is compared with the held bytes before any signature and verified by `peer::verify_identity_doc`
-otherwise; a refused one does not stop the list of its answer, which is checked under the keys of the held document.
+otherwise. An `IdentityDoc` older than the held one is no refusal for a send and for a message: the node of a private
+network holds the document that its owner brought in, and a sender can be behind. Both its signatures and the pinned key
+are checked, then the held document stands in for it and nothing is written. As the answer to a question for the contact
+itself (`Source::Served`) it stays refused, and so does another document for the held version everywhere. A refused one
+does not stop the list of its answer, which is checked under the keys of the held document.
 Another list signed for the held version is an equivocation only when it taught a revocation (both signatures
 checked), so a forged fork frames nobody. What was learned is stored first and the refusal is returned after.
 

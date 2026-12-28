@@ -22,6 +22,8 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{correspondents, database::Database, error::StoreError, grant_fanout};
 
 use super::activate::ActivationError;
+use crate::grant_node::require_canonical;
+use crate::mailbox_vault::same_node;
 use crate::profile::{
     activation_records::ActivationRecords,
     devices::grants::gate::network_listed,
@@ -57,7 +59,8 @@ pub(super) fn store(
         records.write(transaction)?;
         for carried in grants {
             let sender = carried_sender_address(&GrantSender::from_carried(carried.sender()));
-            key.store_received_grant_in(transaction, &sender, carried.grant())?;
+            require_canonical(carried.grant().node())?;
+            key.store_received_grant_in(transaction, &sender, carried.grant(), &same_node)?;
         }
         for account in correspondents {
             correspondents::add_carried_in(transaction, account)?;

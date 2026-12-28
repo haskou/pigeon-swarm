@@ -307,6 +307,7 @@ pub(crate) fn grant_record(
     record.extend_from_slice(mailbox.as_bytes());
     record.extend_from_slice(scalar);
     record.extend_from_slice(&version.to_be_bytes());
+    crate::grant_node::append_node_for_tests(&mut record, 1);
     record
 }
 
@@ -412,5 +413,6 @@ pub(crate) fn write_grant(network: &[u8]) -> WriteGrant {
         MailboxId::new([network[0]; 32]),
         &key,
         1,
+        crate::grant_node::node_for_tests(1),
     )
 }

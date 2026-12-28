@@ -12,7 +12,7 @@
 //! list, an own-device session). Each of those has its control: the same call
 //! with that one input put right stores the grant.
 
-use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
+use crate::identifiers::DeviceId as SdkDeviceId;
 use crate::size_class::SizeClass as SdkSizeClass;
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
@@ -35,14 +35,15 @@ use crate::{
     profile::{devices::grants::gate::GrantSource, directory::address::sender_address},
 };
 
-/// `party` makes its mailbox in `name`: the mailbox it grants and the network
-/// it is in.
+/// `party` makes its mailbox in `name`, registered at the test node: the mailbox it grants and
+/// the network it is in.
 pub(super) fn with_mailbox(party: &Party, name: &[u8]) {
     party
         .profile
         .vault
         .create_mailbox(&party.profile.database, &network(name), &TestClock)
         .unwrap();
+    crate::profile::test_mailboxes::register_at_the_test_node(&party.profile, &network(name));
 }
 
 /// `from` accepts `peer` and seals a grant-only message for each active device of the list it holds
@@ -53,7 +54,7 @@ pub(super) async fn accept_and_seal(
 ) -> Vec<(SdkDeviceId, Result<Vec<u8>, SdkError>)> {
     let handle = from.profile.device_account().unwrap();
     let peer_id = peer.account_id();
-    from.profile.add_correspondent_crypto(&peer_id).unwrap();
+    from.profile.accept_request_for_a_test(&peer_id);
     let held = from.profile.read_contact(&peer_id).unwrap().unwrap();
     let mut sealed = Vec::new();
     for (device, _key) in held.contact.device_list_crypto().devices().active() {
@@ -65,7 +66,7 @@ pub(super) async fn accept_and_seal(
                 &mut peer.served,
                 &peer_id,
                 device,
-                &SdkNetworkId::from_proto(public()),
+                &from.profile.use_for_tests(b"public"),
                 SdkSizeClass::MailboxPut,
                 clock(),
                 None,
@@ -90,11 +91,17 @@ pub(super) fn held_grant(owner: &Party, sender: &RemoteDevice, name: &[u8]) -> O
 /// A grant as `pigeon_crypto::write_grant` reads it off the wire: the mailbox
 /// `[7; 32]` in `name` at registration version 1.
 pub(super) fn received_grant(name: &[u8]) -> ReceivedWriteGrant {
+    received_grant_of_version(name, 1)
+}
+
+/// The same of the registration `version` of the mailbox.
+pub(super) fn received_grant_of_version(name: &[u8], version: u64) -> ReceivedWriteGrant {
     let mut record = vec![1, u8::try_from(name.len()).unwrap()];
     record.extend_from_slice(name);
     record.extend_from_slice(&[7_u8; 32]);
     record.extend_from_slice(&[9_u8; 32]);
-    record.extend_from_slice(&1_u64.to_be_bytes());
+    record.extend_from_slice(&version.to_be_bytes());
+    crate::grant_node::append_node_for_tests(&mut record, 1);
     WriteGrant::parse(&record).unwrap()
 }
 
@@ -102,15 +109,13 @@ pub(super) fn received_grant(name: &[u8]) -> ReceivedWriteGrant {
 /// `peer` is an accepted correspondent.
 pub(super) fn may_grant(owner: &Party, peer: &Party) {
     with_mailbox(owner, b"public");
-    owner
-        .profile
-        .add_correspondent_crypto(&peer.account_id())
-        .unwrap();
+    owner.profile.accept_request_for_a_test(&peer.account_id());
 }
 
 /// `from` seals a grant-only message of its mailbox in `public` for `to`'s
 /// device, through `to.served`.
 pub(super) async fn grant_only(from: &Party, to: &mut Party) -> Result<Vec<u8>, SdkError> {
+    from.holds_the_contact(to);
     let (peer, device_id) = (to.account_id(), to.account.device_id());
     grant_only_through(from, &mut to.served, &peer, device_id).await
 }
@@ -140,7 +145,7 @@ async fn grant_only_in<N: DirectoryNode>(
             directory,
             peer,
             SdkDeviceId::from_crypto(device_id),
-            &SdkNetworkId::from_proto(network.clone()),
+            &crate::profile::UseOfNetwork::not_asked_for_tests(network.as_bytes()),
             SdkSizeClass::MailboxPut,
             clock(),
             None,
@@ -168,7 +173,9 @@ async fn correspondents_after_a_reply() -> (Party, Party, Vec<u8>) {
     (alice, bob, reply)
 }
 
+mod ended_network;
 pub(super) mod held_grant_confirmation;
+mod text_limit;
 
 // The receive gate.
 
@@ -388,9 +395,7 @@ async fn a_stranger_whose_first_message_was_never_answered_receives_no_grant() {
 
     // The control: once Alice is accepted, the next message carries Bob's
     // grant and Alice stores it.
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let next = send(&bob, &mut alice, b"accepted").await.unwrap();
     assert_eq!(open(&alice, &next).unwrap().as_slice(), b"accepted");
     assert_eq!(held_grant(&alice, &bob.remote(), b"public"), Some(1));
@@ -416,9 +421,7 @@ async fn a_received_stranger_first_message_adds_no_correspondent() {
             .is_correspondent_crypto(&bob.account_id())
             .unwrap()
     );
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     assert!(
         bob.profile
             .is_correspondent_crypto(&alice.account_id())
@@ -529,9 +532,7 @@ async fn a_session_that_is_not_send_ready_seals_no_grant() {
     // than the one he holds, so nothing may confirm it (rule R3).
     let (mut alice, bob) = bob_bound_alices_first_message().await;
     with_mailbox(&bob, b"public");
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let newer = alices_list(&alice, FIRST_VERSION + 1, &alices_devices(&alice));
     learn(&bob, &alice, &newer).unwrap();
     let row_before = bob.row_for(&alice).unwrap();
@@ -576,9 +577,9 @@ async fn an_intro_fallback_from_a_stranger_gets_no_answer() {
 #[tokio::test]
 async fn a_grant_only_message_without_an_own_mailbox_in_the_network_is_refused() {
     let (mut alice, bob) = bob_bound_alices_first_message().await;
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
+    let network = crate::NetworkId::from_proto(public());
+    bob.profile.end_network(&network, false).unwrap();
     let requests_before = requests_made(&alice.served);
 
     let refused = grant_only(&bob, &mut alice).await;
@@ -667,6 +668,55 @@ async fn a_grant_only_message_yields_no_user_message() {
 
     let control = grant_only(&bob, &mut alice).await.unwrap();
 
-    assert!(matches!(open(&alice, &control).unwrap(), Received::Control));
+    assert!(matches!(
+        *open(&alice, &control).unwrap(),
+        Received::Control
+    ));
     assert_eq!(held_grant(&alice, &bob.remote(), b"public"), Some(1));
+}
+
+/// A grant as [`received_grant`] makes it, whose node field is `node`.
+fn received_grant_naming(node: &[u8]) -> ReceivedWriteGrant {
+    let mut record = vec![1, 6];
+    record.extend_from_slice(b"public");
+    record.extend_from_slice(&[7_u8; 32]);
+    record.extend_from_slice(&[9_u8; 32]);
+    record.extend_from_slice(&1_u64.to_be_bytes());
+    record.push(u8::try_from(node.len()).unwrap());
+    record.extend_from_slice(node);
+    WriteGrant::parse(&record).unwrap()
+}
+
+/// Killer: a grant whose node is no canonical address is "held" for the answer token, so a
+/// control message that carries one mints no W10 answer (two devices that each send such a
+/// grant would otherwise answer each other for ever), and the gate does not store it. The
+/// control: a grant with a canonical node, not held yet, is new.
+#[tokio::test]
+async fn a_grant_with_a_node_that_is_not_canonical_mints_no_answer_and_is_not_stored() {
+    let alice = party("alice", 3).await;
+    let bob = party("bob", 3).await;
+    let sender = bob.remote();
+    let bad = received_grant_naming(b"node-a");
+
+    assert!(
+        alice.profile.holds_grant_of(&sender, Some(&bad)),
+        "nothing new comes of it"
+    );
+    assert!(
+        !alice
+            .profile
+            .holds_grant_of(&sender, Some(&received_grant(b"public"))),
+        "control: a canonical grant not held yet is new"
+    );
+
+    let networks = [public()];
+    alice.profile.keep_received_grant(
+        &GrantSource {
+            held_holder: Some(&sender),
+            sender: &sender,
+            sender_networks: &networks,
+        },
+        &bad,
+    );
+    assert_eq!(held_grant(&alice, &sender, b"public"), None, "not stored");
 }

@@ -46,9 +46,7 @@ impl Advance {
 /// # Errors
 ///
 /// See [`advance_in`]; [`MailboxError::OwnMailboxNotStored`] for a mailbox built
-/// in memory, refused by [`stale_registrations`] before the transaction opens;
-/// [`MailboxError::OwnMailboxMalformed`] for a registered record name that is
-/// not canonical (see [`stale_registrations`]).
+/// in memory, refused by [`stale_registrations`] before the transaction opens.
 pub fn advance(
     database: &Database,
     root_key: &RootKey,

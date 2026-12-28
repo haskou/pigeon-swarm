@@ -29,7 +29,7 @@
 //! O3: the first Secret Service call goes to `org.freedesktop.secrets`; only its reply, when it is a
 //! method return, pins the owner; every later call goes byte for byte to that sender, never to
 //! `org.freedesktop.secrets` again. A pinnable sender is a unique name, or the bus daemon name
-//! `org.freedesktop.DBus` that `zbus` 6.2.1 parses as unique ([`is_pinnable_owner`]). A first reply
+//! `org.freedesktop.DBus` that `zbus` 6.9.0 parses as unique ([`is_pinnable_owner`]). A first reply
 //! without a sender, or an error, allows no further call, with one exception: the race error of a
 //! first `SearchItems` while a repeat is left pins nothing, and its repeat goes to
 //! `org.freedesktop.secrets` again as a first call. The `/` of a first `ReadAlias` is a method return:
@@ -66,8 +66,9 @@ const SERVICE_INTERFACE: &str = "org.freedesktop.Secret.Service";
 const COLLECTION_INTERFACE: &str = "org.freedesktop.Secret.Collection";
 const ITEM_INTERFACE: &str = "org.freedesktop.Secret.Item";
 const PROPERTIES_INTERFACE: &str = "org.freedesktop.DBus.Properties";
-/// The most marks `prepare` reads (ADR 0008 section 2.7, `STORE_MARK_CAP`).
-pub const STORE_MARK_CAP: usize = 3;
+/// The most marks `prepare` reads, however many the store lists (ADR 0008 section 2.7,
+/// `STORE_MARKS_READ`).
+pub const STORE_MARKS_READ: usize = 3;
 /// The most repeats of the first call of an operation (ADR 0008 section 2.7, `RACE_REPEATS`): three
 /// sends in all.
 pub const RACE_REPEATS: usize = 2;
@@ -411,7 +412,7 @@ fn is_a_race_answer(exchange: &Exchange) -> bool {
 }
 
 /// Whether `exchange` is `Service.SearchItems` answered by the error `UnknownMethod`: the race answer
-/// that pins nothing while a repeat is left. Its sender is not read (`zbus` 6.2.1 keeps none for the
+/// that pins nothing while a repeat is left. Its sender is not read (`zbus` 6.9.0 keeps none for the
 /// adapter).
 fn is_a_search_race_error(exchange: &Exchange) -> bool {
     is_service_call(&exchange.call, "SearchItems") && is_an_unknown_method_error(exchange)

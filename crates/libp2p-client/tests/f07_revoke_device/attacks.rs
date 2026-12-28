@@ -128,7 +128,10 @@ impl World {
                 Arc::new(SystemClock),
             )?;
             let card = contact
-                .contact_card(&contact_roles(&self.addresses))
+                .contact_card(
+                    &pigeon_sdk::NetworkId::public(),
+                    &contact_roles(&self.addresses),
+                )
                 .await?;
             messenger
                 .send(

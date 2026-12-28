@@ -5,17 +5,18 @@
 //! observation step that raises the notices is in the parent module.
 
 use pigeon_crypto::{
-    account::AccountId, identity_records::device_list::observation::observed_set::ObservedSet,
+    account::AccountId,
+    identity_records::device_list::observation::{observed_set::ObservedSet, raw::RawObservation},
 };
 use pigeon_store::{
-    database::Database,
     error::{OwnDeviceError, StoreError},
     own_device_notices,
 };
 
+use tokio::sync::watch;
+
 use super::{
-    ChangeId, EventHub, NoticeAnswer, OwnDeviceEvent, OwnDeviceEvents, StoredNotice,
-    own_store_error,
+    ChangeId, NoticeAnswer, OwnDeviceEvent, OwnDeviceEvents, StoredNotice, own_store_error,
 };
 use crate::{error::SdkError, profile::Profile};
 
@@ -36,31 +37,22 @@ pub enum AnswerError {
     Own(SdkError),
 }
 
-impl EventHub {
-    /// A hub whose queue starts with the pending notices of `database`, if
-    /// any: the report at every unlock, before the main view and before any
-    /// network request (ADR 0027 section 2.4). Read from the store only, so a
-    /// notice raised just before a crash or a lock is shown.
-    pub(in crate::profile) fn at_unlock(database: &Database) -> Result<Self, StoreError> {
-        let hub = Self::new();
-        let pending = own_device_notices::pending_notices(database)?;
-        if !pending.is_empty() {
-            hub.emit(OwnDeviceEvent::PendingOwnDeviceListNotices {
-                notices: pending.iter().map(StoredNotice::from_store).collect(),
-            });
-        }
-        Ok(hub)
-    }
-}
-
 impl Profile {
     /// The stream of the own-device notice events (ADR 0027 section 2.5): one
     /// stream per profile, handed out the first time and `None` afterwards.
-    /// Its first event is the pending notices of this unlock, when there are
-    /// some.
-    #[must_use]
-    pub fn own_device_events(&self) -> Option<OwnDeviceEvents> {
-        self.events.take()
+    /// It is made here, from the store: its first event is the pending notices
+    /// of this moment, when there are some, and every commit after it queues
+    /// its own event. Nothing is queued before the stream is taken.
+    ///
+    /// # Errors
+    /// `OwnRecordInvalid` for a notices record that does not decode, `Store`;
+    /// no stream is made then, and a later call reads again.
+    pub fn own_device_events(&self) -> Result<Option<OwnDeviceEvents>, SdkError> {
+        self.events.take(|| {
+            let pending = self.pending_own_device_notices()?;
+            Ok((!pending.is_empty())
+                .then_some(OwnDeviceEvent::PendingOwnDeviceListNotices { notices: pending }))
+        })
     }
 
     /// The notices still pending, in ascending notice id order, read from the
@@ -74,9 +66,17 @@ impl Profile {
         Ok(pending.iter().map(StoredNotice::from_store).collect())
     }
 
+    /// A receiver of the wake that fires after a commit that raised notices
+    /// and after an answer (ADR 0028 section 2.9): the owned handle takes it
+    /// once and keeps it.
+    pub(crate) fn own_device_notice_wake(&self) -> watch::Receiver<()> {
+        self.events.subscribe_wake()
+    }
+
     /// Answers one change, every notice of it, `Mine` or `NotMine`: the only
     /// way out of `pending` (ADR 0027 section 2.4). Local: signs, revokes and
-    /// sends nothing.
+    /// sends nothing. A taken answer wakes the owned handle, so another view of
+    /// the same notices lists them again.
     ///
     /// # Errors
     /// `UnknownChange`, `AlreadyAnswered` (nothing changes), `Own`.
@@ -99,6 +99,7 @@ impl Profile {
                 }
                 other => AnswerError::Own(own_store_error(other)),
             })
+            .inspect(|()| self.events.wake())
     }
 
     /// The observed set of the own account: every device key any verified own
@@ -111,7 +112,20 @@ impl Profile {
         &self,
         account_id: &AccountId,
     ) -> Result<ObservedSet, SdkError> {
-        own_device_notices::load_observed_set(&self.database, account_id).map_err(own_store_error)
+        own_device_notices::load_observation(&self.database, account_id)
+            .map(|(observed, _)| observed)
+            .map_err(own_store_error)
+    }
+
+    /// The observed set of the own account for a read that only denies, `None`
+    /// while the profile has no baseline: the layout of the set and of its
+    /// anchor is checked whole and no key is (ADR 0027 section 2.4).
+    ///
+    /// # Errors
+    /// `OwnRecordInvalid` for a set or anchor whose layout is wrong, `Store`.
+    pub(in crate::profile) fn raw_observation(&self) -> Result<Option<RawObservation>, SdkError> {
+        own_device_notices::load_raw_observation(&self.database, &self.account_id)
+            .map_err(own_store_error)
     }
 
     /// The anchor of the profile (own key, listing id L, baseline tombstone
@@ -124,6 +138,8 @@ impl Profile {
         Option<pigeon_crypto::identity_records::device_list::observation::anchor::OwnDeviceAnchor>,
         SdkError,
     > {
-        own_device_notices::load_own_anchor(&self.database, account_id).map_err(own_store_error)
+        own_device_notices::load_observation(&self.database, account_id)
+            .map(|(_, anchor)| anchor)
+            .map_err(own_store_error)
     }
 }

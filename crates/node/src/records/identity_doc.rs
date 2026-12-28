@@ -13,7 +13,8 @@
 //!
 //! **Admission of a first document** is [`IdentityDocStore::publish_from_client`]: the node's
 //! [`IdentityAdmission`] and `max_identities` apply inside the write transaction, so two first
-//! documents cannot both take the last place. `publish` takes records admitted elsewhere.
+//! documents cannot both take the last place, and a closed node takes none of an account whose
+//! place is gone. `publish` takes records admitted elsewhere.
 
 pub(super) mod admission;
 pub(super) mod admitted;
@@ -38,15 +39,17 @@ mod store_tests;
 
 use pigeon_crypto::error::RecordError;
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, IdentityDoc, Signed};
+use rusqlite::Connection;
 
 use super::RecordStoreError;
-use super::versioned::{Header, RecordPublishOutcome};
+use super::versioned::{self, Header, RecordPublishOutcome, RecordTable, StoredRecord};
 
-pub use admission::{AdmissionRefusal, IdentityAdmission, NoServedNetwork, ServedNetworks};
+pub use admission::{AdmissionRefusal, IdentityAdmission, NetworkAdmission};
 pub(super) use admitted::create_table as create_admitted_table;
 use pinned::refusal_before_a_signature;
 pub(super) use pinned::{KeyCheck, check_keys};
 pub use sqlite::SqliteIdentityDocStore;
+pub(super) use sqlite::{Pending as PendingDocument, delete_records};
 
 /// Port: the `IdentityDoc` of each account.
 pub trait IdentityDocStore: Send + Sync {
@@ -59,9 +62,10 @@ pub trait IdentityDocStore: Send + Sync {
     fn publish(&self, record: &[u8]) -> Result<RecordPublishOutcome, RecordStoreError>;
 
     /// As [`publish`](Self::publish), for a document that **a client submitted
-    /// to this node**: a first document of an unknown account is also subject to
-    /// the node's [`IdentityAdmission`] (`REGISTRATION_CLOSED`,
-    /// `QUOTA_EXCEEDED`, the network this node serves; ADR 0014 section 2.4).
+    /// to this node**: a first document is also subject to the node's
+    /// [`NetworkAdmission`] (`REGISTRATION_CLOSED`, `QUOTA_EXCEEDED`, the
+    /// network of the set; ADR 0014 section 2.4). An account that holds a place
+    /// needs the listed network only.
     /// An update of a known account is taken whatever networks it lists, so that
     /// a leave is learned. The policy is the store's own, never an argument: no
     /// request can choose the intake that skips it.
@@ -101,6 +105,18 @@ pub trait IdentityDocStore: Send + Sync {
     /// [`RecordStoreError`] when the database fails; nothing was removed.
     fn remove_account(&self, account_id: &[u8; ACCOUNT_ID_BYTES])
     -> Result<bool, RecordStoreError>;
+}
+
+/// The stored document of `account_id`, read through `connection`.
+///
+/// # Errors
+/// [`RecordStoreError::CorruptRecord`] for a row that does not decode or is of another
+/// account.
+pub(super) fn stored_document(
+    connection: &Connection,
+    account_id: &[u8; ACCOUNT_ID_BYTES],
+) -> Result<Option<StoredRecord>, RecordStoreError> {
+    versioned::read(connection, RecordTable::IdentityDoc, account_id, peek)
 }
 
 /// The cheap decode of a received document (ADR 0014 section 2.5 steps 1, 2):

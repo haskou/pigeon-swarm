@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 use pigeon_crypto::{account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey};
 use pigeon_platform::error_chain::chain_text;
+use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
 use super::service::IntroService;
 use crate::records::{
@@ -49,13 +50,10 @@ impl DevicePurge for IntroPurge {
             .map_err(|error| RecordStoreError::Collaborator(Box::new(error)))
     }
 
-    fn purged(&self, account_id: &AccountId, device_id: DeviceId, _key: &DeviceAuthPublicKey) {
+    fn purged(&self, account_id: &[u8; ACCOUNT_ID_BYTES], device_id: u8) {
         // The join is durable and cannot be undone: a failure is logged for the
         // operator, with no account, device or key (the link is private).
-        if let Err(error) = self
-            .service
-            .purge_device(account_id.as_bytes(), device_id.get())
-        {
+        if let Err(error) = self.service.purge_device(account_id, device_id) {
             tracing::error!(error = %chain_text(&error), "the intro purge after a device list commit failed");
         }
     }
@@ -115,10 +113,10 @@ impl DevicePurge for CombinedPurge {
         }
     }
 
-    fn purged(&self, account_id: &AccountId, device_id: DeviceId, key: &DeviceAuthPublicKey) {
-        self.bundle.purged(account_id, device_id, key);
+    fn purged(&self, account_id: &[u8; ACCOUNT_ID_BYTES], device_id: u8) {
+        self.bundle.purged(account_id, device_id);
         if let Some(intro) = self.intro.get() {
-            intro.purged(account_id, device_id, key);
+            intro.purged(account_id, device_id);
         }
     }
 }

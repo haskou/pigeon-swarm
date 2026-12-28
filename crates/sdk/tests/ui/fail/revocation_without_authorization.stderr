@@ -1,15 +1,15 @@
 error[E0061]: this method takes 3 arguments but 2 arguments were supplied
-  --> tests/ui/fail/revocation_without_authorization.rs:13:22
-   |
-13 |     let _ = identity.publish_device_revocation(directory, key).await;
-   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^ --------- argument #1 of type `UserAuthorization` is missing
-   |
+ --> tests/ui/fail/revocation_without_authorization.rs:9:10
+  |
+9 |         .revoke_own_key_in_networks::<C>(connector, nodes)
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ --------- argument #1 of type `UserAuthorization` is missing
+  |
 note: method defined here
-  --> src/identity/revoke.rs
-   |
-   |     pub async fn publish_device_revocation<N: DirectoryNode>(
-   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^
+ --> src/identity/revoke_in_networks.rs
+  |
+  |     pub async fn revoke_own_key_in_networks<C: DirectoryConnector>(
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: provide the argument
-   |
-13 |     let _ = identity.publish_device_revocation(/* UserAuthorization */, directory, key).await;
-   |                                                ++++++++++++++++++++++++
+  |
+9 |         .revoke_own_key_in_networks::<C>(/* UserAuthorization */, connector, nodes)
+  |                                          ++++++++++++++++++++++++

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The two confirms of the adapter (the own mailbox, ADR 0021 section 2.11, and
 //! the own intro queue, section 2.7) against a node that denies them, on a real
-//! libp2p connection (TCP, Noise, Yamux). The responder is the one of the
+//! libp2p connection (TCP, TLS, Yamux). The responder is the one of the
 //! integration tests (`tests/support/raw_mailbox_responder.rs`, shared by
 //! path): it answers every request but a challenge and an intro read with
 //! `DENIED`, so a confirm that really sends its request comes back with the
@@ -28,7 +28,7 @@ use pigeon_sdk::{
 
 use self::raw_mailbox_responder::RawMailboxResponder;
 use super::{ClassN, ClassU, Libp2pNode, test_scene::Scene};
-use crate::{offer::NotifyFloors, resolve::Admission};
+use crate::{offer::NotifyFloors, resolve::Admission, transport::Access};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_mailbox_confirm_the_node_denies_comes_back_as_the_rejection() {
@@ -47,6 +47,7 @@ async fn a_mailbox_confirm_the_node_denies_comes_back_as_the_rejection() {
         WireProtocol::Mailbox.newest(),
         NotifyFloors::newest(),
         Admission::Typed,
+        Access::public(),
     )
     .await
     .unwrap();
@@ -70,6 +71,7 @@ async fn an_intro_confirm_the_node_denies_comes_back_as_the_rejection() {
         WireProtocol::Mailbox.newest(),
         NotifyFloors::newest(),
         Admission::Typed,
+        Access::public(),
     )
     .await
     .unwrap();

@@ -66,11 +66,11 @@ pub trait IntroReadVerifier: Send + Sync {
 /// Port: the authorization of a `ConfirmLinkingIntro` (ADR 0025 section
 /// 2.8.3): whether `proof` is the signature of the temporary device key `key`
 /// over the confirm of `names` in `queue`, at this node, under the challenge
-/// `nonce`. The signed bytes are
-/// [`pigeon_proto::mailbox_v1::linking_confirm_signed_bytes`]; the node peer id
-/// is the implementation's own, never a value from the request. The service
-/// decides which key is asked (the linking binding, or the stand-in key) and
-/// what a refusal answers.
+/// `nonce`. The signed bytes are `LINKING_CONFIRM_DOMAIN` and the fields of
+/// [`pigeon_proto::mailbox_v1::node_bound_confirm_fields`]; the node peer id is
+/// the implementation's own, never a value from the request. The service decides
+/// which key is asked (the linking binding, or the stand-in key) and what a
+/// refusal answers.
 pub trait LinkingConfirmVerifier: Send + Sync {
     /// Whether `proof` authorizes deleting `names` from `queue` under `nonce`,
     /// as a signature of `key`.
@@ -87,10 +87,10 @@ pub trait LinkingConfirmVerifier: Send + Sync {
 /// Port: the authorization of a `ConfirmIntro` (ADR 0021 section 2.7):
 /// whether `proof` is the signature of the device authentication key `key` over
 /// the confirm of `names` in `queue`, at this node, under the "intro read"
-/// challenge `nonce`. The signed bytes are
-/// [`pigeon_proto::mailbox_v1::intro_confirm_signed_bytes`]; the node peer id
-/// is the implementation's own, never a value from the request, and `queue`
-/// is the key the node derived from the account and the device. The service
+/// challenge `nonce`. The signed bytes are `INTRO_CONFIRM_DOMAIN` and the fields
+/// of [`pigeon_proto::mailbox_v1::node_bound_confirm_fields`]; the node peer id is
+/// the implementation's own, never a value from the request, and `queue` is the
+/// key the node derived from the account and the device. The service
 /// decides which key is asked (the custodian key, or the stand-in key) and
 /// what a refusal answers.
 pub trait IntroConfirmVerifier: Send + Sync {

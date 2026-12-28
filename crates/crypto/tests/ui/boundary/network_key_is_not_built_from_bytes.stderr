@@ -1,0 +1,17 @@
+error[E0599]: no associated function or constant named `from_bytes` found for struct `NetworkKey` in the current scope
+ --> tests/ui/boundary/network_key_is_not_built_from_bytes.rs:8:25
+  |
+8 |     let _ = NetworkKey::from_bytes([7; 32]);
+  |                         ^^^^^^^^^^ associated function or constant not found in `NetworkKey`
+
+error[E0599]: no associated function or constant named `new` found for struct `NetworkKey` in the current scope
+ --> tests/ui/boundary/network_key_is_not_built_from_bytes.rs:9:25
+  |
+9 |     let _ = NetworkKey::new([7; 32]);
+  |                         ^^^ associated function or constant not found in `NetworkKey`
+
+error[E0599]: no associated function or constant named `generate` found for struct `NetworkKey` in the current scope
+  --> tests/ui/boundary/network_key_is_not_built_from_bytes.rs:10:25
+   |
+10 |     let _ = NetworkKey::generate();
+   |                         ^^^^^^^^ associated function or constant not found in `NetworkKey`

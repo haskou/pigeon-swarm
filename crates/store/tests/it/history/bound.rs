@@ -12,15 +12,16 @@ use pigeon_crypto::mothers;
 use pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
 use pigeon_store::database::Database;
 use pigeon_store::error::{HistoryError, StoreError};
-use pigeon_store::history;
+use pigeon_store::{history, message_requests};
 
 use super::support::{account_a, account_b, read, texts};
 use crate::shared::Profile;
 
 const MIB: u64 = 1024 * 1024;
 
-/// What a row is charged beyond its text: 10 header bytes and 1 024 of overhead.
-const BEYOND_TEXT: u64 = 1_034;
+/// What a sent row to one device is charged beyond its text: 26 header bytes, 1 024 of overhead
+/// and the pointer (1 024 of overhead, 43 fixed bytes and one entry of 17).
+const BEYOND_TEXT: u64 = 26 + 1_024 + 1_024 + 43 + 17;
 
 fn account_c() -> AccountId {
     *mothers::account_keys_c().unwrap().account_id()
@@ -47,9 +48,17 @@ fn append(
     charge: u64,
 ) -> Result<u64, StoreError> {
     let text = "x".repeat(usize::try_from(charge - BEYOND_TEXT).unwrap());
-    let asked = history::room(database, settings, account.as_bytes(), text.len()).unwrap();
+    let asked =
+        message_requests::room(database, settings, account.as_bytes(), Some(text.len())).unwrap();
     let written = database.transaction(|transaction| {
-        history::record_sent(transaction, settings, account, 1, text.as_bytes())
+        history::record_sent(
+            transaction,
+            settings,
+            account,
+            1,
+            text.as_bytes(),
+            &pigeon_store::history::SentRow::to_one_device(),
+        )
     });
     match (&written, asked) {
         (Ok(_), Room::Fits) => {}
@@ -70,10 +79,10 @@ fn fill_to(database: &Database, settings: &HistorySettings, account: &AccountId,
     let largest = u64::try_from(MAX_TEXT_BYTES).unwrap() + BEYOND_TEXT;
     let mut left = target - charged(database, account).0;
     while left > 0 {
-        let take = if left > largest + 1_035 {
+        let take = if left > largest + 2_135 {
             largest
         } else if left > largest {
-            left - 1_035
+            left - 2_135
         } else {
             left
         };
@@ -89,21 +98,28 @@ fn charged(database: &Database, account: &AccountId) -> (u64, u64) {
 }
 
 #[test]
-fn a_one_byte_text_is_charged_1035_bytes_and_the_longest_text_259025() {
+fn a_one_byte_text_is_charged_2135_bytes_and_the_longest_text_62134() {
     let profile = Profile::new();
     let database = &profile.database;
     let defaults = HistorySettings::default();
 
-    append(database, &defaults, &account_a(), 1_035).unwrap();
-    assert_eq!(charged(database, &account_a()), (1_035, 1_035));
+    append(database, &defaults, &account_a(), 2_135).unwrap();
+    assert_eq!(charged(database, &account_a()), (2_135, 2_135));
     let text = "x".repeat(MAX_TEXT_BYTES);
     database
         .transaction(|transaction| {
-            history::record_sent(transaction, &defaults, &account_b(), 1, text.as_bytes())
+            history::record_sent(
+                transaction,
+                &defaults,
+                &account_b(),
+                1,
+                text.as_bytes(),
+                &pigeon_store::history::SentRow::to_one_device(),
+            )
         })
         .unwrap();
 
-    assert_eq!(charged(database, &account_b()), (259_025, 1_035 + 259_025));
+    assert_eq!(charged(database, &account_b()), (62_134, 2_135 + 62_134));
 }
 
 #[test]
@@ -161,12 +177,12 @@ fn a_conversation_at_its_bound_does_not_stop_a_row_in_another_conversation() {
     fill_to(database, &bounds, &account_a(), MIB);
 
     assert_eq!(
-        append(database, &bounds, &account_a(), 1_035),
+        append(database, &bounds, &account_a(), 2_135),
         full(Scope::Conversation)
     );
-    append(database, &bounds, &account_b(), 1_035).unwrap();
+    append(database, &bounds, &account_b(), 2_135).unwrap();
 
-    assert_eq!(charged(database, &account_b()).0, 1_035);
+    assert_eq!(charged(database, &account_b()).0, 2_135);
 }
 
 #[test]
@@ -179,12 +195,12 @@ fn two_conversations_at_their_bound_fill_the_profile_and_a_delete_makes_room() {
 
     for account in [account_a(), account_b()] {
         assert_eq!(
-            append(database, &bounds, &account, 1_035),
+            append(database, &bounds, &account, 2_135),
             full(Scope::Conversation)
         );
     }
     assert_eq!(
-        append(database, &bounds, &account_c(), 1_035),
+        append(database, &bounds, &account_c(), 2_135),
         full(Scope::Profile),
         "a third conversation is refused too"
     );
@@ -206,8 +222,8 @@ fn two_conversations_at_their_bound_fill_the_profile_and_a_delete_makes_room() {
         })
         .unwrap();
 
-    append(database, &bounds, &account_c(), 1_035).unwrap();
-    assert_eq!(charged(database, &account_c()), (1_035, 2 * MIB + 1_035));
+    append(database, &bounds, &account_c(), 2_135).unwrap();
+    assert_eq!(charged(database, &account_c()), (2_135, 2 * MIB + 2_135));
 }
 
 #[test]
@@ -223,7 +239,7 @@ fn a_lowered_bound_refuses_new_rows_and_deletes_nothing() {
 
     let lowered = settings(4 * MIB, MIB);
     assert_eq!(
-        append(database, &lowered, &account_a(), 1_035),
+        append(database, &lowered, &account_a(), 2_135),
         full(Scope::Conversation)
     );
 

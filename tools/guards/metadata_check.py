@@ -23,7 +23,9 @@ def table(text):
     return {k.strip(): v.split() for k, v in (line.split(":") for line in text.strip().splitlines())}
 
 
-CRYPTO_CRATE, PLATFORM_CRATE, WIN32_CRATE, CODEC_CRATE, FSIO_CRATE, SECRET_BUS_CRATE = "pigeon-crypto", "pigeon-platform", "pigeon-win32", "pigeon-image", "pigeon-fsio", "pigeon-secret-bus"
+CRYPTO_CRATE, PLATFORM_CRATE, CODEC_CRATE, FSIO_CRATE, SECRET_BUS_CRATE = "pigeon-crypto", "pigeon-platform", "pigeon-image", "pigeon-fsio", "pigeon-secret-bus"
+# The unsafe leaves (ADR 0004 sections 11 and 15): the only members with `unsafe_code = "deny"`.
+UNSAFE_LEAVES = ("pigeon-win32", "pigeon-macos")
 # The key adapter (ADR 0004 section 3): the only member that names the libsignal packages, in any kind, and of the
 # other cryptographic libraries only `subtle`. Its lints table is the workspace one plus the API forbids.
 KEYS_CRATE = "pigeon-keys"
@@ -39,8 +41,9 @@ CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 GETRANDOM_BACKEND = b"getrandom_backend"
 ALLOWED_EDGES = table("""
 pigeon-proto:
-pigeon-platform: pigeon-win32 pigeon-fsio pigeon-secret-bus pigeon-key-protection-charter
+pigeon-platform: pigeon-win32 pigeon-macos pigeon-fsio pigeon-secret-bus pigeon-key-protection-charter
 pigeon-win32:
+pigeon-macos:
 pigeon-fsio:
 pigeon-secret-bus:
 pigeon-image:
@@ -56,7 +59,7 @@ pigeon-new-device: pigeon-crypto pigeon-proto pigeon-core
 pigeon-key-protection: pigeon-core pigeon-crypto pigeon-proto pigeon-store pigeon-platform pigeon-key-protection-charter
 pigeon-sdk: pigeon-core pigeon-crypto pigeon-proto pigeon-store pigeon-platform pigeon-new-device pigeon-key-protection pigeon-directory
 pigeon-libp2p-client: pigeon-sdk pigeon-core pigeon-crypto pigeon-proto pigeon-net pigeon-platform
-pigeon-client: pigeon-sdk pigeon-platform
+pigeon-client: pigeon-sdk pigeon-platform pigeon-libp2p-client
 pigeon-cli: pigeon-sdk pigeon-libp2p-client pigeon-platform
 pigeon-sdk-node: pigeon-sdk
 pigeon-node: pigeon-proto pigeon-crypto pigeon-net pigeon-platform pigeon-node-charter
@@ -68,7 +71,7 @@ pigeon-directory: pigeon-crypto pigeon-directory-charter
 pigeon-test-support:
 """)
 # (crate, dependency, feature): allowed only as a dev-dependency with exactly that feature; "" is no feature.
-DEV_ONLY_EDGES = [("pigeon-crypto", "pigeon-crypto", "test-support"), ("pigeon-crypto-primitives", "pigeon-crypto-primitives", "test-support"), ("pigeon-cli", "pigeon-crypto", "test-support"), ("pigeon-client", "pigeon-crypto", "test-support"), ("pigeon-sdk", "pigeon-sdk", "test-support"), ("pigeon-key-protection", "pigeon-key-protection", "test-support"), ("pigeon-secret-bus", "pigeon-secret-bus", "test-support"), ("pigeon-store", "pigeon-store", "test-support"), ("pigeon-sqlcipher", "pigeon-platform", "test-support"), ("pigeon-keys", "pigeon-crypto-primitives", ""), ("pigeon-libp2p-client", "pigeon-store", "")] + [(f"pigeon-{crate}", "pigeon-test-support", "") for crate in ("cli", "crypto", "directory", "fsio", "key-protection", "libp2p-client", "platform", "sdk", "sqlcipher", "store")]
+DEV_ONLY_EDGES = [("pigeon-crypto", "pigeon-crypto", "test-support"), ("pigeon-crypto-primitives", "pigeon-crypto-primitives", "test-support"), ("pigeon-cli", "pigeon-crypto", "test-support"), ("pigeon-client", "pigeon-crypto", "test-support"), ("pigeon-sdk", "pigeon-sdk", "test-support"), ("pigeon-key-protection", "pigeon-key-protection", "test-support"), ("pigeon-secret-bus", "pigeon-secret-bus", "test-support"), ("pigeon-store", "pigeon-store", "test-support"), ("pigeon-sqlcipher", "pigeon-platform", "test-support"), ("pigeon-keys", "pigeon-crypto-primitives", ""), ("pigeon-libp2p-client", "pigeon-store", ""), ("pigeon-client", "pigeon-proto", "")] + [(f"pigeon-{crate}", "pigeon-test-support", "") for crate in ("cli", "client", "crypto", "directory", "fsio", "key-protection", "libp2p-client", "platform", "sdk", "sqlcipher", "store")]
 # Test harnesses: a dev-dependency only, so no product build contains them.
 TEST_HARNESS = "proptest trybuild wasm-bindgen-test".split()
 CRYPTO_PATTERNS = """libsignal-* openmls* libcrux* hpke hpke-rs* snow aes* chacha20* xchacha20* salsa20 xsalsa20poly1305
@@ -86,32 +89,18 @@ oqs* secp256k1-sys blst native-tls libsodium-sys* sodiumoxide""".split()
 TOOLKIT_LINKS = "openssl crypto ssl sqlcipher aws_lc* ring_core* boringssl* wolfssl* mbedtls* sodium*".split()
 CRYPTO_ALLOWED_RENAMES = [("rand09", "rand"), ("getrandom02", "getrandom"), ("getrandom03", "getrandom"), ("getrandom04", "getrandom")]
 CRYPTO_RAND_SERIES = ("0", "9")  # no other member names rand: the cargo-deny rows of deny.toml (ADR 0013 section 3.8)
-WIN32_SYS_FEATURES = """Win32_Foundation Win32_Security Win32_Security_Authorization Win32_Storage_FileSystem Win32_System_Console
-Win32_System_Diagnostics_Debug Win32_System_ErrorReporting Win32_System_Kernel Win32_System_SystemInformation
-Win32_System_Threading""".split()
 WIN32_EXTRA_LINTS = [("clippy", "undocumented_unsafe_blocks"), ("clippy", "multiple_unsafe_ops_per_block")]
-# A reviewed copy of a registry crate kept in the repository: every file pinned (sha256sum lines).
-VENDORED_PACKAGES = [{"name": "yamux", "version": "0.14.1", "directory": "vendor/yamux", "files": """
-ebfd4e8bbb57a0418243279fd0d941b1e630c67c7dc7f11ec9ed4f7f66e89c93  .cargo_vcs_info.json
-9101426ac614c0a0db63377608944bab0be6256ad5804c85860b24efb7e8c0e5  Cargo.lock
-47a0c4c58c40a901bf6a23b63c5ab984cded75a55adea2447d3c3af803934e4c  Cargo.toml
-84d8992bd55a71452c30baf7186758d0cc4df2435e74282d2096e9ebe7f7d486  Cargo.toml.orig
-80a5601aa09c1e3e9d6c8544c94e8a86915485c1090f47db099554229d0d7a65  PIGEON-PATCH.md
-121d7b744ab82c08aaa58abdd72fe069f5dd554fbc4e158cb64c4df7575a2023  src/chunks.rs
-ff2b7ce85b0b79e47f4f946397ed3bcb09f4a2e2b94e3516dfbc92e3d90b4eae  src/connection.rs
-7f1fdd37e7cb51a8220f8faeadeabdb1a01cc4656b5d88523bbb8442e75e347c  src/connection/cleanup.rs
-659d7433d423c4b6ccc97071587f9c63d57db51fa9bd14c0a1e9d04132da3003  src/connection/closing.rs
-793603ab729251e808ab064fe035c1e230016bd4eee7df7c140bb48a875571ea  src/connection/rtt.rs
-ac207765b313c2943064b02a9b4794817eebe1fca15ae4243e2b1b5ba58ecca7  src/connection/stream.rs
-5b064b9f1fe334098f3d9db54cb8821088a247cebac0c798e0c3f0fba1231711  src/connection/stream/flow_control.rs
-9ebcd796001dabcab181f48ab6d8b725be6df16265168ece5fd6517bf51c7255  src/error.rs
-b01b0080e2e9ff68e5ca965d47a7e9ad624b8fe538d1baaa76128c9988d45dde  src/frame.rs
-29cde8cc50a78dfc7dc6e55a5f46ff3f0218df97d9bca61089a2938361e35480  src/frame/header.rs
-695651d7154a3e5dfb57b12ad2bb834485c3d61b0710a735715cd8a3dd92cecd  src/frame/io.rs
-5248522bddd45f9363f2435670273da05a4a05a7df4164083427a562d51bf694  src/lib.rs
-d9a1a6907eecca411f91f5d29bc061aab9a68a76f8f0207051c2e53c8e275f46  src/tagged_stream.rs"""}]
+# A reviewed copy of a registry crate kept in the repository: `SHA256SUMS` of its folder pins every other file, the row pins `SHA256SUMS`.
+VENDORED_PACKAGES = [
+    {"name": "dioxus-desktop", "version": "0.7.10", "directory": "vendor/dioxus-desktop", "sums": "ac25aa6d3dc5748bbe37c17f71da0dda0742b192592025ac5ab63e3322d907af"},
+    {"name": "dioxus-interpreter-js", "version": "0.7.10", "directory": "vendor/dioxus-interpreter-js", "sums": "c3fd92ab98c8ec86da5ad381b0342d6e9d830dbee127e291f812f2678aeb7c2e"},
+    {"name": "libp2p-quic", "version": "0.14.0", "directory": "vendor/libp2p-quic", "sums": "5367d2c63927a05d0a9e8d3182bbdbd52a905d1bbf8de37e1713da04a07aa563"},
+    {"name": "libp2p-tls", "version": "0.7.0", "directory": "vendor/libp2p-tls", "sums": "fed86e6fb9d3cfbc9c7fa6a99f517a3cbb2240f6f62cf9b5cb19684dc2fe0078"},
+    {"name": "muda", "version": "0.17.2", "directory": "vendor/muda", "sums": "d8c1a29796d19492bf6039ec0e4334fb7c8f2630d8f8a874a935ba79e9087a5b"},
+    {"name": "yamux", "version": "0.14.1", "directory": "vendor/yamux", "sums": "1e9a906c565b4943b26b3ee5fbcb7e79681550ac581eb6de175c195ec6d3375a"},
+]
 TABLES = ("ALLOWED_EDGES DEV_ONLY_EDGES TEST_HARNESS CRYPTO_PATTERNS CODEC_PATTERNS TRANSITIVE_CRYPTO_PATTERNS TOOLKIT_LINKS "
-          "CRYPTO_ALLOWED_RENAMES WIN32_SYS_FEATURES WIN32_EXTRA_LINTS").split()
+          "CRYPTO_ALLOWED_RENAMES WIN32_EXTRA_LINTS").split()
 
 violations = []
 counts = dict.fromkeys(("members", "declared dependencies", "lock packages", "closure visits", "manifests", "config files"), 0)
@@ -237,7 +226,7 @@ def check_dependencies(members):
                 flag("crypto-rand", name, f"Cargo.toml: depends on rand `{dep['req']}`{as_alias} ({kind}); ADR 0001 rule 9 lets {CRYPTO_CRATE} name only rand 0.9 (the workspace key `rand09`; one `^`, `~` or `=` requirement in that series)")
             if name in (CRYPTO_CRATE, KEYS_CRATE) and alias and (alias, dep_name) not in CRYPTO_ALLOWED_RENAMES:
                 flag("crypto-rename", name, f"Cargo.toml: renames {dep_name} as `{alias}` ({kind}); {CRYPTO_CRATE} may rename only {', '.join(f'`{a}` = {p}' for a, p in CRYPTO_ALLOWED_RENAMES)}: its public-inventory test finds libsignal by crate name, which an alias hides")
-            if dep.get("target") and name not in (PLATFORM_CRATE, WIN32_CRATE, FSIO_CRATE, SECRET_BUS_CRATE):
+            if dep.get("target") and name not in (PLATFORM_CRATE, *UNSAFE_LEAVES, FSIO_CRATE, SECRET_BUS_CRATE):
                 flag("platform-cfg", name, f"Cargo.toml: target-specific dependency {dep_name} ({kind}) under [target.'{dep['target']}'] (spec 2.2: platform differences go in {PLATFORM_CRATE})")
 
 
@@ -266,8 +255,12 @@ def vendored_problems(row, root, metadata):
     bound = [real(Path(p["manifest_path"]).parent) for p in metadata["packages"]
              if (p["name"], p["version"]) == (row["name"], row["version"]) and p.get("source") is None]
     problems = [f"cargo metadata does not bind it to {row['directory']} alone"] if bound != [real(directory)] else []
-    listed = set(row["files"].strip().splitlines())
-    return problems + [f"the tree and the reviewed list differ at `{line}` (sha256, path)" for line in sorted(tree_digests(directory) ^ listed)]
+    sums = read_bytes(directory / "SHA256SUMS")
+    digest = hashlib.sha256(sums).hexdigest()
+    if digest != row["sums"]:
+        problems.append(f"SHA256SUMS has the sha256 {digest}, not the reviewed {row['sums']}")
+    tree = tree_digests(directory) - {f"{digest}  SHA256SUMS"}
+    return problems + [f"the tree and SHA256SUMS differ at `{line}` (sha256, path)" for line in sorted(tree ^ set(sums.decode("utf-8").splitlines()))]
 
 
 def check_local_packages(root, members, locked, metadata, require_all):
@@ -449,17 +442,17 @@ def lints_of(manifest, where):
 
 
 def check_lints(root, members, root_manifest):
-    """ADR 0004 section 11: `unsafe_code` is forbid everywhere but the Win32 leaf; the leaf table differs by the ADR's lines only."""
-    if WIN32_CRATE not in members:
+    """ADR 0004 sections 11 and 15: `unsafe_code` is forbid everywhere but the unsafe leaves; a leaf table differs by the ADR's lines only."""
+    if not any(leaf in members for leaf in UNSAFE_LEAVES):
         return
     workspace = lints_of(root_manifest.get("workspace", {}).get("lints", {}), "Cargo.toml [workspace.lints]")
     if workspace.get(("rust", "unsafe_code")) != "forbid":
-        flag("unsafe-leaf", "(workspace)", "Cargo.toml: `[workspace.lints.rust]` does not set `unsafe_code = \"forbid\"`; every member but the Win32 leaf inherits it (ADR 0004 section 11)")
+        flag("unsafe-leaf", "(workspace)", "Cargo.toml: `[workspace.lints.rust]` does not set `unsafe_code = \"forbid\"`; every member but the unsafe leaves inherits it (ADR 0004 section 11)")
     for name, package in members.items():
         manifest = read_toml(package["manifest_path"])
         counts["manifests"] += 1
-        if name not in (WIN32_CRATE, *API_LEAVES) and manifest.get("lints") != {"workspace": True}:
-            flag("unsafe-leaf", name, f"Cargo.toml: `lints` is {manifest.get('lints')!r}, not exactly `[lints] workspace = true`: the member would not inherit `unsafe_code = \"forbid\"` (ADR 0004 section 11: only the Win32 leaf has a lints table of its own)")
+        if name not in (*UNSAFE_LEAVES, *API_LEAVES) and manifest.get("lints") != {"workspace": True}:
+            flag("unsafe-leaf", name, f"Cargo.toml: `lints` is {manifest.get('lints')!r}, not exactly `[lints] workspace = true`: the member would not inherit `unsafe_code = \"forbid\"` (ADR 0004 section 11: only the unsafe leaves have a lints table of their own)")
         if name in API_LEAVES:
             # The workspace table plus the API forbids.
             expected = {**workspace, **{extra: "forbid" for extra in KEYS_EXTRA_LINTS}}
@@ -467,21 +460,12 @@ def check_lints(root, members, root_manifest):
             for key in sorted(expected.keys() | own.keys()):
                 if own.get(key) != expected.get(key):
                     flag("key-adapter", name, f"Cargo.toml: lints table differs from the workspace one: `{key[0]}.{key[1]}` is {own.get(key)!r}, expected {expected.get(key)!r} (ADR 0004 section 3: the workspace table plus `forbid` of {', '.join(f'{t}::{n}' for t, n in KEYS_EXTRA_LINTS)})")
-        if name == WIN32_CRATE:
+        if name in UNSAFE_LEAVES:
             expected = {**workspace, ("rust", "unsafe_code"): "deny", **{extra: "deny" for extra in WIN32_EXTRA_LINTS}}
-            own = lints_of(manifest.get("lints", {}), "pigeon-win32 [lints]") if "workspace" not in manifest.get("lints", {}) else {}
+            own = lints_of(manifest.get("lints", {}), f"{name} [lints]") if "workspace" not in manifest.get("lints", {}) else {}
             for key in sorted(expected.keys() | own.keys()):
                 if own.get(key) != expected.get(key):
                     flag("unsafe-leaf", name, f"Cargo.toml: lints table differs from the workspace one: `{key[0]}.{key[1]}` is {own.get(key)!r}, expected {expected.get(key)!r} (ADR 0004 section 11: `unsafe_code` is `deny`, `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block` are added, nothing else changes)")
-            aliases = {"windows-sys"}
-            for dep in members[name]["dependencies"]:
-                if dep["name"] == "windows-sys":
-                    aliases.add(dep.get("rename") or "windows-sys")
-                    if sorted(strings(dep["features"], "features")) != sorted(WIN32_SYS_FEATURES):
-                        flag("unsafe-leaf", name, f"Cargo.toml: windows-sys: {kind_of(dep)} dependency has features [{', '.join(sorted(dep['features']))}], the closed list is [{', '.join(sorted(WIN32_SYS_FEATURES))}] (ADR 0004 section 11, WIN32_SYS_FEATURES of metadata_check.py)")
-            for feature, values in members[name]["features"].items():
-                if any(value.split("/")[0].removesuffix("?").removeprefix("dep:") in aliases for value in strings(values, f"features.{feature}")):
-                    flag("unsafe-leaf", name, f"Cargo.toml: windows-sys: feature `{feature}` turns on or forwards to `windows-sys`; the list is closed in the dependency entry (ADR 0004 section 11, WIN32_SYS_FEATURES of metadata_check.py)")
 
 
 def string_values(value):

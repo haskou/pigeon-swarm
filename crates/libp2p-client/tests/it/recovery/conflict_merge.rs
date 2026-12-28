@@ -96,10 +96,14 @@ struct SiblingNode {
 impl DirectoryConnector for SiblingConnector {
     type Node = SiblingNode;
 
-    async fn connect_directory(&self, address: &str) -> Result<SiblingNode, TransportError> {
+    async fn connect_directory(
+        &self,
+        entry: pigeon_sdk::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<SiblingNode, TransportError> {
         Ok(SiblingNode {
             inner: crate::support::connector()
-                .connect_directory(address)
+                .connect_directory(entry, address)
                 .await?,
             seen: Arc::clone(&self.seen),
         })

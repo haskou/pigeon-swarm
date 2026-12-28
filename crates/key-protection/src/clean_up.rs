@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The clean-up of the T1 attempt list of a profile path (ADR 0008 section
-//! 2.10; spec section 3.15.7, points P0 to P4), and the one clearing of an
+//! 2.10; spec section 3.15.7, points P0 to P4, and P5 below), and the one clearing of an
 //! incomplete creation, which it follows ([`clear_incomplete_creation`]).
 //!
 //! The one call of `KeyFiles::clean_up_attempts`, always with the T1 store
@@ -11,7 +11,8 @@
 //! clearing of an incomplete creation, also a failed one, never before one (a
 //! run before drops a live entry and the clearing then removes the locator that
 //! named it) and never after a clearing refused before any removal; P4 never
-//! while a recorded attempt lives (it holds the only borrow of the lock). It
+//! while a recorded attempt lives (it holds the only borrow of the lock); P5
+//! before the removal of a profile that is not open, which no unlock precedes. It
 //! never fails what it runs in, and only the class of a failure and the report
 //! counts are logged, never a name, a path or a byte of the store.
 
@@ -149,9 +150,9 @@ pub(crate) fn clean_up_key_store(files: &KeyFiles<'_>, lock: &mut dyn FileLock, 
 }
 
 /// The clean-up under `lock`, the profile lock of the database `files` names:
-/// the creation (P2) and the activation (P3) run it directly, the open through
-/// `clean_up_key_store`.
-pub(crate) fn clean_up_under_lock(files: &KeyFiles<'_>, lock: &mut ProfileLock, ports: &Ports<'_>) {
+/// the creation (P2), the activation (P3) and the removal of a closed profile (P5)
+/// run it directly, the open through `clean_up_key_store`.
+pub fn clean_up_under_lock(files: &KeyFiles<'_>, lock: &mut ProfileLock, ports: &Ports<'_>) {
     let outcome = files.clean_up_attempts(
         lock,
         ports.os_keychain.source(),

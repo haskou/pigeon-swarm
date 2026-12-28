@@ -137,6 +137,18 @@ disallowed-methods = [
   # ---- attempt bans: end ----
   # ---- the rows of crates/sdk/clippy.toml that keep the root key, the device key and the key protection inside their crates: this crate reaches pigeon-platform and pigeon-sdk (ADR 0004 section 8) ----
   { path = "pigeon_crypto::session::record::SessionRecordStore::write_record", reason = "stores raw bytes as a session row, first byte included, so a caller could store a row that imports as send-ready with no R3 fetch: only pigeon-crypto (Session::commit_record) and the reviewed sessions tables call it; a test plants a row with plant_row_for_a_test or its own store type (ADR 0011 section 2.6)" },
+  # ---- client peer key bans: begin (hand-written; ADR 0018 section 8 row O3, held by tests/client_key_bans.rs of crates/libp2p-client) ----
+  { path = "libp2p::SwarmBuilder::with_existing_identity", reason = "takes a key that another connection may have shown; a client connection makes its own with with_new_identity (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::Keypair::ed25519_from_bytes", reason = "builds the key of a client from stored or derived bytes; the key of a connection is new, random and never stored (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::Keypair::from_protobuf_encoding", reason = "builds the key of a client from stored or derived bytes; the key of a connection is new, random and never stored (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::ed25519::Keypair::try_from_bytes", reason = "builds the key of a client from stored or derived bytes; the key of a connection is new, random and never stored (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::ed25519::SecretKey::try_from_bytes", reason = "builds the key of a client from stored or derived bytes; the key of a connection is new, random and never stored (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::Keypair::to_protobuf_encoding", reason = "hands out the private key of a connection, which lives in memory only and is written nowhere (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::Keypair::try_into_ed25519", reason = "hands out the private key of a connection, which lives in memory only and is written nowhere (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::Keypair::derive_secret", reason = "hands out the private key of a connection, which lives in memory only and is written nowhere (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::ed25519::Keypair::to_bytes", reason = "hands out the private key of a connection, which lives in memory only and is written nowhere (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::ed25519::Keypair::secret", reason = "hands out the private key of a connection, which lives in memory only and is written nowhere (ADR 0018 section 3.1)" },
+  # ---- client peer key bans: end ----
 ]
 disallowed-types = [
   { path = "rand_core::OsRng", reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)" },
@@ -144,4 +156,8 @@ disallowed-types = [
   { path = "rand::rngs::ThreadRng", reason = "a user-space or mock generator never supplies a security value (ADR 0013 section 3.1 rule 4)" },
   { path = "rand::rngs::mock::StepRng", reason = "a user-space or mock generator never supplies a security value (ADR 0013 section 3.1 rule 4)" },
   # ---- crate-specific entries: edit only below this line ----
+  # ---- client peer key bans: begin (hand-written; see the methods array) ----
+  { path = "libp2p_identity::ed25519::Keypair", reason = "names the inner key, whose conversions (`From`, `TryInto`, `AsRef`) move private bytes with no method of the list; a client keeps the key inside the swarm (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::ed25519::SecretKey", reason = "names the inner key, whose conversions (`From`, `TryInto`, `AsRef`) move private bytes with no method of the list; a client keeps the key inside the swarm (ADR 0018 section 3.1)" },
+  # ---- client peer key bans: end ----
 ]

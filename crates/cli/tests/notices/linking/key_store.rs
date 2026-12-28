@@ -12,6 +12,8 @@
 
 use std::{path::Path, process::Command};
 
+use pigeon_sdk::new_device_draft::ProfileEnvironment;
+
 use super::{PASSWORD, SENT_LINE, Scene, memory_slot, shown_code, up_to_the_send_question};
 
 /// The retryable line of ADR 0008 section 2.3 rule 1, for a key store that
@@ -43,7 +45,7 @@ fn control(command: &str) {
 #[ignore = "needs the test daemons: just secret-service"]
 fn an_unavailable_key_store_on_the_approving_device_sends_nothing() {
     control("start-keyring");
-    let scene = Scene::new();
+    let scene = Scene::in_environment(&ProfileEnvironment::for_open().with_real_key_store());
     let before = scene.served_version();
     let _slot = memory_slot();
     let mut new = scene.link_device("warn");

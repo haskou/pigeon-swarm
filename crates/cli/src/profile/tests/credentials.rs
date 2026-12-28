@@ -2,17 +2,19 @@
 //! `unlock` and `change-password` (flows F04 and F05) at the level
 //! of the command functions: real profiles, the real Argon2id at the test cost
 //! of this crate's unit tests (`profile_environment`), scripted standard input.
-//! The unit-test machine has no session bus, so these profiles are on tier
-//! T2; the T1 path of the same commands is proven by the F04 flow against the
+//! The environment of the unit tests has no key store, so these profiles are on
+//! tier T2; the T1 path of the same commands is proven by the F04 flow against the
 //! sidecar (`e2e/flows/f04_unlock_with_factor`) and by the SDK tests of
 //! `Profile::change_password`.
 
 use pigeon_crypto::error::LocalProtectionError;
+use pigeon_sdk::PasswordChanged;
 
 use super::*;
 use crate::{
     args::ChangePasswordArgs,
-    profile::credentials::{UNLOCKED_PASSWORD_ONLY, unlocked_line},
+    failure,
+    profile::credentials::{UNLOCKED_PASSWORD_ONLY, result_of_change, unlocked_line},
 };
 
 const NEW_PASSWORD: &str = "a different long passphrase 42";
@@ -48,6 +50,7 @@ fn opens_with(directory: &tempfile::TempDir, password: &str) -> bool {
     open_profile(
         &args(directory, None),
         &mut from_stdin(&format!("{password}\nm"), true),
+        Needs::ProfileOnly,
     )
     .is_ok()
 }
@@ -217,6 +220,7 @@ fn after_a_change_the_old_password_opens_nothing() {
     let refused = open_profile(
         &args(&directory, None),
         &mut from_stdin(&format!("{PASSWORD}\nm"), true),
+        Needs::ProfileOnly,
     );
 
     assert!(is_wrong_password_or_factor(&refused));
@@ -286,11 +290,40 @@ fn an_empty_new_password_is_refused_and_the_old_password_still_opens() {
     // The open that proved the current password may raise the Argon2id cost and
     // store the raised wrap (ADR 0002 section 2.5), as every unlock does, so the
     // key file is compared by what opens it, not by its bytes.
-    assert!(matches!(
-        refused,
-        Err(CommandError::Profile(ProfileError::Password(_)))
-    ));
+    let error = refused.unwrap_err();
+    assert!(
+        matches!(
+            error,
+            CommandError::PasswordUnchanged(ProfileError::Password(_))
+        ),
+        "{error:?}"
+    );
+    assert_eq!(
+        failure::lines(&error),
+        [
+            "the password was not changed; the old password is still the one to use: the password \
+             is empty"
+        ]
+    );
     assert!(opens_with(&directory, PASSWORD));
+}
+
+#[test]
+fn a_change_that_was_not_confirmed_says_to_try_the_new_password_first() {
+    let told = result_of_change(Ok(PasswordChanged::NotConfirmed));
+
+    let error = told.expect_err("a change that was not confirmed is no success");
+    assert!(
+        matches!(error, CommandError::PasswordChangeNotConfirmed),
+        "{error:?}"
+    );
+    assert_eq!(
+        failure::lines(&error),
+        [
+            "the change of the password could not be confirmed: try the new password first; if it \
+             does not open the profile, use the old one, and keep both until one of them does"
+        ]
+    );
 }
 
 #[test]

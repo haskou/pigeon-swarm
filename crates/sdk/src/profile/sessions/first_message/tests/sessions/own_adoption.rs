@@ -112,8 +112,9 @@ pub(super) fn held_list(party: &Party) -> Vec<u8> {
 
 /// What the observed set of `party` shows for `key`.
 pub(super) fn observed_state(party: &Party, key: &DeviceAuthPublicKey) -> Option<ObservedKeyState> {
-    own_device_notices::load_observed_set(&party.profile.database, &party.account_id())
+    own_device_notices::load_observation(&party.profile.database, &party.account_id())
         .unwrap()
+        .0
         .status(key)
         .map(|(_, state)| state)
 }
@@ -140,6 +141,7 @@ impl DirectoryConnector for ServesList {
 
     fn connect_directory(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         _address: &str,
     ) -> impl Future<Output = Result<MemoryDirectory, TransportError>> + Send {
         let list = self.0.clone();
@@ -181,6 +183,7 @@ async fn a_newer_served_superset_is_adopted_and_a_sibling_linked_after_the_last_
         &trio.one.profile,
         &ServesList(v3.clone()),
         &First,
+        &crate::NetworkId::public(),
         &["node".to_owned()],
         &id,
         keys,
@@ -194,17 +197,17 @@ async fn a_newer_served_superset_is_adopted_and_a_sibling_linked_after_the_last_
         "the served list is adopted as served"
     );
     let received = open(&trio.one, &first).unwrap();
-    assert!(matches!(received, Received::Control));
+    assert!(matches!(*received, Received::Control));
     // The state is established in both directions.
     let reply = sibling_send(&trio.one, &mut trio.three).await.unwrap();
     assert!(matches!(
-        open(&trio.three, &reply).unwrap(),
+        *open(&trio.three, &reply).unwrap(),
         Received::Control
     ));
     let established = sibling_send(&trio.three, &mut trio.one).await.unwrap();
     assert!(!starts_session(&established), "an established message");
     assert!(matches!(
-        open(&trio.one, &established).unwrap(),
+        *open(&trio.one, &established).unwrap(),
         Received::Control
     ));
 }
@@ -374,6 +377,7 @@ async fn the_public_check_adopts_a_served_list_and_refuses_an_empty_node_list() 
         &trio.one.profile,
         &ServesList(Vec::new()),
         &First,
+        &crate::NetworkId::public(),
         &[],
         &id,
         &keys,
@@ -386,6 +390,7 @@ async fn the_public_check_adopts_a_served_list_and_refuses_an_empty_node_list() 
         &trio.one.profile,
         &ServesList(v3.clone()),
         &First,
+        &crate::NetworkId::public(),
         &["node".to_owned()],
         &id,
         &keys,

@@ -643,8 +643,8 @@ fn inline_and_dotted_lints_tables_are_read() {
 }
 
 /// The examples behind `lint-negative-controls` must never compile by
-/// default: only the own definition and `required-features` of `pigeon-crypto`
-/// and `pigeon-node` are fine (the node's definition as an empty list). The
+/// default: only the own definition and `required-features` of `pigeon-crypto`,
+/// `pigeon-libp2p-client` and `pigeon-node` are fine (the last two as an empty list). The
 /// fixture's node manifest has the pass lines (the empty definition, line 10,
 /// and the example, line 16) and three escapes (a `default` array, another
 /// feature, a `[[test]]`), and `pigeon-core` and `pigeon-cli` plant the

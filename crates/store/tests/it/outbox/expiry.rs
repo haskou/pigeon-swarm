@@ -3,15 +3,19 @@
 //! queued copy of the account that is past the limit ends as `Failed(Expired)` under every
 //! address of its range, and the room it held is free again.
 
+use std::collections::BTreeMap;
+
+use pigeon_core::outbox::inbox_read::{MailboxRead, OwnMailboxes};
 use pigeon_core::outbox::settings::{CapKind, OutboxSettings};
-use pigeon_core::outbox::state::CopyKind;
-use pigeon_core::outbox::state::{Admission, DeliveryState, FailureReason};
+use pigeon_core::outbox::state::{Admission, CopyKind, DeliveryState, FailureReason, Round};
 use pigeon_store::error::{OutboxError, StoreError};
-use pigeon_store::outbox::{check_room, delivery_state, expire_account_in};
+use pigeon_store::outbox::{
+    ExpiredCopies, check_room, delivery_state, expire_account_in, head_of_line, reseal_in,
+};
 
 use super::support::{
-    NOW, SEED_A, SEED_B, SEED_C, account, address, copy, enqueue, finished_rows, id, key,
-    queued_rows, settings,
+    NOW, SEED_A, SEED_B, SEED_C, account, address, awaiting_first, copy, enqueue, finished_rows,
+    id, key, queued_rows, reseal_copy, settings,
 };
 use crate::shared::Profile;
 
@@ -53,10 +57,26 @@ fn every_over_age_copy_of_the_account_ends_under_every_address_and_no_other_copy
 
     let expired = profile
         .database
-        .transaction(|transaction| expire_account_in(transaction, &all, &account(SEED_A), NOW))
+        .transaction(|transaction| {
+            expire_account_in(
+                transaction,
+                &all,
+                &account(SEED_A),
+                NOW,
+                &OwnMailboxes::unread(&[1]),
+            )
+        })
         .unwrap();
 
-    assert_eq!(expired, 3);
+    assert_eq!(
+        expired,
+        ExpiredCopies {
+            ended: 3,
+            waiting_for_inbox: 0,
+            waiting_elsewhere: 0,
+            sendable: 1
+        }
+    );
     for (device, message) in [(&one, id(1, 0)), (&two, id(2, 0)), (&unlisted, id(3, 0))] {
         assert_eq!(
             delivery_state(&profile.database, device, &message).unwrap(),
@@ -105,10 +125,18 @@ fn a_copy_one_second_inside_its_age_limit_stays_and_one_at_the_limit_ends() {
 
     let expired = profile
         .database
-        .transaction(|transaction| expire_account_in(transaction, &all, &account(SEED_A), NOW))
+        .transaction(|transaction| {
+            expire_account_in(
+                transaction,
+                &all,
+                &account(SEED_A),
+                NOW,
+                &OwnMailboxes::unread(&[1]),
+            )
+        })
         .unwrap();
 
-    assert_eq!(expired, 1);
+    assert_eq!((expired.ended, expired.sendable), (1, 1));
     assert_eq!(
         delivery_state(&profile.database, &device, &id(1, 0)).unwrap(),
         Some(DeliveryState::Queued(CopyKind::Control))
@@ -140,7 +168,15 @@ fn contacts_whose_copies_expired_no_longer_fill_the_total_cap() {
     for seed in [SEED_A, SEED_B] {
         profile
             .database
-            .transaction(|transaction| expire_account_in(transaction, &caps, &account(seed), NOW))
+            .transaction(|transaction| {
+                expire_account_in(
+                    transaction,
+                    &caps,
+                    &account(seed),
+                    NOW,
+                    &OwnMailboxes::unread(&[1]),
+                )
+            })
             .unwrap();
     }
 
@@ -150,4 +186,123 @@ fn contacts_whose_copies_expired_no_longer_fill_the_total_cap() {
     );
     enqueue(&profile.database, &caps, &third, &copy(id(9, 0), NOW)).unwrap();
     assert_eq!(queued_rows(&profile.database), 1);
+}
+
+const EMPTY_READ: MailboxRead = MailboxRead {
+    full: false,
+    all_handled: true,
+};
+
+#[test]
+fn a_copy_sealed_again_may_be_sent_or_end_only_when_the_mailboxes_were_read_to_empty() {
+    let profile = Profile::new();
+    let all = settings(|_| {});
+    let device = address(SEED_A, 1, key());
+    awaiting_first(&profile.database, &all, &device, id(1, 0), NOW, 4);
+    profile
+        .database
+        .transaction(|transaction| {
+            reseal_in(transaction, &all, &device, &reseal_copy(id(1, 0), NOW, 4))
+        })
+        .unwrap();
+    let limit = NOW + all.max_age().as_secs();
+    let resealed = DeliveryState::Queued(CopyKind::Message(Round::Reseal));
+    let unread = OwnMailboxes::unread(&[1]);
+    let empty = OwnMailboxes {
+        looked: Some(EMPTY_READ),
+        ..OwnMailboxes::unread(&[1])
+    };
+    let counted = |ended, waiting_for_inbox, sendable| ExpiredCopies {
+        ended,
+        waiting_for_inbox,
+        waiting_elsewhere: 0,
+        sendable,
+    };
+
+    for (now, mailboxes, expected, state) in [
+        (limit - 1, &unread, counted(0, 1, 0), resealed),
+        (limit - 1, &empty, counted(0, 0, 1), resealed),
+        (limit, &unread, counted(0, 1, 0), resealed),
+        (limit, &empty, counted(1, 0, 0), EXPIRED),
+    ] {
+        let done = profile
+            .database
+            .transaction(|transaction| {
+                expire_account_in(transaction, &all, &account(SEED_A), now, mailboxes)
+            })
+            .unwrap();
+
+        assert_eq!(done, expected);
+        assert_eq!(
+            delivery_state(&profile.database, &device, &id(1, 0)).unwrap(),
+            Some(state)
+        );
+    }
+    assert_eq!(queued_rows(&profile.database), 0);
+    assert_eq!(finished_rows(&profile.database), 1);
+}
+
+#[test]
+fn a_held_copy_is_passed_over_and_keeps_its_row() {
+    let profile = Profile::new();
+    let all = settings(|_| {});
+    let device = address(SEED_A, 1, key());
+    for low in 0..3 {
+        enqueue(&profile.database, &all, &device, &copy(id(1, low), NOW)).unwrap();
+    }
+    let head = |held: &[u8]| {
+        let held: Vec<_> = held.iter().map(|low| id(1, *low)).collect();
+        head_of_line(&profile.database, &device, |copy| held.contains(copy.id()))
+            .unwrap()
+            .copy
+            .map(|copy| *copy.id())
+    };
+
+    assert_eq!(head(&[0]), Some(id(1, 1)));
+    assert_eq!(head(&[1]), Some(id(1, 0)));
+    assert_eq!(head(&[0, 1, 2]), None);
+    assert_eq!(queued_rows(&profile.database), 3);
+}
+
+#[test]
+fn a_copy_of_another_network_is_never_one_to_send_and_ends_at_its_own_limit() {
+    let profile = Profile::new();
+    let all = settings(|_| {});
+    let device = address(SEED_A, 1, key());
+    awaiting_first(&profile.database, &all, &device, id(1, 0), NOW, 4);
+    profile
+        .database
+        .transaction(|transaction| {
+            reseal_in(transaction, &all, &device, &reseal_copy(id(1, 0), NOW, 4))
+        })
+        .unwrap();
+    enqueue(&profile.database, &all, &device, &copy(id(1, 1), NOW)).unwrap();
+    let limit = NOW + all.max_age().as_secs();
+    let in_second = |of_first| OwnMailboxes {
+        looked: Some(EMPTY_READ),
+        recorded: BTreeMap::from([(vec![1], of_first), (vec![2], None)]),
+        ..OwnMailboxes::unread(&[2])
+    };
+    let counted = |ended, waiting_elsewhere| ExpiredCopies {
+        ended,
+        waiting_elsewhere,
+        ..ExpiredCopies::default()
+    };
+
+    for (now, mailboxes, expected) in [
+        (limit - 1, &in_second(None), counted(0, 0)),
+        (limit, &in_second(None), counted(1, 1)),
+        (limit, &in_second(Some(limit - 1)), counted(0, 1)),
+        (limit, &in_second(Some(limit)), counted(1, 0)),
+    ] {
+        let done = profile
+            .database
+            .transaction(|transaction| {
+                expire_account_in(transaction, &all, &account(SEED_A), now, mailboxes)
+            })
+            .unwrap();
+
+        assert_eq!(done, expected);
+    }
+    assert_eq!(queued_rows(&profile.database), 0);
 }

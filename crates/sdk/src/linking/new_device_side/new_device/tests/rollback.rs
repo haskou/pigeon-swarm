@@ -31,11 +31,11 @@ use crate::{
     linking::LinkingError,
     new_device_draft::{MemoryDrafter, ProfileEnvironment},
     port::{DirectoryConnector, NodeConnector},
-    test_mesh::MeshOutbound,
+    test_support::mesh::MeshOutbound,
 };
 
 /// The password the drafted device protects its profile with.
-use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
+use crate::test_support::seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
 /// The directory node that the rotation of R3 asks first.
 const FIRST_NODE: &str = "/ip4/127.0.0.1/tcp/3";
@@ -47,7 +47,7 @@ const NEXT_NODE: &str = "/ip4/127.0.0.1/tcp/4";
 /// rotation asks them.
 fn two_directories() -> NodeAddresses {
     NodeAddresses {
-        own_node: "/ip4/127.0.0.1/tcp/1".to_owned(),
+        own_node: crate::test_profile_net::ADDRESS_ONE.to_owned(),
         reply_node: "/ip4/127.0.0.1/tcp/2".to_owned(),
         directory_nodes: vec![FIRST_NODE.to_owned(), NEXT_NODE.to_owned()],
     }
@@ -81,7 +81,11 @@ impl<'a> Directories<'a> {
 impl DirectoryConnector for Directories<'_> {
     type Node = ServesRecord;
 
-    async fn connect_directory(&self, address: &str) -> Result<ServesRecord, TransportError> {
+    async fn connect_directory(
+        &self,
+        _entry: crate::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<ServesRecord, TransportError> {
         self.asked.lock().expect("lock").push(address.to_owned());
         self.served
             .iter()
@@ -95,12 +99,20 @@ impl NodeConnector for Directories<'_> {
     type Own = ScriptedOwn;
     type Outbound = MeshOutbound;
 
-    async fn connect_own(&self, address: &str) -> Result<ScriptedOwn, TransportError> {
-        self.nodes.connect_own(address).await
+    async fn connect_own(
+        &self,
+        network: &crate::NetworkId,
+        address: &str,
+    ) -> Result<ScriptedOwn, TransportError> {
+        self.nodes.connect_own(network, address).await
     }
 
-    async fn connect_outbound(&self, address: &str) -> Result<MeshOutbound, TransportError> {
-        self.nodes.connect_outbound(address).await
+    async fn connect_outbound(
+        &self,
+        entry: crate::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<MeshOutbound, TransportError> {
+        self.nodes.connect_outbound(entry, address).await
     }
 }
 

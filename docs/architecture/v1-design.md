@@ -545,19 +545,19 @@ No design text here.
 
 ### 4.2 Networks
 
-Not built yet.
+[ADR 0003 section 4](../adr/0003-private-network-transport.md#4-consequences), [ADR 0038](../adr/0038-client-access-to-the-networks-of-a-node.md), [node guide, Private networks](../guide/node.md#private-networks). The other part: Not built yet.
 
 #### 4.2.1 Transports of a network
 
-Not built yet.
+[ADR 0003 section 3.1](../adr/0003-private-network-transport.md#31-transport-matrix). QUIC on a private network: Not built yet.
 
 #### 4.2.2 Ports
 
-Not built yet.
+[ADR 0003 section 3.2](../adr/0003-private-network-transport.md#32-ports)
 
 #### 4.2.3 The membership gate (custom construction, security review)
 
-Not built yet.
+[ADR 0003 section 4](../adr/0003-private-network-transport.md#4-consequences), "Deny half of the membership gate". The certificate half: Not built yet.
 
 #### 4.2.4 Denial of service on QUIC
 
@@ -669,7 +669,10 @@ Not built yet.
 
 #### 4.5.5 The write permission: holders, grants, accepting a grant, the store rules
 
-[ADR 0021 section 2.5.1](../adr/0021-mailbox-write-permission.md#251-the-write-permission-holders-grants-accepting-a-grant-the-store-rules-values-and-rules)
+[ADR 0021 section 2.5.1](../adr/0021-mailbox-write-permission.md#251-the-write-permission-holders-grants-accepting-a-grant-the-store-rules-values-and-rules).
+Where a held grant is written (a `Put` only to the node the grant names; the fan-out of a linked
+device, the rotation and the intro answer use the intro queue):
+[ADR 0021 section 2.16.1](../adr/0021-mailbox-write-permission.md#2161-where-a-put-goes-values-and-rules)
 
 #### 4.5.6 What the node checks on every `Put`; replica treatment
 

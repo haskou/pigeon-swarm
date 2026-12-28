@@ -154,7 +154,7 @@ fn a_failed_removal_does_not_fail_the_open_and_the_warning_names_no_secret() {
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     leave_a_stray_locator(&path);
-    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
 
     let capture = Capture::install();
     let opened = Profile::open_in(
@@ -254,7 +254,7 @@ fn a_stray_that_cannot_be_listed_does_not_fail_the_open_and_the_warning_names_no
     }
     files::write(attempt_list_file(&path), &full).unwrap();
     let before = stray_t1_state(&path);
-    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
 
     let capture = Capture::install();
     let opened = Profile::open_in(

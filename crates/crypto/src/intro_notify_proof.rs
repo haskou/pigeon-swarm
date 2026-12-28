@@ -26,9 +26,9 @@ use pigeon_proto::mailbox_v1::notify::IntroNotifySubscribe as IntroNotifyLayout;
 use crate::account::{ACCOUNT_ID_LEN, AccountId};
 use crate::device::DeviceId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature};
-use crate::mailbox_proof::{MailboxProofError, node_bound_message};
+use crate::mailbox_proof::{MailboxProofError, node_bound_fields};
 
-const _: () = assert!(INTRO_NOTIFY_DOMAIN.len() == 22);
+const _: () = assert!(INTRO_NOTIFY_DOMAIN.as_bytes().len() == 22);
 
 /// An intro subscribe: the queue it names by account and device, and the
 /// device key's signature over a node-bound notify nonce. Public data.
@@ -63,9 +63,9 @@ impl IntroNotifySubscribe {
             .map_err(|_| MailboxProofError::Internal)?;
         let account_id = *account_id.as_bytes();
         let device_id = device_id.get();
-        let signed = Self::signed_bytes(node_peer_id, &account_id, device_id, nonce)?;
+        let signed = Self::signed_fields(node_peer_id, &account_id, device_id, nonce)?;
         let proof = device_key
-            .sign(&signed)
+            .sign(INTRO_NOTIFY_DOMAIN, &signed)
             .map_err(|_| MailboxProofError::Internal)?;
         let subscribe = Self {
             account_id,
@@ -136,8 +136,10 @@ impl IntroNotifySubscribe {
         node_peer_id: &[u8],
         nonce: &ChallengeNonce,
     ) -> Result<(), MailboxProofError> {
-        let signed = Self::signed_bytes(node_peer_id, &self.account_id, self.device_id, nonce)?;
-        let signature_holds = device_public_key.verify(&signed, &self.proof).is_ok();
+        let signed = Self::signed_fields(node_peer_id, &self.account_id, self.device_id, nonce)?;
+        let signature_holds = device_public_key
+            .verify(INTRO_NOTIFY_DOMAIN, &signed, &self.proof)
+            .is_ok();
         let device_in_range = DeviceId::new(self.device_id).is_ok();
         if signature_holds && device_in_range {
             Ok(())
@@ -146,23 +148,19 @@ impl IntroNotifySubscribe {
         }
     }
 
-    /// The bytes that the device key signs, rebuilt from the values the
-    /// verifier holds. The account is 32 bytes by type, so the layout is fixed.
+    /// The bytes that the device key signs after `INTRO_NOTIFY_DOMAIN`, rebuilt
+    /// from the values the verifier holds. The account is 32 bytes by type, so the layout is fixed.
     ///
     /// # Errors
     ///
     /// [`MailboxProofError::NodePeerId`] for an empty or over-long peer id.
-    pub fn signed_bytes(
+    pub fn signed_fields(
         node_peer_id: &[u8],
         account_id: &[u8; ACCOUNT_ID_LEN],
         device_id: u8,
         nonce: &ChallengeNonce,
     ) -> Result<Vec<u8>, MailboxProofError> {
-        node_bound_message(
-            INTRO_NOTIFY_DOMAIN,
-            node_peer_id,
-            &[account_id, &[device_id], nonce.as_bytes()],
-        )
+        node_bound_fields(node_peer_id, &[account_id, &[device_id], nonce.as_bytes()])
     }
 }
 

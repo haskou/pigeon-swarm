@@ -1,0 +1,10 @@
+error[E0382]: use of moved value: `profile`
+  --> tests/ui/fail/opened_account_confirmed_is_spent_by_one_start.rs:16:76
+   |
+11 | async fn probe<C>(clock: Arc<dyn Clock>, connector: C, other: C, profile: ConfirmedProfile)
+   |                                                                  ------- move occurs because `profile` has type `ConfirmedProfile`, which does not implement the `Copy` trait
+...
+15 |     let _ = Handle::spawn_confirmed(HandleLimits::default(), Arc::clone(&clock), connector, profile).await;
+   |                                                                                             ------- value moved here
+16 |     let _ = Handle::spawn_confirmed(HandleLimits::default(), clock, other, profile).await;
+   |                                                                            ^^^^^^^ value used here after move

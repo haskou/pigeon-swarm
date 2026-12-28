@@ -2,6 +2,7 @@
 //! The command line.
 
 mod definition;
+pub use definition::{GOT_IT_ADDED, GOT_IT_REMOVED};
 mod extract;
 #[cfg(test)]
 mod tests;
@@ -10,7 +11,7 @@ use std::path::PathBuf;
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 use pigeon_sdk::{
-    DeviceId, NoticeAnswer, RetentionSetting,
+    ContactDeviceChangeKind, DeviceId, NoticeAnswer, RetentionSetting,
     node_address::{NodeEndpoint, ThirdPartyAddresses},
     profile::FirstRunChoice,
 };
@@ -70,6 +71,10 @@ pub enum Command {
     ///
     /// The invitation is a path or `-`, never text on the command line.
     AcceptInvitation(AcceptInvitationArgs),
+    /// End the use of one network on this device. No node is asked and no contact is told.
+    EndNetwork(EndNetworkArgs),
+    /// Use a network again whose use `end-network` ended on this device. No node is asked.
+    UseNetwork(UseNetworkArgs),
     /// Verify a contact: compare its safety number with the contact over a
     /// channel you trust, then type it on standard input.
     ///
@@ -138,8 +143,9 @@ pub enum Command {
     /// Contacts no node and changes nothing. The password is the first line of
     /// standard input, or the first line of `--password-file`. A wrong password
     /// and a wrong factor give one refusal; a key store that cannot answer now
-    /// says to unlock it and try again, and one that lost the key says to restore
-    /// from the seed.
+    /// says to unlock it and try again, a key store that refuses this build says
+    /// so: open the profile with the build that made it, and one that lost the key
+    /// says to restore from the seed.
     Unlock(UnlockArgs),
     /// Change the local password of the profile.
     ///
@@ -153,6 +159,9 @@ pub enum Command {
     ChangePassword(ChangePasswordArgs),
     /// List the devices of the account.
     Devices(DevicesArgs),
+    /// Show the removed and the added devices of a contact that the user has not
+    /// seen, or end one line.
+    ContactDevices(ContactDevicesArgs),
     /// Revoke one device of the account by its device id.
     RevokeDevice(RevokeDeviceArgs),
     /// Publish the device list this device kept when no node serves it (spec
@@ -176,6 +185,18 @@ pub enum Command {
     /// Opens no profile and reads no password. Writes nothing to disk and adds
     /// no peer anywhere: the ID is shown, never saved.
     NodeId(NodeIdArgs),
+    /// List the networks of the account and say which of them the node of `--node` serves to it.
+    ListNetworks(ListNetworksArgs),
+    /// Add a private network to the account and write the file with which the owner of a node lets
+    /// the account in.
+    JoinNetwork(JoinNetworkArgs),
+    /// Send again the first records that `create-identity` signed and kept and that no node
+    /// confirmed.
+    ///
+    /// Signs nothing and reads no seed: the same signed bytes go to the node they are signed
+    /// for, after the profile checked that they are its own. Every other command that opens
+    /// such a profile stops and names this one.
+    ResendFirstPublication(ResendFirstPublicationArgs),
 }
 
 /// How a command that dials judges an address someone else wrote.
@@ -194,8 +215,10 @@ pub struct ProfileArgs {
     /// `send` and `receive` open it and make nothing.
     pub profile: PathBuf,
     /// Read the local password from the first line of this file instead of
-    /// from standard input. A path such as `/dev/fd/3` reads a descriptor the
-    /// caller opened.
+    /// from standard input. On Linux a path such as `/dev/fd/3` reads a
+    /// descriptor the caller opened; on macOS a pipe reports group bits and is
+    /// refused, so use a file of mode 600 with no extended ACL allow entry, or
+    /// standard input.
     /// The file must be readable by its owner only (mode 600); one that the
     /// group or others can read is refused.
     pub password_file: Option<PathBuf>,
@@ -282,6 +305,9 @@ pub struct AddContactArgs {
     pub profile: ProfileArgs,
     /// Contact card of the contact (written by their `--card-out`).
     pub card: PathBuf,
+    /// The network the nodes of the card are asked in, and no other one, as the hexadecimal of its
+    /// id (1 to 255 bytes); the public one when the flag is not given.
+    pub network: NetworkIdBytes,
     /// No node is typed for `add-contact`: every address it dials is one the card wrote, judged
     /// as [`DialArgs`] says.
     pub dial: DialArgs,
@@ -298,6 +324,26 @@ pub struct AcceptInvitationArgs {
     /// The file that holds the invitation, or `-` for standard input. The
     /// invitation text itself is refused here: it holds the token.
     pub invitation: PathBuf,
+}
+
+/// Arguments of `end-network`.
+#[derive(Debug)]
+pub struct EndNetworkArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// The network whose use ends, as the hexadecimal of its id (1 to 255 bytes).
+    pub network: NetworkIdBytes,
+    /// End it also while a revocation has not reached the network.
+    pub even_if_revocation_waits: bool,
+}
+
+/// Arguments of `use-network`.
+#[derive(Debug)]
+pub struct UseNetworkArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// The network to use again, as the hexadecimal of its id (1 to 255 bytes).
+    pub network: NetworkIdBytes,
 }
 
 /// Arguments of `verify` and `reconfirm`.
@@ -367,7 +413,8 @@ pub enum RecoverMode {
     Finish,
     /// `--give-up`: revoke the device of an unconfirmed profile and remove the
     /// profile; also the exit of a confirmed or linked profile whose
-    /// publication is stuck beyond the re-sign window, behind
+    /// publication is stuck beyond the re-sign window, and of a recovery whose
+    /// device was removed from the account, behind
     /// [`RecoverArgs::accept_data_loss`].
     GiveUp,
     /// `--resume`: publish the bundle and the one-time prekeys of a profile
@@ -396,9 +443,9 @@ pub struct RecoverArgs {
     /// What to do with the profile.
     pub mode: RecoverMode,
     /// `--accept-data-loss`, which only `--give-up` takes: the user accepts that
-    /// a profile whose publication is stuck beyond the re-sign window is removed
-    /// with the data it holds, which `--give-up` shows first and otherwise stops
-    /// without signing anything.
+    /// a profile whose publication is stuck beyond the re-sign window, or whose
+    /// device was removed from the account, is removed with the data it holds,
+    /// which `--give-up` shows first and otherwise stops without signing anything.
     pub accept_data_loss: bool,
     /// The first-run choice of the profile a plain recovery makes:
     /// `--password-only` gives [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`],
@@ -444,6 +491,30 @@ pub struct DevicesArgs {
     pub profile: ProfileArgs,
 }
 
+/// The 32 bytes of an account id, as typed: a claim until the profile holds a contact of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccountIdBytes(pub [u8; 32]);
+
+/// The line that `contact-devices --got-it` ends: its kind and the number it was printed with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeenChange {
+    /// What happened to the devices the line counts.
+    pub kind: ContactDeviceChangeKind,
+    /// The number of devices the line was printed with.
+    pub count: u32,
+}
+
+/// Arguments of `contact-devices`.
+#[derive(Debug)]
+pub struct ContactDevicesArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// The account of the contact.
+    pub account: AccountIdBytes,
+    /// The line to end; `None` shows the lines.
+    pub got_it: Option<SeenChange>,
+}
+
 /// Arguments of `revoke-device`.
 #[derive(Debug)]
 pub struct RevokeDeviceArgs {
@@ -458,7 +529,20 @@ pub struct RevokeDeviceArgs {
     pub dial: DialArgs,
 }
 
-/// Arguments of `publish-device-list`: the profile and the node. No device, key
+/// Arguments of `resend-first-publication`: the profile, and optionally another address of the
+/// node the kept records are signed for.
+#[derive(Debug)]
+pub struct ResendFirstPublicationArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// Another address of the node the first records are signed for (a multiaddr ending in
+    /// `/p2p/<peer-id>`); without it, the address the first publication was made at.
+    pub node: Option<String>,
+    /// How the addresses someone else wrote are judged; see [`DialArgs`].
+    pub dial: DialArgs,
+}
+
+/// Arguments of `publish-device-list`: the profile, the node and the network. No device, key
 /// or fingerprint: the command decides no new revocation.
 #[derive(Debug)]
 pub struct PublishDeviceListArgs {
@@ -467,6 +551,9 @@ pub struct PublishDeviceListArgs {
     /// The node that takes the device list: a multiaddr ending in
     /// `/p2p/<peer-id>`.
     pub node: String,
+    /// The network in which the list is published, and no other one, as the hexadecimal of its id
+    /// (1 to 255 bytes).
+    pub network: NetworkIdBytes,
     /// How the addresses someone else wrote are judged; see [`DialArgs`].
     pub dial: DialArgs,
 }
@@ -504,7 +591,7 @@ pub struct ApproveLinkArgs {
     pub node: String,
     /// The network of this device's own mailbox, as the hexadecimal of its id
     /// (1 to 255 bytes): its write grant goes to the new device, which replies
-    /// into it.
+    /// into it. The command refuses every network but the public one.
     pub network: NetworkIdBytes,
     /// How the addresses someone else wrote are judged; see [`DialArgs`].
     pub dial: DialArgs,
@@ -528,10 +615,39 @@ pub struct NodeIdArgs {
     pub endpoint: NodeEndpoint,
 }
 
+/// Arguments of `list-networks`.
+#[derive(Debug)]
+pub struct ListNetworksArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// The node that is asked: a multiaddr ending in `/p2p/<peer-id>`.
+    pub node: String,
+    /// How the addresses someone else wrote are judged; see [`DialArgs`].
+    pub dial: DialArgs,
+}
+
+/// Arguments of `join-network`.
+#[derive(Debug)]
+pub struct JoinNetworkArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// A node of the network to join: a multiaddr ending in `/p2p/<peer-id>`.
+    pub node: String,
+    /// The network to join, as the hexadecimal of its id (1 to 255 bytes).
+    pub network: NetworkIdBytes,
+    /// Where to write the file for the owner of the node (public data).
+    pub member_file: PathBuf,
+    /// How the addresses someone else wrote are judged; see [`DialArgs`].
+    pub dial: DialArgs,
+}
+
 /// The bytes of one network id given on the command line. A type of its own
 /// because `clap` reads a bare `Vec<u8>` as a repeated list of numbers.
 #[derive(Debug, Clone)]
 pub struct NetworkIdBytes(pub Vec<u8>);
+
+/// The id of the public network as the hexadecimal that `--network` takes.
+pub(crate) const PUBLIC_NETWORK_HEX: &str = "7075626c6963";
 
 impl CommandFactory for Cli {
     fn command() -> clap::Command {

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The fan-out records of a linked device on a real `SQLCipher` file with a real
+//! The fan-out records of a device on a real `SQLCipher` file with a real
 //! key (spec section 3.8.10): the layout byte by byte, the strict read, the
 //! compare-and-swap of a mark and the delete that never touches a damaged value.
 
 use pigeon_proto::identity_records::NetworkId;
 
 use super::{
-    DoneEntry, FanoutRecord, MAX_DONE_ENTRIES, NAME_PREFIX, add_pending_in, finish, list,
-    mark_done, record_name,
+    DoneEntry, FanoutRecord, MAX_DONE_ENTRIES, NAME_PREFIX, add_pending_in, finish, is_stored_in,
+    list, load, mark_done_in, rearm_device_in, rearm_in, record_name,
 };
 use crate::{
     database::Database,
@@ -38,6 +38,19 @@ impl Profile {
     fn add(&self, account: [u8; 32]) -> Result<(), StoreError> {
         self.database
             .transaction(|transaction| add_pending_in(transaction, &account))
+    }
+
+    /// Arms `account` for the network `name`, in a transaction of its own.
+    fn rearm(&self, account: [u8; 32], name: &[u8]) -> Result<(), StoreError> {
+        self.database
+            .transaction(|transaction| rearm_in(transaction, &account, &network(name)))
+    }
+
+    /// Arms the device and network of `entry`, in a transaction of its own; `others` are done in a
+    /// new record.
+    fn rearm_device(&self, entry: &DoneEntry, others: Vec<DoneEntry>) -> Result<(), StoreError> {
+        self.database
+            .transaction(|transaction| rearm_device_in(transaction, &ACCOUNT, entry, others))
     }
 
     /// The bytes stored for `account`.
@@ -73,6 +86,16 @@ fn network(name: &[u8]) -> NetworkId {
 
 fn entry(key_byte: u8, name: &[u8]) -> DoneEntry {
     DoneEntry::new([key_byte; 32], network(name))
+}
+
+/// [`mark_done_in`] in a transaction of its own.
+fn mark_done(
+    database: &Database,
+    record: &FanoutRecord,
+    entry: DoneEntry,
+    keep: impl Fn(&DoneEntry) -> bool,
+) -> Result<FanoutRecord, StoreError> {
+    database.transaction(|transaction| mark_done_in(transaction, record, entry, keep))
 }
 
 /// The bytes of a record written by hand: the format, the account, the stated
@@ -421,4 +444,154 @@ fn a_record_that_would_pass_the_bound_is_not_written() {
     let over = record.with_done(entry(0xff, b"p"), |_| true);
 
     assert!(is_malformed(&over.encode().map(drop)));
+}
+
+// The record is armed again when the grant of a network changes.
+
+#[test]
+fn a_record_is_read_as_it_is_stored_now() {
+    let profile = Profile::new();
+    let read = || load(&profile.database, &ACCOUNT);
+    assert_eq!(read().unwrap(), None);
+
+    profile.plant(ACCOUNT, &raw(1, ACCOUNT, 1, &[encoded(1, b"home")]));
+    let listed = list(&profile.database).unwrap().records.remove(0);
+    assert_eq!(read().unwrap(), Some(listed));
+
+    profile.plant(ACCOUNT, &raw(9, ACCOUNT, 0, &[]));
+    assert!(matches!(
+        read(),
+        Err(StoreError::Contact(ContactError::FanoutRecordMalformed))
+    ));
+}
+
+#[test]
+fn arming_an_account_with_no_record_writes_the_empty_one() {
+    let profile = Profile::new();
+    assert_eq!(profile.stored(ACCOUNT), None);
+
+    profile.rearm(ACCOUNT, b"public").unwrap();
+
+    assert_eq!(profile.stored(ACCOUNT), Some(raw(1, ACCOUNT, 0, &[])));
+}
+
+#[test]
+fn arming_a_record_drops_the_done_entries_of_that_network_only() {
+    let profile = Profile::new();
+    let done = [
+        encoded(1, b"home"),
+        encoded(1, b"public"),
+        encoded(2, b"public"),
+        encoded(3, b"home"),
+    ];
+    profile.plant(ACCOUNT, &raw(1, ACCOUNT, 4, &done));
+
+    profile.rearm(ACCOUNT, b"public").unwrap();
+
+    let left = [encoded(1, b"home"), encoded(3, b"home")];
+    assert_eq!(profile.stored(ACCOUNT), Some(raw(1, ACCOUNT, 2, &left)));
+}
+
+#[test]
+fn arming_replaces_a_damaged_record() {
+    let profile = Profile::new();
+    let other_account = raw(1, [0x22; 32], 0, &[]);
+    for damaged in [vec![], vec![7], raw(9, ACCOUNT, 0, &[]), other_account] {
+        profile.plant(ACCOUNT, &damaged);
+        assert_eq!(list(&profile.database).unwrap().malformed, 1, "{damaged:?}");
+
+        profile.rearm(ACCOUNT, b"public").unwrap();
+
+        assert_eq!(profile.stored(ACCOUNT), Some(raw(1, ACCOUNT, 0, &[])));
+        assert_eq!(list(&profile.database).unwrap().malformed, 0, "{damaged:?}");
+    }
+}
+
+#[test]
+fn an_account_has_a_stored_record_also_when_its_value_does_not_read() {
+    let profile = Profile::new();
+    let is_stored = || {
+        profile
+            .database
+            .transaction(|transaction| is_stored_in(transaction, &ACCOUNT))
+    };
+    profile.add([0x22; 32]).unwrap();
+    assert_eq!(is_stored(), Ok(false), "only another account has one");
+
+    profile.plant(ACCOUNT, &[7]);
+    assert_eq!(is_stored(), Ok(true), "a damaged one");
+
+    profile.rearm(ACCOUNT, b"public").unwrap();
+    assert_eq!(is_stored(), Ok(true));
+}
+
+#[test]
+fn arming_a_device_drops_its_entry_of_that_network_and_no_other() {
+    let profile = Profile::new();
+    let entries = [
+        encoded(1, b"private"),
+        encoded(1, b"public"),
+        encoded(2, b"public"),
+    ];
+    let record = |kept: &[usize]| {
+        let kept: Vec<Vec<u8>> = kept.iter().map(|&at| entries[at].clone()).collect();
+        raw(1, ACCOUNT, u16::try_from(kept.len()).unwrap(), &kept)
+    };
+    // Ordered by the hash, then by the length byte: "public" before "private".
+    profile.plant(ACCOUNT, &record(&[1, 0, 2]));
+
+    let others = vec![entry(9, b"public")];
+    profile.rearm_device(&entry(1, b"public"), others).unwrap();
+
+    assert_eq!(profile.stored(ACCOUNT), Some(record(&[0, 2])));
+    // A device that is still to be told stays so.
+    profile
+        .rearm_device(&entry(1, b"public"), Vec::new())
+        .unwrap();
+    assert_eq!(profile.stored(ACCOUNT), Some(record(&[0, 2])));
+}
+
+#[test]
+fn arming_a_device_of_an_account_that_was_told_leaves_its_other_devices_told() {
+    let profile = Profile::new();
+    let device = entry(2, b"public");
+    let others = vec![
+        entry(3, b"public"),
+        entry(1, b"public"),
+        device.clone(),
+        entry(1, b"public"),
+    ];
+
+    profile.rearm_device(&device, others).unwrap();
+
+    let told = [encoded(1, b"public"), encoded(3, b"public")];
+    assert_eq!(profile.stored(ACCOUNT), Some(raw(1, ACCOUNT, 2, &told)));
+}
+
+#[test]
+fn arming_a_device_replaces_a_damaged_record_by_the_empty_one() {
+    let profile = Profile::new();
+    profile.plant(ACCOUNT, &[1, 2, 3]);
+
+    let others = vec![entry(3, b"public")];
+    profile.rearm_device(&entry(2, b"public"), others).unwrap();
+
+    assert_eq!(profile.stored(ACCOUNT), Some(raw(1, ACCOUNT, 0, &[])));
+}
+
+#[test]
+fn arming_a_device_beside_more_others_than_a_record_holds_writes_nothing() {
+    let profile = Profile::new();
+    let others: Vec<DoneEntry> = (0..=MAX_DONE_ENTRIES)
+        .map(|number| {
+            let mut hash = [0; 32];
+            hash[..8].copy_from_slice(&u64::try_from(number).unwrap().to_be_bytes());
+            DoneEntry::new(hash, network(b"public"))
+        })
+        .collect();
+
+    let refused = profile.rearm_device(&entry(9, b"public"), others);
+
+    assert!(is_malformed(&refused), "{refused:?}");
+    assert_eq!(profile.stored(ACCOUNT), None);
 }

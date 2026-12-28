@@ -45,9 +45,9 @@ fn a_joined_revocation_is_stored_with_a_deadline_per_mailbox_and_survives_a_rest
 #[test]
 fn the_completion_is_stored_with_the_transaction_that_carries_it_or_not_at_all() {
     let profile = Profile::new();
-    let (revoked, mailboxes) = (device_auth_public_key(), [network(b"public")]);
+    let mailboxes = [network(b"public")];
     profile
-        .join(&[revoked], &mailboxes, 1_000, 9_000)
+        .join(&[device_auth_public_key()], &mailboxes, 1_000, 9_000)
         .0
         .unwrap();
     let mut due = profile.due(&mailboxes, 9_000);
@@ -59,12 +59,8 @@ fn the_completion_is_stored_with_the_transaction_that_carries_it_or_not_at_all()
     });
     assert_eq!(outcome, Err(refused));
     let mark = load(&profile.database).unwrap().unwrap();
-    assert!(
-        !mark
-            .mailbox(&mailboxes[0])
-            .unwrap()
-            .is_rotated_for(&revoked)
-    );
+    let schedule = mark.mailbox(&mailboxes[0]).unwrap();
+    assert_eq!(schedule.rotated_for().count(), 0);
     profile.complete(twin).unwrap();
 }
 

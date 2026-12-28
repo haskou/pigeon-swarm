@@ -9,9 +9,14 @@ use super::{
     SEND_QUESTION_END, SENT_NOTE, Scene, W1, failure, memory_slot, shown_code,
     up_to_the_account_numbers,
 };
+use pigeon_test_support::login_keychain;
 
 #[test]
 fn an_aborted_link_withdraws_the_invitation_at_the_node() {
+    if login_keychain::is_the_key_store_of(std::env::consts::OS) {
+        eprintln!("{}", login_keychain::NOT_RUN);
+        return;
+    }
     let scene = Scene::new();
     let _slot = memory_slot();
     let mut new = scene.link_device("warn");
@@ -47,6 +52,10 @@ fn an_aborted_link_withdraws_the_invitation_at_the_node() {
 
 #[test]
 fn ctrl_c_on_the_existing_device_after_the_send_lists_nothing() {
+    if login_keychain::is_the_key_store_of(std::env::consts::OS) {
+        eprintln!("{}", login_keychain::NOT_RUN);
+        return;
+    }
     let scene = Scene::new();
     let before = scene.served_version();
     let _slot = memory_slot();

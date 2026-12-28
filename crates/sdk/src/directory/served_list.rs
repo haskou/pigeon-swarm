@@ -2,21 +2,25 @@
 //! A `DeviceList` as a node served it, unreadable until one of a closed set of exits names whose
 //! list it is (ADR 0027 section 2.2, "Paths that must call the step").
 //!
-//! An own list must go through the observation step before it is verified, so a change another
+//! An own list must go through the observation step before a caller reads it, so a change another
 //! device made raises its notice once and is never absorbed silently. The bytes of a
 //! [`ServedDeviceList`] are a private field and leave only by: X1 [`ServedDeviceList::observe`],
-//! the own list through the step; X1b [`ServedDeviceList::observe_to_learn`], the same as a
-//! learning exit after which the held own list may adopt it (spec section 3.10.4 point 4; only the
-//! re-check, the fetch of a send to a sibling and the fetch a refused sibling message triggers take
-//! it); X2 [`ServedDeviceList::of_contact`], another account's list, refused for the own one; X3
-//! [`ServedDeviceList::for_new_device`], the wait of a new device before its activation, only for
-//! the account its accepted provisioning names; X4 [`ServedDeviceList::for_recovery`], before any
-//! profile exists, only for the account the seed derives; X5 [`ServedDeviceList::is`], a comparison
-//! with no bytes out. Every exit that names an account checks it against the one the fetch asked
-//! for, so the list of one account never leaves as another's.
+//! the own list, observed first and verified by the caller after it; X1b
+//! [`ServedDeviceList::observe_to_learn`], a learning exit, which verifies the list first and
+//! observes it only when it verifies, after which the held own list may adopt it (spec section
+//! 3.10.4 point 4; only the re-check, the fetch of a send to a sibling, the fetch a refused
+//! sibling message triggers and the join of a network take it); X2
+//! [`ServedDeviceList::of_contact`], another account's list, refused for the own one; X3 [`ServedDeviceList::for_new_device`], the wait of a new device
+//! before its activation, only for the account its accepted provisioning names; X4
+//! [`ServedDeviceList::for_recovery`], before any profile exists, only for the account the seed
+//! derives; X5 [`ServedDeviceList::is`], a comparison with no bytes out. Every exit that names an
+//! account checks it against the one the fetch asked for, so the list of one account never leaves
+//! as another's. The two exits of the own list also tell the profile what the network of the
+//! connection knows of its revocations (`Profile::note_list_served`).
 
 use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::{account::AccountId, identity_records::AccountKeys, seed::Seed};
+use pigeon_proto::identity_records::NetworkId;
 
 use super::OwnAccount;
 use crate::{error::SdkError, linking::AcceptedProvisioning, profile::Profile};
@@ -29,25 +33,29 @@ pub struct ServedDeviceList {
     account_id: [u8; 32],
     /// The record as the node served it, unverified.
     bytes: Vec<u8>,
+    /// The network of the connection, when the client knows it.
+    network: Option<NetworkId>,
 }
 
-/// An own `DeviceList` that went through the observation step of its profile
-/// (X1): the one form in which the bytes of a served own list reach a
-/// verifier. Made only by `ServedDeviceList::observe` and the crate-private
+/// An own `DeviceList` that left by an exit of its profile (X1 or X1b): the one
+/// form in which the bytes of a served own list reach a caller. It is no proof
+/// that the list verifies: by X1 it was observed before any verification, and
+/// by X1b a list that does not verify was not observed at all. Made only by
+/// `ServedDeviceList::observe` and the crate-private
 /// `ServedDeviceList::observe_to_learn`.
 pub struct ObservedOwnList {
-    /// The record as the node served it, observed and not yet verified.
+    /// The record as the node served it, not known to verify.
     bytes: Vec<u8>,
 }
 
 impl ObservedOwnList {
-    /// The observed bytes, for the verifier that follows.
+    /// The served bytes, for the verifier that follows.
     #[must_use]
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
 
-    /// The observed bytes, for a verifier that takes them by value.
+    /// The served bytes, for a verifier that takes them by value.
     #[must_use]
     pub fn into_bytes(self) -> Vec<u8> {
         self.bytes
@@ -56,8 +64,16 @@ impl ObservedOwnList {
 
 impl ServedDeviceList {
     /// Wraps what the node served for `account_id`.
-    pub(super) const fn served(account_id: [u8; 32], bytes: Vec<u8>) -> Self {
-        Self { account_id, bytes }
+    pub(super) const fn served(
+        account_id: [u8; 32],
+        bytes: Vec<u8>,
+        network: Option<NetworkId>,
+    ) -> Self {
+        Self {
+            account_id,
+            bytes,
+            network,
+        }
     }
 
     /// X1: the own list of `profile`, observed before anything verifies it
@@ -84,8 +100,7 @@ impl ServedDeviceList {
     ) -> Result<ObservedOwnList, SdkError> {
         check_own(profile, account_id, keys)?;
         profile.observe_received_own_list(account_id, keys, &self.bytes)?;
-        self.refuse_unless_of(account_id)?;
-        Ok(ObservedOwnList { bytes: self.bytes })
+        self.leave_as_own(profile, account_id, keys)
     }
 
     /// X1: the own list of `profile`, observed before anything verifies it (ADR
@@ -106,11 +121,13 @@ impl ServedDeviceList {
         self.observe_crypto(profile, account_id.as_crypto(), keys.as_crypto())
     }
 
-    /// X1b: as [`ServedDeviceList::observe`], and the held own list of the
-    /// profile adopts the list when the rule of
-    /// `Profile::observe_served_own_list` lets it (the list is verified once, the
-    /// observation commits whatever the verification says). A list the fetch
-    /// asked for another account is only observed, as by X1, and never adopted.
+    /// X1b: the checks of [`ServedDeviceList::observe`] in another order. The
+    /// list is verified first; one that verifies is observed, and the held own
+    /// list of the profile adopts it when the rule of
+    /// `Profile::observe_served_own_list` lets it. One that does not verify
+    /// commits nothing and is no error here: the caller must verify the bytes
+    /// it gets before it acts on them. A list the fetch asked for another
+    /// account is only observed, as by X1, and never adopted.
     ///
     /// # Errors
     /// As [`ServedDeviceList::observe`].
@@ -126,7 +143,21 @@ impl ServedDeviceList {
         } else {
             profile.observe_received_own_list(account_id, keys, &self.bytes)?;
         }
+        self.leave_as_own(profile, account_id, keys)
+    }
+
+    /// The common end of X1 and X1b, after the observation: a list of another account is refused,
+    /// and the network of the connection stops waiting for a revocation that the list shows.
+    fn leave_as_own(
+        self,
+        profile: &Profile,
+        account_id: &AccountId,
+        keys: &AccountKeys,
+    ) -> Result<ObservedOwnList, SdkError> {
         self.refuse_unless_of(account_id)?;
+        if let Some(network) = &self.network {
+            profile.note_list_served(network, &self.bytes, keys);
+        }
         Ok(ObservedOwnList { bytes: self.bytes })
     }
 

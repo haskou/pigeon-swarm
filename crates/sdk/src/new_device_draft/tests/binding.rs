@@ -192,7 +192,7 @@ fn a_profile_that_is_gone_before_the_open_is_not_created_again() {
     let result = {
         open_activated(
             &database,
-            crate::test_seed::NEW_DEVICE_PASSWORD,
+            crate::test_support::seed::NEW_DEVICE_PASSWORD,
             &facts,
             ProfileLock::acquire(&database).unwrap(),
         )
@@ -218,7 +218,7 @@ fn a_profile_with_another_device_id_than_the_listing_is_not_returned() {
     let result = {
         open_activated(
             &database,
-            crate::test_seed::NEW_DEVICE_PASSWORD,
+            crate::test_support::seed::NEW_DEVICE_PASSWORD,
             &listed(&drafted, &seed, device(4)),
             ProfileLock::acquire(&database).unwrap(),
         )

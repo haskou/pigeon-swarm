@@ -111,6 +111,7 @@ fn unlock(wrapped: &WrappedRootKey) -> Unlocked {
         wrapped,
         &Password::for_unlock(PASSWORD).expect("password"),
         RamPolicy::Checked,
+        &|| {},
         &environment(&gate),
         &KeyProtectionCharter::mint(),
     )

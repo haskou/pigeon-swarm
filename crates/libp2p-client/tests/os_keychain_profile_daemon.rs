@@ -8,7 +8,7 @@
 //! `key_protection`, `change_password`), and the real reply mapping behind them
 //! by the daemon tests of `pigeon-platform`, so they have no test here.
 //!
-//! The profile entries take their T1 store from `T1Store::of_this_target()` only, so
+//! The default entries and `with_real_key_store()` take the T1 store of this target, so
 //! these tests reach the real `gnome-keyring-daemon` of the session that
 //! `tools/dev/secret-service/session.sh` starts. They are `#[ignore]` and run only
 //! under `just secret-service`; without the daemons they panic, never skip. The
@@ -150,16 +150,19 @@ fn files_of(directory: &Path) -> Vec<(String, Vec<u8>)> {
     files
 }
 
+/// The environment of the profiles these tests open: the one of the product, with
+/// the key store named. The creations go through the default entries, whose store
+/// is a subject here.
+fn real_key_store() -> ProfileEnvironment {
+    ProfileEnvironment::for_open().with_real_key_store()
+}
+
 fn create(database: &Path) -> Result<Profile, ProfileError> {
     Profile::open_or_create(database, PASSWORD.as_bytes(), SEED)
 }
 
 fn open(database: &Path) -> Result<Profile, ProfileError> {
-    Profile::open_existing_in(
-        database,
-        PASSWORD.as_bytes(),
-        &ProfileEnvironment::for_open(),
-    )
+    Profile::open_existing_in(database, PASSWORD.as_bytes(), &real_key_store())
 }
 
 #[test]
@@ -359,6 +362,87 @@ fn the_t1_value_is_in_no_profile_file_or_log() {
     }
 }
 
+/// The seed of the second profile of the two-profile tests.
+const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
+
+/// Creates a T1 profile at `database` for `seed` and gives the item name its
+/// locator holds. The profile is closed again.
+fn create_t1_with(database: &Path, seed: &[u8; 64]) -> Vec<u8> {
+    let profile = Profile::open_or_create(database, PASSWORD.as_bytes(), seed)
+        .expect("a T1 profile on the shared keyring");
+    assert_eq!(profile.protection().level(), ProtectionLevel::SystemLogin);
+    drop(profile);
+    name_on_disk(database)
+}
+
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn removing_one_profile_never_touches_the_item_of_the_other_on_the_same_keyring() {
+    in_the_stage();
+    let one = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let (one_db, other_db) = (database(&one), database(&other));
+    let one_name = create_t1_with(&one_db, SEED);
+    let other_name = create_t1_with(&other_db, OTHER_SEED);
+    assert_ne!(one_name, other_name, "each profile has its own item name");
+    assert_eq!(items_of(&one_name).len(), 1);
+    assert_eq!(items_of(&other_name).len(), 1);
+
+    let doomed = open(&one_db).expect("the first profile opens");
+    let authorization = doomed.authorize(PASSWORD.as_bytes()).unwrap();
+    doomed.delete_this_device_profile(authorization).unwrap();
+
+    assert!(
+        items_of(&one_name).is_empty(),
+        "the removed profile's item is gone"
+    );
+    assert_eq!(
+        items_of(&other_name).len(),
+        1,
+        "the other profile's item stays"
+    );
+    assert!(
+        !control(&["marks"]).trim().is_empty(),
+        "the store mark stays"
+    );
+    let reopened = open(&other_db).expect("the other profile still opens");
+    assert_eq!(reopened.protection().level(), ProtectionLevel::SystemLogin);
+}
+
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn two_first_run_set_ups_at_once_on_one_keyring_both_make_a_t1_profile() {
+    in_the_stage();
+    let one = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let (one_db, other_db) = (database(&one), database(&other));
+    let start = std::sync::Barrier::new(2);
+
+    let (one_name, other_name) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            start.wait();
+            create_t1_with(&one_db, SEED)
+        });
+        let second = scope.spawn(|| {
+            start.wait();
+            create_t1_with(&other_db, OTHER_SEED)
+        });
+        (first.join().unwrap(), second.join().unwrap())
+    });
+
+    assert_ne!(one_name, other_name);
+    assert_eq!(items_of(&one_name).len(), 1);
+    assert_eq!(items_of(&other_name).len(), 1);
+    // Each set-up adds at most one mark, and only when it listed none (ADR 0008
+    // section 2.7, "Prepare and the store mark"); both marks are valid.
+    let marks = control(&["marks"]).lines().count();
+    assert!((1..=2).contains(&marks), "{marks} store marks");
+    for database in [&one_db, &other_db] {
+        let reopened = open(database).expect("each profile opens after the race");
+        assert_eq!(reopened.protection().level(), ProtectionLevel::SystemLogin);
+    }
+}
+
 // ---- L-daemon: a linked device on T1 ----
 
 /// The network of the link test.
@@ -377,7 +461,7 @@ async fn directory_of(
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
     DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
             .await
             .unwrap(),
     )
@@ -435,12 +519,8 @@ async fn first_device(path: &Path, node_address: &str) -> (Profile, DeviceAccoun
         .await
         .unwrap();
     drop(identity);
-    let profile = Profile::open_existing_in(
-        path,
-        EXISTING_PASSWORD.as_bytes(),
-        &ProfileEnvironment::for_open(),
-    )
-    .unwrap();
+    let profile =
+        Profile::open_existing_in(path, EXISTING_PASSWORD.as_bytes(), &real_key_store()).unwrap();
     let account = profile.device_account().unwrap();
     let account_id = account.account_id().unwrap();
     (profile, account, account_id)
@@ -509,7 +589,7 @@ async fn link_a_new_device(directory: &Path, addresses: &[String]) -> PathBuf {
     let existing_linking = existing.linking().clone();
 
     // The new device confirms and replies.
-    let drafter = MemoryDrafter::new(NEW_DEVICE_PASSWORD, ProfileEnvironment::system()).unwrap();
+    let drafter = MemoryDrafter::new(NEW_DEVICE_PASSWORD, real_key_store()).unwrap();
     linking.confirm_account_number().unwrap();
     let nodes = NodeAddresses {
         own_node: addresses[NEW_DEVICE_NODE].clone(),
@@ -627,9 +707,5 @@ async fn a_linked_profile_on_a_real_keyring_is_t1_and_reopens() {
 }
 
 fn open_as(database: &Path, password: &str) -> Result<Profile, ProfileError> {
-    Profile::open_existing_in(
-        database,
-        password.as_bytes(),
-        &ProfileEnvironment::for_open(),
-    )
+    Profile::open_existing_in(database, password.as_bytes(), &real_key_store())
 }

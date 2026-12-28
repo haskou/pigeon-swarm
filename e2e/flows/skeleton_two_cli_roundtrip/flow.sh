@@ -271,7 +271,6 @@ sk_start_idnode() {
     -e PIGEON_LISTEN="/ip4/0.0.0.0/tcp/$SK_PORT" \
     -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 \
     -e PIGEON_MAILBOX_ADMISSION=open -e PIGEON_MAX_MAILBOXES=16 \
-    -e PIGEON_SERVED_NETWORKS="$SK_NETWORK" \
     "$SK_NODE_IMAGE" >"$SK_DIR/idnode-run.log" 2>&1 \
     || { cat "$SK_DIR/idnode-run.log" >&2; return 1; }
   sk_wait_for "the identity node to be healthy" 180 sk_idnode_healthy || return 1
@@ -459,7 +458,11 @@ skeleton_run() {
     pass "skeleton: cli a read the reply of b, confirmed b as its sender and printed \`payload matches\` (it now holds the grant of b's mailbox)"
   else cat "$SK_DIR/logs/cli-a-read.stderr" >&2; fail "skeleton: cli a exited $a2_rc, expected 0, \`payload matches\` and one confirmed sender line (its log is above)"; return 0; fi
 
-  if sk_snapshot_idnode reply-confirmed; then sk_blob_gone "reply of b" pre-reply reply-stored reply-confirmed
+  # The read confirms the reply, and a answers b with its own grant: that answer goes to b's
+  # intro queue, never by `Put` into the mailbox b just granted (ADR 0021 section 2.16.1).
+  if sk_snapshot_idnode reply-confirmed; then
+    sk_blob_removed "reply of b" reply-stored reply-confirmed
+    sk_blob_present "grant a answers with (intro queue of b)" reply-stored reply-confirmed
   else fail "skeleton: cannot copy the disk of the identity node (reason above)"; fi
 
   # Step 4b: a holds the grant of b's mailbox, so its next message is a `Put`

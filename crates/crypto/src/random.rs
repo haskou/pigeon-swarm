@@ -5,8 +5,9 @@
 //! operating-system generator and the HKDF types. This module re-exports the
 //! draw functions and the domain enum that the rest of the crate uses (the
 //! hedged callers import `pigeon_crypto_primitives::random::hedge` themselves),
-//! and holds the children that are not a hedged derivation: the challenge nonce, `message_id`, `padding_fresh`, `uniform` and
-//! the `process_context` of rows 3, 9, 20, 26, 27, 32 to 34 and 36.
+//! and holds the children that are not a hedged derivation: the challenge nonce,
+//! `history_row_id`, `message_id`, `padding_fresh`, `uniform` and the
+//! `process_context` of rows 3, 9, 20, 26, 27, 32 to 36 and 46.
 //!
 //! Public: [`check_generator`] and [`node_challenge_nonce`] (row 12). Details:
 //! ADR 0013 section 3.9, `random.rs`.
@@ -20,6 +21,7 @@ use crate::error::CryptoError;
 use crate::node_keys::NodeHedgeKey;
 use process_context::{Counted, PROCESS, ProcessState};
 
+pub mod history_row_id;
 pub mod message_id;
 pub mod padding_fresh;
 pub(crate) mod process_context;

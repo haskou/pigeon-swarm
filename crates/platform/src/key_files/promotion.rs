@@ -133,8 +133,10 @@ fn look_at_staging(staging: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(any(unix, windows))]
     use std::fs;
 
+    #[cfg(any(unix, windows))]
     use crate::key_files::create_new_private;
     #[cfg(unix)]
     use crate::key_files::every_sibling_file;

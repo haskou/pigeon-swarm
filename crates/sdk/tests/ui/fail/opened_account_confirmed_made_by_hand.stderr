@@ -1,0 +1,5 @@
+error[E0451]: field `profile` of struct `ConfirmedProfile` is private
+ --> tests/ui/fail/opened_account_confirmed_made_by_hand.rs:7:24
+  |
+7 |     ConfirmedProfile { profile }
+  |                        ^^^^^^^ private field

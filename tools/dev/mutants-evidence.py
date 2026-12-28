@@ -5,13 +5,7 @@
 `just group-run` calls this file after each scope (`kill_evidence` of the justfile) and prints what it finds; it decides nothing itself. A later card that needs
 the same rule imports these functions and never copies them (one implementation per rule).
 
-A row of `mutants.out` counts as a kill only when all of this holds (docs/dev.md, "Group-run mutants"):
-
-- cargo-mutants lists it as caught, and its log holds at least one `FAIL` line: any non-zero test exit is "caught" for cargo-mutants, but an out-of-memory kill,
-  a signal death (`SIGABRT`) and a hang that nextest ends all exit 100 with no `FAIL` line;
-- its log holds no `TIMEOUT` line;
-- its log holds a `Compiling` line, so a binary of a stale fingerprint is never the one under test (the baseline log is no mutant row and is left out);
-- no log holds a disk-full mark, which makes a test fail and a build break for a reason that is not the mutant.
+The rule is `not_a_kill`; a log with no `Compiling` line (a stale binary) and a disk-full mark are printed beside it. Every reason: docs/dev.md, "Group-run mutants".
 
 It reports; it decides no verdict. Its exit status says what the caller must record: 0 everything was read and no log holds a disk-full mark; 28
 (`DISK_FULL_STATUS`) every line was printed and a log holds a disk-full mark, so the scope is an ERROR to run again after a cleanup, never a kill; 1 something could
@@ -25,15 +19,19 @@ import os
 import re
 import sys
 
-# The `FAIL [` line of nextest: one per failing test. `SIGABRT [` and `TIMEOUT [` are other lines and no kill.
+# The `FAIL [` line of nextest: one per failing test. `SIGABRT [`, `SIGTERM [` and `TIMEOUT [` are other lines and no kill.
 FAIL_LINE = re.compile(r"^ *FAIL ", re.M)
 TIMEOUT_LINE = re.compile(r"^ *TIMEOUT ", re.M)
+# A test past its slow period, one that nextest ends for it, one that the time limit ended.
+HUNG_LINE = re.compile(r"^ *(SLOW|TERMINATING|TIMEOUT) ", re.M)
 # The cargo line that proves the mutated crate was built for this run.
 COMPILING_MARK = "Compiling"
 # The unmutated run: it is no mutant row, so it needs no `Compiling` line.
 BASELINE_LOG = "baseline.log"
 DISK_FULL_MARK = re.compile(r"No space left on device|os error 28|ENOSPC")
 CAUGHT = "CaughtMutant"
+NO_FAIL = "caught with no FAIL line"
+HUNG_FIRST = "caught with a TIMEOUT line"
 # The exit status for a disk-full mark: the code that `just group-run` records for the stage (as `run_stage` does).
 DISK_FULL_STATUS = 28
 
@@ -67,14 +65,14 @@ def outcome_logs(out):
     return outcomes, texts
 
 
-def caught_without_fail(outcomes, texts):
-    """The logs of rows cargo-mutants lists as caught that have no `FAIL` line: no kill, whatever the exit code."""
-    return [item["log_path"] for item in outcomes if item.get("summary") == CAUGHT and not FAIL_LINE.search(texts[item["log_path"]])]
-
-
-def logs_with_timeout(texts):
-    """The logs with a `TIMEOUT` line: a row that hung is no kill even when a `FAIL` line stands beside it."""
-    return [path for path, text in texts.items() if TIMEOUT_LINE.search(text)]
+def not_a_kill(summary, text):
+    """None for a kill, else the reason. The kill is a `FAIL`, in a log with a `TIMEOUT` line only one that stands before the first line of a hung test."""
+    if summary != CAUGHT:
+        return summary
+    fail = FAIL_LINE.search(text)
+    if not fail:
+        return NO_FAIL
+    return HUNG_FIRST if TIMEOUT_LINE.search(text) and HUNG_LINE.search(text).start() < fail.start() else None
 
 
 def logs_with_disk_full(out):
@@ -89,11 +87,12 @@ def evidence_lines(out):
     """
     outcomes, texts = outcome_logs(out)
     disk_full = logs_with_disk_full(out)
+    reasons = [(item.get("log_path"), not_a_kill(item.get("summary"), texts.get(item.get("log_path"), ""))) for item in outcomes]
     return [
         "logs without a Compiling line: " + "".join(path + " " for path in logs_without_compiling(out)),
         "caught logs with no FAIL line, then logs with a TIMEOUT line:",
-        "  no FAIL: %s" % caught_without_fail(outcomes, texts),
-        "  TIMEOUT: %s" % logs_with_timeout(texts),
+        "  no FAIL: %s" % [path for path, reason in reasons if reason == NO_FAIL],
+        "  TIMEOUT: %s" % [path for path, reason in reasons if reason == HUNG_FIRST],
         "disk-full marks: " + "".join(path + " " for path in disk_full),
     ], disk_full
 

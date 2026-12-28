@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The command that lists the devices of the own account: one read of the profile in the owner
-//! thread, with no await, so it is never cut short half way.
+//! The command that answers a change of the own device list: one run in the owner thread with no
+//! await and no request, so it is never cut short half way.
 
 use super::Session;
 use crate::{
-    OwnDeviceRow,
-    handle::command::Reply,
+    AnswerError, NoticeAnswer,
+    handle::{HandleError, OwnDeviceChangeId, command::Reply, wire::Slot},
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
 };
 
@@ -13,8 +13,25 @@ impl<C> Session<'_, '_, C>
 where
     C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
 {
-    /// Gives the rows that the profile builds from its held own list and its observed set.
-    pub(super) fn own_devices(&mut self, reply: Reply<Vec<OwnDeviceRow>>) {
-        reply.send_sdk(self.profile.own_device_rows());
+    /// Stores the answer to one change. An id of another owner thread is an unknown change, which
+    /// is decided before any record is read.
+    pub(super) fn answer_own_device_change(
+        &mut self,
+        change: Slot<OwnDeviceChangeId>,
+        answer: Slot<NoticeAnswer>,
+        reply: Reply<()>,
+    ) {
+        let answered = match change.into_inner().change_in(self.owner) {
+            Some(change) => self
+                .profile
+                .answer_own_device_list_change(change, answer.into_inner()),
+            None => Err(AnswerError::UnknownChange),
+        };
+        reply.send(answered.map_err(|error| match error {
+            AnswerError::Own(error) => HandleError::Sdk(error),
+            refused @ (AnswerError::UnknownChange | AnswerError::AlreadyAnswered) => {
+                HandleError::OwnDeviceAnswer(refused)
+            }
+        }));
     }
 }

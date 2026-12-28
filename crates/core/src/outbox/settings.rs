@@ -58,18 +58,20 @@ pub enum OutboxValue {
     /// How long a copy a node took waits for its acknowledgement before it is
     /// sealed again.
     ResealWait,
+    /// How long a received message waits at the node for the list of its sender.
+    ListHold,
 }
 
-/// Which cap refuses a new queued copy.
+/// Which cap refuses a new queued copy or a new unsent text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CapKind {
     /// Copies queued for one peer device address.
     Device,
-    /// Copies queued for one account.
+    /// Queued copies, pending texts and unsent texts of one account.
     Account,
-    /// Copies queued in total.
+    /// Queued copies, pending texts and unsent texts in total.
     Total,
-    /// Bytes queued in total.
+    /// Stored bytes of the queued copies, pending texts and unsent texts in total.
     Bytes,
     /// Message copies awaiting their acknowledgement for one account.
     AwaitingAccount,
@@ -126,16 +128,16 @@ pub struct OutboxValues {
     pub jitter_percent: u8,
     /// Queued copies per peer device address. Default 256, allowed 16 to 1024.
     pub per_device: u32,
-    /// Queued copies per account. Default 512, allowed the per-device cap to
-    /// half the total, at most 4096, so that the open of a full profile stays within the
-    /// whole-open threshold (ADR 0028 section 2.10).
+    /// Queued copies, pending texts and unsent texts per account. Default 512, allowed the
+    /// per-device cap to half the total, at most 4096, so that the open of a full profile stays
+    /// within the whole-open threshold (ADR 0028 section 2.10).
     pub per_account: u32,
-    /// Queued copies in total. Default 4096, allowed twice the per-account cap
-    /// to 8192 (the same reason).
+    /// Queued copies, pending texts and unsent texts in total. Default 4096, allowed twice the
+    /// per-account cap to 8192 (the same reason).
     pub total: u32,
-    /// Queued bytes in total, counted as stored value lengths of the queued
-    /// and pending copies. Default 64 MiB, allowed sixteen of the largest stored copies
-    /// (`16 x MAX_QUEUED_VALUE_BYTES`) to 64 MiB, so the open of a full profile
+    /// Queued bytes in total, counted as stored value lengths of the queued copies, the pending
+    /// texts and the unsent texts. Default 32 MiB, allowed sixteen of the largest stored copies
+    /// (`16 x MAX_QUEUED_VALUE_BYTES`) to 32 MiB, so the open of a full profile
     /// stays within the whole-open threshold (ADR 0028 section 2.10).
     pub bytes: u64,
     /// Terminal records in total. Default 4096, allowed 256 to 4096 (the same reason).
@@ -157,6 +159,11 @@ pub struct OutboxValues {
     /// sealed again (and, after that, before it fails). Default 72 hours,
     /// allowed 1 hour to 7 days.
     pub reseal_wait: Duration,
+    /// How long a received message of a contact waits at the node while no node answers the fetch of
+    /// the list of its sender. Default 10 min, allowed 2 to 30 min: a try takes up to 30 s and the
+    /// next one starts up to 30 s after it failed, so less may allow no second try, and more keeps
+    /// the mail behind a full page of held messages back too long (ADR 0002 section 2.10, R7).
+    pub list_hold: Duration,
 }
 
 impl Default for OutboxValues {
@@ -169,13 +176,14 @@ impl Default for OutboxValues {
             per_device: 256,
             per_account: 512,
             total: 4096,
-            bytes: 64 * MIB,
+            bytes: 32 * MIB,
             terminal_total: 4096,
             terminal_retention: Duration::from_hours(7 * 24),
             max_age: Duration::from_hours(7 * 24),
             awaiting_per_account: 4096,
             awaiting_total: 16_384,
             reseal_wait: Duration::from_hours(72),
+            list_hold: Duration::from_mins(10),
         }
     }
 }
@@ -233,13 +241,13 @@ impl OutboxSettings {
         self.values.per_device
     }
 
-    /// The most queued copies of one account.
+    /// The most queued copies, pending texts and unsent texts of one account.
     #[must_use]
     pub const fn per_account(&self) -> u32 {
         self.values.per_account
     }
 
-    /// The most queued copies in total.
+    /// The most queued copies, pending texts and unsent texts in total.
     #[must_use]
     pub const fn total(&self) -> u32 {
         self.values.total
@@ -254,10 +262,33 @@ impl OutboxSettings {
         self.values.total / 2
     }
 
-    /// The most queued bytes in total, as stored value lengths.
+    /// The most bytes of queued copies, pending texts and unsent texts in total, as stored value
+    /// lengths.
     #[must_use]
     pub const fn bytes(&self) -> u64 {
         self.values.bytes
+    }
+
+    /// The most unsent texts of one account: half the per-account cap, rounded down. An unsent
+    /// text has no age limit, so unsent texts never take the half that the copies on their way
+    /// need, which end within the age limit (ADR 0021 section 2.6.2, "Unsent").
+    #[must_use]
+    pub const fn unsent_per_account(&self) -> u32 {
+        self.values.per_account / 2
+    }
+
+    /// The most unsent texts in total: half the total cap, rounded down, for the reason of
+    /// [`OutboxSettings::unsent_per_account`].
+    #[must_use]
+    pub const fn unsent_total(&self) -> u32 {
+        self.values.total / 2
+    }
+
+    /// The most stored bytes of all unsent texts: half the byte cap, rounded down, for the reason
+    /// of [`OutboxSettings::unsent_per_account`].
+    #[must_use]
+    pub const fn unsent_bytes(&self) -> u64 {
+        self.values.bytes / 2
     }
 
     /// The most terminal records in total.
@@ -296,6 +327,13 @@ impl OutboxSettings {
     pub const fn reseal_wait(&self) -> Duration {
         self.values.reseal_wait
     }
+
+    /// How long a received message of a contact waits at the node for the list
+    /// of its sender, from the first fetch that no node answered.
+    #[must_use]
+    pub const fn list_hold(&self) -> Duration {
+        self.values.list_hold
+    }
 }
 
 /// An inclusive range of one value, with the reason it is that range in the
@@ -333,7 +371,7 @@ fn check_ranges(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
     Bounds { min: 32, max: 8192 }.check(&values.total, OutboxValue::Total)?;
     Bounds {
         min: 16 * MAX_QUEUED_VALUE_BYTES as u64,
-        max: 64 * MIB,
+        max: 32 * MIB,
     }
     .check(&values.bytes, OutboxValue::Bytes)?;
     Bounds {
@@ -362,7 +400,12 @@ fn check_ranges(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
         min: Duration::from_hours(1),
         max: LONGEST_RESEAL_WAIT,
     }
-    .check(&values.reseal_wait, OutboxValue::ResealWait)
+    .check(&values.reseal_wait, OutboxValue::ResealWait)?;
+    Bounds {
+        min: Duration::from_mins(2),
+        max: Duration::from_mins(30),
+    }
+    .check(&values.list_hold, OutboxValue::ListHold)
 }
 
 fn check_relations(values: &OutboxValues) -> Result<(), OutboxSettingsError> {

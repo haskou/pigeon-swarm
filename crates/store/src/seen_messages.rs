@@ -29,8 +29,9 @@ use pigeon_core::time::end_of_second_ms;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DEVICE_ADDRESS_HASH_LEN;
+use pigeon_proto::identity_records::NetworkId;
 
-pub use self::sweep::{SweepReport, sweep};
+pub use self::sweep::{SweepReport, sweep, sweep_while};
 pub use self::watermark::Marks;
 use self::{
     names::{AccountBytes, Form},
@@ -46,32 +47,36 @@ use crate::error::StoreError;
 pub(crate) const RESERVED_PREFIX: &str = "seen-message.";
 
 /// What a shown entry that still owes its acknowledgement remembers: when it was first seen, the
-/// sender time of the copy and the sender device the copy came from, as the hash of its key and
-/// its id, so the settle sends to that device only while it still holds the same key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// sender time of the copy, the sender device the copy came from, as the hash of its key and its
+/// id, so the settle sends to that device only while it still holds the same key, and the network
+/// whose mailbox the copy came in, the only one the acknowledgement goes out in.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwedAck {
     first_seen: u64,
     sender_time_ms: u64,
     device_key_hash: [u8; DEVICE_ADDRESS_HASH_LEN],
     device_id: DeviceId,
+    network: Vec<u8>,
 }
 
 impl OwedAck {
     /// An owed acknowledgement of an entry first seen at `first_seen` (unix seconds) whose copy
     /// carried the sender time `sender_time_ms`, from the device `device_id` that holds the key
-    /// of hash `device_key_hash`.
+    /// of hash `device_key_hash`, in the mailbox of the network of the id bytes `network`.
     #[must_use]
     pub const fn new(
         first_seen: u64,
         sender_time_ms: u64,
         device_key_hash: [u8; DEVICE_ADDRESS_HASH_LEN],
         device_id: DeviceId,
+        network: Vec<u8>,
     ) -> Self {
         Self {
             first_seen,
             sender_time_ms,
             device_key_hash,
             device_id,
+            network,
         }
     }
 
@@ -106,10 +111,16 @@ impl OwedAck {
     pub const fn device_id(&self) -> DeviceId {
         self.device_id
     }
+
+    /// The id bytes of the network whose mailbox the copy came in.
+    #[must_use]
+    pub fn network(&self) -> &[u8] {
+        &self.network
+    }
 }
 
 /// What the set holds for one (account, id).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_enums,
     reason = "the two forms of an entry; a caller decides what each one means"
@@ -287,14 +298,15 @@ pub fn insert_shown_in(
 ///
 /// # Errors
 ///
-/// As [`lookup_in`].
+/// As [`lookup_in`], and [`crate::error::SeenMessageError::SeenMessageMalformed`] for an owed
+/// acknowledgement whose network id is empty or too long: nothing is written.
 pub fn insert_owed_in(
     transaction: &Transaction<'_>,
     account: &AccountId,
     id: &MessageId,
     owed: &OwedAck,
 ) -> Result<Insert, StoreError> {
-    let value = record::encode_owed(owed);
+    let value = record::encode_owed(owed)?;
     insert_in(
         transaction,
         account.as_bytes(),
@@ -334,9 +346,10 @@ fn insert_in(
     Ok(Insert::Added)
 }
 
-/// Turns the owed entry (`account`, `id`) into a shown one with the same times: the
-/// acknowledgement was queued, or no longer has anyone to go to. `false` when there is no owed
-/// entry. The counts do not change.
+/// Turns the entry (`account`, `id`) that is owed in the network of the id bytes `network` into a
+/// shown one with the same times: the acknowledgement was queued, or no longer has anyone to go to.
+/// `false` when there is no entry owed in that network: none, a shown one, or one owed in another
+/// network, which stays. The counts do not change.
 ///
 /// # Errors
 ///
@@ -345,11 +358,15 @@ pub fn settle_in(
     transaction: &Transaction<'_>,
     account: &AccountId,
     id: &MessageId,
+    network: &[u8],
 ) -> Result<bool, StoreError> {
     let account = account.as_bytes();
     let Some(Seen::Owed(owed)) = lookup_bytes(transaction, account, id)? else {
         return Ok(false);
     };
+    if owed.network() != network {
+        return Ok(false);
+    }
     swap_form(
         transaction,
         account,
@@ -361,18 +378,19 @@ pub fn settle_in(
 }
 
 /// Turns the shown entry (`account`, `id`) into an owed one with the same times, to be
-/// acknowledged to the device (`device_key_hash`, `device_id`). `false` when there is no shown
-/// entry. The counts do not change.
+/// acknowledged to the device (`device_key_hash`, `device_id`) in the network of the id bytes
+/// `network`. `false` when there is no shown entry. The counts do not change.
 ///
 /// # Errors
 ///
-/// As [`lookup_in`].
+/// As [`insert_owed_in`].
 pub fn owe_in(
     transaction: &Transaction<'_>,
     account: &AccountId,
     id: &MessageId,
     device_key_hash: [u8; DEVICE_ADDRESS_HASH_LEN],
     device_id: DeviceId,
+    network: &[u8],
 ) -> Result<bool, StoreError> {
     let account = account.as_bytes();
     let Some(Seen::Shown {
@@ -382,13 +400,19 @@ pub fn owe_in(
     else {
         return Ok(false);
     };
-    let owed = OwedAck::new(first_seen, sender_time_ms, device_key_hash, device_id);
+    let owed = OwedAck::new(
+        first_seen,
+        sender_time_ms,
+        device_key_hash,
+        device_id,
+        network.to_vec(),
+    );
     swap_form(
         transaction,
         account,
         id,
         (Form::Shown, Form::Owed),
-        &record::encode_owed(&owed),
+        &record::encode_owed(&owed)?,
     )?;
     Ok(true)
 }
@@ -429,6 +453,59 @@ pub fn owed_in(
         .into_iter()
         .filter_map(|row| row.owed.map(|owed| (row.id, owed)))
         .collect())
+}
+
+/// Turns every owed entry of `account` into a shown one with the same times, in the caller's
+/// transaction: the account is removed from this profile, so no acknowledgement is owed to it any
+/// more and a later acceptance of the same account must not send one for a text that was removed
+/// (ADR 0021 section 2.6.2). The entries of every other account are not read or changed. `now_ms`
+/// is the clock of a repair, as for [`owed_in`].
+///
+/// # Errors
+///
+/// As [`owed_in`], and a backend fault of a row write. The entries come from the one scan of
+/// [`owed_in`] and are swapped without a second look-up, so an id held in both forms (local
+/// damage) is repaired to its shown form and never fails the removal. The cost is one scan and
+/// two row writes for each owed entry, at most the cap of owed entries of one account.
+pub fn settle_account_in(
+    transaction: &Transaction<'_>,
+    account: &AccountId,
+    now_ms: u64,
+) -> Result<(), StoreError> {
+    for (id, owed) in owed_in(transaction, account, now_ms)? {
+        swap_form(
+            transaction,
+            account.as_bytes(),
+            &id,
+            (Form::Owed, Form::Shown),
+            &record::encode_shown(owed.times()),
+        )?;
+    }
+    Ok(())
+}
+
+/// Settles every acknowledgement owed in `network`, of every account: the entry becomes a shown one
+/// with its id and its times, so the text is not shown twice and no acknowledgement is owed there.
+/// An entry of another network and one that does not read back stay as they are. It reads the owed
+/// entries once, which the caps of the set bound.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`] and the other errors of the writes.
+pub(crate) fn settle_network_in(
+    transaction: &Transaction<'_>,
+    network: &NetworkId,
+) -> Result<(), StoreError> {
+    for row in scan::owed_of_network_in(transaction, network.as_bytes())? {
+        swap_form(
+            transaction,
+            &row.account,
+            &row.id,
+            (Form::Owed, Form::Shown),
+            &record::encode_shown(row.times),
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

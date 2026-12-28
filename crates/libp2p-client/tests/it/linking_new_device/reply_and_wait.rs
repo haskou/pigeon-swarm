@@ -37,7 +37,10 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
     let existing = Arc::clone(&scene.world.existing);
     let mut directory = DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(&scene.world.addresses[0])
+            .connect_directory(
+                pigeon_sdk::port::NetworkEntry::public(),
+                &scene.world.addresses[0],
+            )
             .await
             .unwrap(),
     );

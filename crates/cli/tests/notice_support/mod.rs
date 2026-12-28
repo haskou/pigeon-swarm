@@ -9,9 +9,10 @@
 //! One copy serves the integration tests (`tests/notices.rs`) and the unit
 //! tests of `src/notices.rs` (`#[path]`, as `kdf_slots` is shared). Every
 //! profile here is made and opened in the environment the including crate root
-//! names (`notice_fixture_environment`): the unit tests, which run the commands
+//! names (`notice_fixture_environment`), but for a test that passes its own: the unit tests, which run the commands
 //! in process, give the test cost of the commands; `tests/notices.rs`, which
-//! spawns the product binary, gives the product cost (ADR 0002 section 2.3).
+//! spawns the product binary, gives the product cost (ADR 0002 section 2.3) without a key store
+//! (ADR 0008 section 2.13).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions.
@@ -31,6 +32,7 @@ use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     Confirmation, DeviceAccount, DeviceFingerprint, DeviceIdentity, OwnDeviceEvents, Profile,
     PublishRequest, RecoveryCandidate, RegistrationId, SEED_GROUP_LEN, begin_identity,
+    new_device_draft::ProfileEnvironment,
     node_address::{ThirdPartyAddresses, TypedNodes},
     own_recheck::{UniformDraw, check_own_device_list},
     recovery::begin_recovery_in,
@@ -81,10 +83,8 @@ pub fn sdk_device(id: pigeon_crypto::device::DeviceId) -> pigeon_sdk::DeviceId {
     pigeon_sdk::DeviceId::new(id.get()).unwrap()
 }
 
-/// The network the node serves and the first device enters.
+/// The public network, which the node serves and the first device enters.
 const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
-const NETWORK_HEX: &str = "7075626c6963";
 /// One-time prekeys each device publishes.
 const PREKEYS: usize = 3;
 
@@ -135,9 +135,11 @@ pub struct OneDevice {
     pub directory: tempfile::TempDir,
 }
 
-/// Starts a node that takes new identities for the network `public`.
+/// Starts a node that takes new identities for the network `public`. A test sends in half a second
+/// what people send in days, all from one address, so the node takes a longer burst: it leaves a
+/// request over its rate without an answer.
 fn identity_node() -> (NodeProcess, String) {
-    identity_node_with(&[])
+    identity_node_with(&["--request-burst", "200"])
 }
 
 /// As [`identity_node`], with `extra` flags of the node.
@@ -150,8 +152,6 @@ pub fn identity_node_with(extra: &[&str]) -> (NodeProcess, String) {
         "--allow-new-identities",
         "--max-identities",
         "10",
-        "--served-network",
-        NETWORK_HEX,
     ];
     flags.extend_from_slice(extra);
     let node = NodeProcess::spawn_with(&flags);
@@ -162,11 +162,32 @@ pub fn identity_node_with(extra: &[&str]) -> (NodeProcess, String) {
 /// Makes one node with one account: the first device created and published, the
 /// way `create-identity` does it. Nothing recovers it yet.
 pub fn account_with_one_device() -> OneDevice {
-    let (node, address) = identity_node();
+    account_with_one_device_in(&super::notice_fixture_environment())
+}
+
+/// As [`account_with_one_device`], with the profile of the first device made in
+/// `environment`.
+pub fn account_with_one_device_in(environment: &ProfileEnvironment) -> OneDevice {
+    account_at(identity_node(), environment)
+}
+
+/// As [`account_with_one_device`], at a node that the test started.
+pub fn account_with_one_device_at(node: (NodeProcess, String)) -> OneDevice {
+    account_at(node, &super::notice_fixture_environment())
+}
+
+fn account_at(
+    (node, address): (NodeProcess, String),
+    environment: &ProfileEnvironment,
+) -> OneDevice {
     let directory = tempfile::tempdir().unwrap();
     let first_profile = directory.path().join("first.db");
-    let SeedTexts { canonical, checked } =
-        runtime().block_on(create_first_device(&address, &first_profile));
+    let SeedTexts { canonical, checked } = runtime().block_on(create_first_device(
+        &address,
+        &first_profile,
+        environment,
+        &[NETWORK],
+    ));
     OneDevice {
         node,
         address,
@@ -185,7 +206,8 @@ pub fn account_with_a_second_device() -> Fixture {
     let first_profile = directory.path().join("first.db");
     let second_profile = directory.path().join("second.db");
     let seed = runtime().block_on(async {
-        let seed = create_first_device(&address, &first_profile)
+        let environment = super::notice_fixture_environment();
+        let seed = create_first_device(&address, &first_profile, &environment, &[NETWORK])
             .await
             .canonical;
         let candidate = recovery_of(&address, &seed).await;
@@ -259,16 +281,21 @@ impl SeedTexts {
     }
 }
 
-/// Creates and publishes the first device the way `create-identity` does, and
-/// returns the seed texts. The profile is closed when this returns.
-async fn create_first_device(address: &str, profile: &Path) -> SeedTexts {
-    let (mut identity, seed) = new_identity(profile);
+/// Creates and publishes the first device the way `create-identity` does, its
+/// profile in `environment`, and returns the seed texts. The profile is closed when this returns.
+pub async fn create_first_device(
+    address: &str,
+    profile: &Path,
+    environment: &ProfileEnvironment,
+    networks: &[&[u8]],
+) -> SeedTexts {
+    let (mut identity, seed) = new_identity_in(profile, environment);
     identity
         .publish(
             &connector(),
             &PublishRequest {
                 node_address: address.to_owned(),
-                networks: vec![NETWORK.to_vec()],
+                networks: networks.iter().map(|network| network.to_vec()).collect(),
                 one_time_prekeys: PREKEYS,
             },
             &SystemClock,
@@ -278,10 +305,98 @@ async fn create_first_device(address: &str, profile: &Path) -> SeedTexts {
     seed
 }
 
+/// A node that serves the first device of an account whose first publication was lost after the
+/// records were signed and kept: the node answered the probe and then stopped answering for the
+/// send. The profile is closed.
+pub struct LostFirstSend {
+    /// The node, running again; killed when this drops.
+    pub node: NodeProcess,
+    /// The address of the node, ending in `/p2p/<peer-id>`.
+    pub address: String,
+    /// The profile of the device: signed and kept, no node confirmed it.
+    pub profile: PathBuf,
+    /// The directory of the profile.
+    pub directory: tempfile::TempDir,
+}
+
+/// The clock of a signature that freezes `node` the first time it is read: the records are signed
+/// after the probe connection closed, so the connection that sends then meets a node that does not
+/// answer.
+pub struct FreezingClock {
+    node_process_id: u32,
+    frozen: std::sync::atomic::AtomicBool,
+}
+
+impl FreezingClock {
+    /// The clock that freezes `node` at its first reading.
+    pub fn of(node: &NodeProcess) -> Self {
+        Self {
+            node_process_id: node.process_id(),
+            frozen: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+}
+
+impl pigeon_platform::clock::Clock for FreezingClock {
+    fn now(&self) -> std::time::SystemTime {
+        if !self.frozen.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            let status = std::process::Command::new("kill")
+                .arg("-STOP")
+                .arg(self.node_process_id.to_string())
+                .status()
+                .expect("cannot run kill");
+            assert!(status.success(), "kill -STOP failed");
+        }
+        pigeon_platform::clock::Clock::now(&SystemClock)
+    }
+}
+
+/// Makes the first device the way `create-identity` does, and loses its first send after the
+/// records are signed and kept: [`new_identity`] under [`PASSWORD`], a first publication that ends
+/// in a failure of the send, and a node that answers again.
+pub fn lost_first_send() -> LostFirstSend {
+    lost_first_send_at(&[])
+}
+
+/// As [`lost_first_send`], at a node started with the `extra` flags.
+pub fn lost_first_send_at(extra: &[&str]) -> LostFirstSend {
+    let (node, address) = identity_node_with(extra);
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("lost.db");
+    let (mut identity, _seed) = new_identity(&profile);
+    let clock = FreezingClock::of(&node);
+    let lost = runtime().block_on(identity.publish(
+        &connector(),
+        &PublishRequest {
+            node_address: address.clone(),
+            networks: vec![NETWORK.to_vec()],
+            one_time_prekeys: PREKEYS,
+        },
+        &clock,
+    ));
+    assert!(lost.is_err(), "the first send must be lost");
+    node.resume();
+    drop(identity);
+    LostFirstSend {
+        node,
+        address,
+        profile,
+        directory,
+    }
+}
+
 /// Makes the first device of a new account the way `create-identity` does, up
 /// to the profile: the seed was shown and confirmed, the profile is on disk
 /// under [`PASSWORD`], and nothing was published.
 pub fn new_identity(profile: &Path) -> (DeviceIdentity, SeedTexts) {
+    new_identity_in(profile, &super::notice_fixture_environment())
+}
+
+/// As [`new_identity`], in `environment`.
+fn new_identity_in(
+    profile: &Path,
+    environment: &ProfileEnvironment,
+) -> (DeviceIdentity, SeedTexts) {
     let mut pending = begin_identity().unwrap();
     let group = pending.confirmation_group();
     let (answer, seed) = pending
@@ -297,11 +412,7 @@ pub fn new_identity(profile: &Path) -> (DeviceIdentity, SeedTexts) {
         panic!("the asked group was refused");
     };
     let identity = confirmed
-        .open_profile_in(
-            profile,
-            PASSWORD.as_bytes(),
-            &super::notice_fixture_environment(),
-        )
+        .open_profile_in(profile, PASSWORD.as_bytes(), environment)
         .unwrap();
     (identity, seed)
 }
@@ -331,7 +442,7 @@ impl UniformDraw for FirstNode {
 /// the report of the pending notices (the stream a front end reads at unlock).
 pub fn open_first_device(fixture: &Fixture) -> (Profile, OwnDeviceEvents) {
     let profile = reopen(&fixture.first_profile, PASSWORD.as_bytes());
-    let events = profile.own_device_events().unwrap();
+    let events = profile.own_device_events().unwrap().unwrap();
     (profile, events)
 }
 
@@ -349,14 +460,27 @@ pub fn observe_served_list(profile: &Profile, seed_text: &str, address: &str) {
     let account =
         DeviceAccount::from_seed_bytes(seed_text.as_bytes(), RegistrationId::generate()).unwrap();
     let account_id = account.account_id().unwrap();
-    let records = profile.published_records(&account_id).unwrap().unwrap();
+    let public = pigeon_sdk::NetworkId::public();
+    check_own_list_in(profile, &account_id, &public, address);
+}
+
+/// The check of the own `DeviceList` in `network` at the node at `address`, by the device of
+/// `profile`, which belongs to `account_id`.
+pub fn check_own_list_in(
+    profile: &Profile,
+    account_id: &pigeon_sdk::AccountId,
+    network: &pigeon_sdk::NetworkId,
+    address: &str,
+) {
+    let records = profile.published_records(account_id).unwrap().unwrap();
     runtime()
         .block_on(check_own_device_list(
             profile,
             &connector(),
             &FirstNode,
+            network,
             &[address.to_owned()],
-            &account_id,
+            account_id,
             records.identity_doc().keys(),
         ))
         .unwrap();

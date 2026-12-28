@@ -8,12 +8,24 @@
 
 use std::time::Instant;
 
-use libp2p::request_response::{self, Event, Message};
+use libp2p::request_response::{self, Event, Message, ResponseChannel};
 use pigeon_net::mailbox_v1::{Answer, NodeRequest, WireRequest};
-use pigeon_proto::mailbox_v1::ErrorCode;
+use pigeon_proto::mailbox_v1::{ChallengeRequest, ErrorCode, Request};
 
 use super::{Node, drop_summary::Protocol, mailbox_jobs::Caller};
-use crate::notify::RequestClass;
+use crate::{networks::Scope, notify::RequestClass};
+
+/// Whether `request` asks for the challenge of an account proof, which may come before
+/// the request that names the network of the connection (ADR 0039 section 2.1).
+const fn is_access_challenge(request: &NodeRequest) -> bool {
+    matches!(
+        request,
+        NodeRequest::Wire {
+            wire: WireRequest::Request(Request::Challenge(ChallengeRequest::NetworkAccess(_))),
+            ..
+        }
+    )
+}
 
 impl Node {
     /// A request of `/pigeon/mailbox/1`. It spends one token of its connection
@@ -42,6 +54,17 @@ impl Node {
                 {
                     return;
                 }
+                let now = Instant::now();
+                let scope = if is_access_challenge(&request) {
+                    self.scopes.seen(connection_id)
+                } else {
+                    self.scopes.of(connection_id)
+                };
+                let named = match scope {
+                    Scope::Public => None,
+                    Scope::Named(network) => Some(network),
+                    Scope::Closing => return,
+                };
                 match request {
                     NodeRequest::Wire {
                         wire: WireRequest::Request(request),
@@ -52,13 +75,26 @@ impl Node {
                             local: *self.swarm.local_peer_id(),
                             remote: peer,
                             source: self.request_policy.source_of(connection_id),
-                            replica_treatment: self.replica_peers.grants(&peer, class),
+                            // A `--peer` is a peer of the public network.
+                            replica_treatment: named.is_none()
+                                && self.replica_peers.grants(&peer, class),
                         };
                         // Not served, over the `Register` rate, class full or
                         // over the response budget: see `MailboxJobs::start`. The
                         // read reserve goes with the request.
-                        self.mailbox_jobs
-                            .start(&caller, request, reserve, channel, Instant::now());
+                        match (&named, &self.networks) {
+                            (None, _) => {
+                                self.mailbox_jobs
+                                    .start(&caller, request, reserve, channel, now);
+                            }
+                            (Some(network), Some(networks)) => {
+                                let device = self.proofs.device(connection_id);
+                                let route = networks.mailbox(network, device, &request);
+                                self.mailbox_jobs
+                                    .start_routed(route, &caller, request, reserve, channel, now);
+                            }
+                            (Some(_), None) => {}
+                        }
                     }
                     NodeRequest::Wire {
                         wire: WireRequest::Refused(reason),
@@ -71,12 +107,7 @@ impl Node {
                         tracing::debug!(%peer, %reason, "mailbox/1 request refused");
                         // A requester that closed its stream is counted, not
                         // logged: a peer can make this happen with every request.
-                        self.request_policy.send_answer(
-                            Protocol::MailboxV1,
-                            &mut self.swarm.behaviour_mut().inner_mut().mailbox_v1,
-                            channel,
-                            Answer::inline(ErrorCode::Invalid),
-                        );
+                        self.refuse(named.is_some(), channel, ErrorCode::Invalid, now);
                     }
                     NodeRequest::OverBudget => {
                         if !self.mailbox_jobs.serves() {
@@ -90,12 +121,7 @@ impl Node {
                         // must not be able to make honest writes fail for good. Counted,
                         // not logged: a peer can do this with every stream.
                         self.mailbox_jobs.read_over_budget();
-                        self.request_policy.send_answer(
-                            Protocol::MailboxV1,
-                            &mut self.swarm.behaviour_mut().inner_mut().mailbox_v1,
-                            channel,
-                            Answer::inline(ErrorCode::Internal),
-                        );
+                        self.refuse(named.is_some(), channel, ErrorCode::Internal, now);
                     }
                 }
             }
@@ -104,6 +130,27 @@ impl Node {
                 tracing::debug!(%peer, %error, "inbound mailbox/1 request failed");
             }
             Event::Message { .. } | Event::OutboundFailure { .. } | Event::ResponseSent { .. } => {}
+        }
+    }
+
+    /// Refuses a request that starts no job: at once, or at the floor of the
+    /// refusals when its connection `named` a network.
+    fn refuse(
+        &mut self,
+        named: bool,
+        channel: ResponseChannel<Answer>,
+        code: ErrorCode,
+        now: Instant,
+    ) {
+        if named {
+            self.mailbox_jobs.refuse_later(channel, code, now);
+        } else {
+            self.request_policy.send_answer(
+                Protocol::MailboxV1,
+                &mut self.swarm.behaviour_mut().inner_mut().mailbox_v1,
+                channel,
+                Answer::inline(code),
+            );
         }
     }
 }

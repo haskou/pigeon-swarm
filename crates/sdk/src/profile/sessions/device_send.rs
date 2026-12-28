@@ -23,24 +23,21 @@ use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
     error::CryptoError,
-    identity_records::device_list::RemoteDevice,
+    identity_records::{AccountKeys, device_list::RemoteDevice},
     session::{
         Session, peer::SessionPeer, provenance::SessionProvenance, record::SessionRecordError,
     },
 };
 use pigeon_store::sessions::SessionTable;
 
-use crate::profile::Profile;
 use crate::profile::devices::{
     grants::send::{DeviceAndBasis, PeerDevice, SendContent},
     own_records::PublishedRecords,
 };
+use crate::profile::{Profile, UseOfNetwork};
 use crate::{
-    device_account::DeviceAccount,
-    directory::DirectoryClient,
-    error::SdkError,
-    identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId},
-    port::DirectoryNode,
+    device_account::DeviceAccount, directory::DirectoryClient, error::SdkError,
+    identifiers::DeviceId as SdkDeviceId, port::DirectoryNode,
     size_class::SizeClass as SdkSizeClass,
 };
 
@@ -58,10 +55,12 @@ pub use first_send::VerifiedListFetch;
 pub(in crate::profile) use own_account::{ServedHolder, SiblingMessage};
 #[cfg(test)]
 pub(crate) use queue::ack_fault;
+pub(in crate::profile) use queue::outbox_refusal;
 pub(crate) use queue::{CopyRoute, Keep, KeptCopy, QueueCopy, Recipients, SentRow};
 #[cfg(test)]
 pub(in crate::profile) use queue::{EnqueueError, Entry};
 pub(in crate::profile) use rounds::Sealed;
+use rounds::silent_current_state;
 
 /// What a round of a send seals and stamps with: the content, the own records
 /// that go with it and the clock of the session.
@@ -109,15 +108,17 @@ impl Profile {
     /// `peer` and stores the session's new state; returns the blob of size
     /// class `class`. The only
     /// send path of the profile; rule R4 applies to every kind of message. A
-    /// grant of this device's mailbox in `network` goes along when the send
+    /// grant of this device's mailbox in the network of `used` goes along when the send
     /// gate lets one go.
     ///
     /// # Errors
-    /// `OwnListAsContactList` (first), `OwnDeviceRemoved`,
-    /// `VerifiedIdentityChanged` (nothing asked or sealed),
-    /// `OwnRecordsNotPublished`, `PeerBundle` (`DeviceNotActive`),
-    /// `SessionNotConfirmed` (R3), `Core`, `Store`; on a `0x01` record every
-    /// error but `DeviceNotActive` keeps the message (module documentation).
+    /// `OwnListAsContactList` (first), `VerifiedIdentityChanged`,
+    /// `OwnRecordsNotPublished` and `OwnDeviceRemoved` (nothing asked or
+    /// sealed), `PeerBundle` (`DeviceNotActive`),
+    /// `SessionNotConfirmed` (R3), `ProfileNotAContact` (the contact was
+    /// deleted meanwhile), `NetworkNotInUse` (the use `used` is over, nothing
+    /// stored), `Core`, `Store`; on a `0x01` record every error but
+    /// `DeviceNotActive` keeps the message (module documentation).
     #[expect(
         clippy::too_many_arguments,
         reason = "the send path's arguments and the grant's network and class"
@@ -130,7 +131,7 @@ impl Profile {
         device_id: SdkDeviceId,
         plaintext: &[u8],
         sent_ms: u64,
-        network: &SdkNetworkId,
+        used: &UseOfNetwork,
         class: SdkSizeClass,
         clock: Arc<dyn Clock>,
         queue: Option<&QueueCopy>,
@@ -146,18 +147,21 @@ impl Profile {
                 peer,
                 device_id: device_id.to_crypto(),
             },
-            &SendContent::text(plaintext, id, sent_ms, network.as_proto(), class.to_core()),
+            &SendContent::text(plaintext, id, sent_ms, used, class.to_core()),
             clock,
             queue,
         )
         .await
     }
 
-    /// No usable session: resolves the device (`resolve.rs`: records stored as
+    /// No session the send may use: none is stored, or the current state is `stale` (too old, or
+    /// silent for a text that is sealed again, `rounds.rs`), which stays archived in the record.
+    /// Resolves the device (`resolve.rs`: records stored as
     /// the contact, the device read from the **stored** contact, then the
     /// bundle fetched), starts a state from it and seals. The row is committed
     /// against the contact the resolution stored, only while the key still
-    /// holds the id there: no row is written under a revoked key (point 6.5).
+    /// holds the id there: no row is written under a revoked key (point 6.5). When the state it
+    /// replaces is the silent one, the commit makes the other texts sealed on it due.
     async fn seal_from_new_state<N: DirectoryNode>(
         &self,
         account: &Account,
@@ -167,10 +171,16 @@ impl Profile {
         sealing: &Sealing<'_>,
         chosen: &mut Option<RemoteDevice>,
     ) -> Result<Vec<u8>, SdkError> {
-        let resolved = self.resolve_for_send(directory, device, chosen).await?;
+        let resolved = self
+            .resolve_for_send(directory, device, sealing.content.used(), chosen)
+            .await?;
         // The resolution fetched and verified the list: it was this open's
         // first-send fetch for the device (`first_send.rs`).
         self.record_resolved_list(&resolved);
+        let silent = match &stale {
+            Some(conversation) => silent_current_state(sealing.queue, conversation)?,
+            None => None,
+        };
         let mut conversation = match stale {
             Some(mut conversation) => {
                 conversation.start_new_state(
@@ -198,19 +208,23 @@ impl Profile {
                 device: &resolved.device,
             },
             sealing.queue,
+            silent.as_ref(),
         )
     }
 
-    /// The row of the device of `remote`, imported under this account's own
-    /// keys (R1, R2). A row that cannot be read is an error, never an empty
+    /// The row of the device `remote` of the account of `keys`, imported under
+    /// this account's own keys (R1, R2). A row that cannot be read is an error, never an empty
     /// answer: a record that is only unreadable must not make the next send
-    /// start a new session.
+    /// start a new session. The left-over rows of the account of `remote` are
+    /// swept first.
     fn stored_session(
         &self,
         account: &Account,
-        remote: &SessionPeer,
+        keys: &AccountKeys,
+        remote: &RemoteDevice,
         clock: &Arc<dyn Clock>,
     ) -> Result<Stored, SdkError> {
+        self.sweep_contact(remote.account_id())?;
         let table = SessionTable::new(&self.database);
         let session = match Session::import_stored(
             &table,
@@ -218,7 +232,7 @@ impl Profile {
             account.keys()?,
             account.device_id(),
             account.registration_id(),
-            remote,
+            &SessionPeer::new(keys, remote)?,
             Arc::clone(clock),
         ) {
             Ok(Some(session)) => session,

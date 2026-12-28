@@ -12,8 +12,8 @@ use pigeon_platform::clock::ManualClock;
 use pigeon_store::seen_messages::{floor_row_name, settle_in, shown_row_name, watermark_row_name};
 
 use super::seen_messages::{
-    bob_accepted_alice, bob_wrote_first, entry, established, id, open_in, send_id, send_id_at,
-    texts,
+    bob_accepted_alice, bob_wrote_first, entry, established, id, open_in, request_texts, send_id,
+    send_id_at, texts,
 };
 use super::*;
 use crate::profile::history::fault_hook;
@@ -56,7 +56,7 @@ fn kept_rows(owner: &Party) -> Vec<(String, Vec<u8>)> {
 }
 
 /// The error of an open that was refused.
-fn refusal(result: Result<Received, ReceiveError>) -> ReceiveError {
+fn refusal(result: Result<Read, ReceiveError>) -> ReceiveError {
     result.expect_err("the open was refused")
 }
 
@@ -138,7 +138,7 @@ async fn a_refused_copy_commits_the_session_step_and_writes_no_history_contact_g
         "{error:?}"
     );
     assert_eq!(kept_rows(&bob), before, "nothing was written");
-    assert_eq!(texts(&bob, &alice), [b"first".to_vec()]);
+    assert_eq!(request_texts(&bob, &alice), [b"first".to_vec()]);
     // The step is stored: the next copy of the session opens, and the refused blob is a replay.
     assert_eq!(open(&bob, &next).unwrap().as_slice(), b"next");
     assert!(open(&bob, &refused).is_err());
@@ -177,12 +177,16 @@ async fn a_hit_in_the_set_is_a_duplicate_even_when_its_time_is_below_the_waterma
 }
 
 #[tokio::test]
-async fn a_session_starting_copy_at_or_below_the_watermark_is_refused_and_its_session_is_stored() {
+async fn a_session_starting_copy_at_or_below_the_watermark_of_a_sender_with_a_request_is_refused_and_its_session_is_stored()
+ {
     let (mut alice, mut bob) = bob_wrote_first().await;
+    let opening = send_id_at(&alice, &mut bob, b"hello", id(6), SENT).await;
+    assert_eq!(open(&bob, &opening).unwrap().as_slice(), b"hello");
     plant_watermark(&bob, &alice, SENT + 5_000);
-    let first = send_id_at(&alice, &mut bob, b"hello", id(7), SENT).await;
+    let first = send_id_at(&alice, &mut bob, b"again", id(7), SENT).await;
     assert!(starts_session(&first));
     let row_before = bob.row_for(&alice);
+    let shown = texts(&bob, &alice);
 
     let error = refusal(open(&bob, &first));
 
@@ -195,13 +199,42 @@ async fn a_session_starting_copy_at_or_below_the_watermark_is_refused_and_its_se
         row_before,
         "the session step is stored"
     );
-    assert_eq!(texts(&bob, &alice), Vec::<Vec<u8>>::new());
+    assert_eq!(texts(&bob, &alice), shown);
     assert!(entry(&bob, &alice, &id(7)).is_none());
     // The session the refused message advanced carries the next one.
     let reply = send(&bob, &mut alice, b"reply").await.unwrap();
     open(&alice, &reply).unwrap();
     let next = send_id_at(&alice, &mut bob, b"next", id(8), SENT + 6_000).await;
     assert_eq!(open(&bob, &next).unwrap().as_slice(), b"next");
+}
+
+#[tokio::test]
+async fn a_session_starting_copy_at_or_below_the_watermark_of_a_sender_with_no_request_stores_nothing()
+ {
+    let (alice, mut bob) = bob_wrote_first().await;
+    plant_watermark(&bob, &alice, SENT + 5_000);
+    let first = send_id_at(&alice, &mut bob, b"hello", id(7), SENT).await;
+    assert!(starts_session(&first));
+    let next = send_id_at(&alice, &mut bob, b"next", id(8), SENT + 6_000).await;
+    let before = every_row_of(&bob);
+    let mut inbox = bob.profile.inbox(clock());
+
+    let refused = open_in(&bob, &mut inbox, &first).err();
+
+    assert!(
+        matches!(refused, Some(ReceiveError::AtOrBelowWatermark)),
+        "{refused:?}"
+    );
+    assert!(inbox.take_duplicate_ack().is_none());
+    assert_eq!(
+        every_row_of(&bob),
+        before,
+        "no request, session, key or id comes of a text that is refused"
+    );
+    // The first message was on a one-time prekey: the refusal rolled its spend back, so the next
+    // text of the session still opens on the same inbox.
+    let opened = open_in(&bob, &mut inbox, &next);
+    assert_eq!(opened.unwrap().0.as_slice(), b"next");
 }
 
 #[tokio::test]
@@ -325,7 +358,7 @@ async fn a_copy_re_delivered_after_the_cap_gave_its_entry_up_is_refused() {
     // cap gives up first. The set holds it and 4 095 more, first seen later.
     bob.profile
         .database
-        .transaction(|transaction| settle_in(transaction, &alice.account_id(), &id(1)))
+        .transaction(|transaction| settle_in(transaction, &alice.account_id(), &id(1), b"public"))
         .unwrap();
     bob.profile
         .plant_shown_ids_for_a_test(&alice.account_id(), 4_095, (4_000_000_000, SENT + 100));
@@ -346,7 +379,10 @@ async fn a_copy_re_delivered_after_the_cap_gave_its_entry_up_is_refused() {
         matches!(error, ReceiveError::AtOrBelowWatermark),
         "{error:?}"
     );
-    assert_eq!(texts(&bob, &alice), [b"newer".to_vec(), b"first".to_vec()]);
+    assert_eq!(
+        request_texts(&bob, &alice),
+        [b"first".to_vec(), b"newer".to_vec()]
+    );
 }
 
 #[tokio::test]

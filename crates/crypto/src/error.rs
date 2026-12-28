@@ -178,10 +178,6 @@ pub enum CryptoError {
     /// (`IdentityPqPublicKey::from_bytes`: a key that cannot have signed).
     #[error("the signature is not valid")]
     InvalidSignature,
-    /// A signing domain (also the ML-DSA context) that is empty, longer than
-    /// 255 bytes or not graphic ASCII, no space (ADR 0012 section 2.8).
-    #[error("the signing domain is malformed")]
-    InvalidDomain,
     /// The ML-DSA-87 identity key differs from the one pinned for this
     /// account; a pinned key is never replaced (ADR 0012 section 2.8).
     #[error("the post-quantum identity key changed for a pinned account")]
@@ -266,6 +262,10 @@ pub enum PasswordError {
     /// unassigned, a noncharacter or private-use in the pinned Unicode version.
     #[error("the password has a character that cannot be used in a new password")]
     UnassignedCodePoint,
+    /// Creating or changing a password: the text has fewer Unicode scalar
+    /// values after NFKC than a new password needs (ADR 0002 section 2.2.1).
+    #[error("the password is too short for a new password")]
+    TooShort,
 }
 
 /// Why creating, unlocking or re-wrapping the root key failed (spec §3.3, ADR

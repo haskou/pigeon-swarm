@@ -3,35 +3,31 @@
 //! need, so the pairs the old shape allowed (a text with no send row, a
 //! grant-only message with a row or a re-seal) are not values of the type.
 
+pub(super) mod kept_rows;
+
 use std::time::{Duration, UNIX_EPOCH};
 
 use pigeon_core::outbox::{MessageId as CoreMessageId, state::Admission};
 use pigeon_crypto::{device::DeviceId, mothers};
 use pigeon_platform::clock::FixedClock;
-use pigeon_proto::identity_records::NetworkId;
 
 use super::{Content, Target};
 use crate::{
     error::SdkError,
     messenger::timestamp_ms,
-    profile::{ContentKind, SentRow},
+    profile::{ContentKind, SentRow, UseOfNetwork},
 };
 
 const TEXT: &[u8] = b"hello";
 const ROW_TIME_MS: u64 = 1_800_000_123_456;
 
-fn network() -> NetworkId {
-    NetworkId::new(vec![1]).unwrap()
-}
-
 /// The admission of a target that carries `content`, for a made-up peer.
 fn admission_of(content: Content<'_>) -> Admission {
     let peer = *mothers::account_keys_b().unwrap().account_id();
-    let network = network();
     Target {
         peer: &peer,
         device_id: DeviceId::new(1).unwrap(),
-        network: &network,
+        used: &UseOfNetwork::not_asked_for_tests(b"public"),
         content,
     }
     .admission()
@@ -43,6 +39,7 @@ fn reseal() -> Content<'static> {
         id: CoreMessageId::from_bytes([7; 16]),
         history_index: 3,
         sent_ms: ROW_TIME_MS,
+        silent: None,
     }
 }
 

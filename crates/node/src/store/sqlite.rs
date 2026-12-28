@@ -13,6 +13,7 @@
 mod admission_tokens;
 mod blobs;
 mod confirm;
+mod known_keys;
 mod registry;
 mod registry_schema;
 mod stand_in;
@@ -25,6 +26,7 @@ use rusqlite::Connection;
 use super::{MIN_MAILBOX_BYTES, StoreError, StoreLimits, mailbox_byte_cap_over};
 use crate::{registry::prefix_share::PrefixShare, storage_policy};
 pub use admission_tokens::{AdmissionTokenFile, REGISTRY_BUSY_TIMEOUT};
+use known_keys::KnownKeys;
 use registry::RegistryState;
 use stand_in::StandInRecord;
 
@@ -46,6 +48,8 @@ pub struct SqliteMailboxStore {
     /// Decoded by a registry lookup that finds nothing (equal work, see
     /// [`stand_in`]).
     stand_in: StandInRecord,
+    /// On the store of a private network and of the empty set (ADR 0038 section 2.2).
+    known: Option<KnownKeys>,
 }
 
 /// State behind the lock: the connection and the byte totals that the quota
@@ -111,6 +115,24 @@ impl SqliteMailboxStore {
         Self::init(conn, limits, FLOOR_BYTES)
     }
 
+    /// [`Self::open`] for a store whose network is not told to a stranger: it keeps the
+    /// registrations and the token hashes in memory too, and a request that shows no key
+    /// and no live token of the network is refused from there, whatever the file does
+    /// meanwhile (ADR 0038 section 2.2).
+    ///
+    /// The file must have no other writer of registrations and no new token while the
+    /// store is open. A token that is revoked meanwhile is refused by the file.
+    ///
+    /// # Errors
+    /// As [`Self::open`], and when a registration or a token in the file is not in
+    /// canonical form.
+    pub fn open_unlisted(path: &Path, limits: StoreLimits) -> Result<Self, StoreError> {
+        let mut store = Self::open(path, limits)?;
+        let known = KnownKeys::read(&super::lock(&store.inner).conn, limits.mailbox_slots)?;
+        store.known = Some(known);
+        Ok(store)
+    }
+
     fn init(mut conn: Connection, limits: StoreLimits, floor: u64) -> Result<Self, StoreError> {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         // Before the first write (journal mode, tables): a database this node
@@ -122,9 +144,7 @@ impl SqliteMailboxStore {
         storage_policy::verify_policy(&conn)?;
         // Creates the registry tables of a new file; the blob and confirm
         // tables follow. All of it runs before the byte total is read.
-        registry_schema::prepare(&mut conn)?;
-        conn.execute_batch(blobs::SCHEMA)?;
-        conn.execute_batch(confirm::SCHEMA)?;
+        create_tables(&mut conn)?;
         let mut stored = blobs::stored_bytes(&conn)?;
         // The confirmed set counts with the same formula a confirm keeps it by,
         // so the share check below and the quota see what a mailbox holds.
@@ -151,8 +171,27 @@ impl SqliteMailboxStore {
                 registry,
             }),
             stand_in: StandInRecord::new()?,
+            known: None,
         })
     }
+}
+
+/// Makes the tables of the schema where they are missing.
+fn create_tables(conn: &mut Connection) -> Result<(), StoreError> {
+    registry_schema::prepare(conn)?;
+    conn.execute_batch(blobs::SCHEMA)?;
+    conn.execute_batch(confirm::SCHEMA)?;
+    Ok(())
+}
+
+/// The empty tables of the store, in memory: what a file is compared with.
+///
+/// # Errors
+/// [`StoreError`] when `SQLite` cannot make them.
+pub(crate) fn empty_tables() -> Result<Connection, StoreError> {
+    let mut conn = Connection::open_in_memory()?;
+    create_tables(&mut conn)?;
+    Ok(conn)
 }
 
 #[cfg(test)]

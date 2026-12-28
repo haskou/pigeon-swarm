@@ -10,15 +10,23 @@
 //! counts belong to the calling thread, so every step runs on the test's thread.
 //!
 //! Covered: `Register`, `Put` of an unknown mailbox, `ReserveIntro` and `ReadIntro`
-//! with a bad proof, and the subscribe of a notify stream (ADR 0036 rule 3). Not counted: database reads and the cost of one operation,
-//! which no gate can resolve on a loaded machine. The stored join must have
-//! `StandInDeviceJoin::TYPICAL_DEVICE_COUNT` entries for the counts to be equal.
+//! with a bad proof, the subscribe of a notify stream (ADR 0036 rule 3), and the proof of
+//! an account (ADR 0039; its look-ups in memory are counted in `networks::sets`). Not
+//! counted: database reads and the cost of one operation, which no gate can resolve on
+//! a loaded machine. The stored join must have `StandInDeviceJoin::TYPICAL_DEVICE_COUNT`
+//! entries for the counts to be equal.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use crate::common;
+use crate::{
+    client_networks::{
+        self,
+        support::{ABSENT, ONE, TWO},
+    },
+    common,
+};
 
 use std::{num::NonZeroU64, sync::Arc};
 
@@ -37,6 +45,7 @@ use pigeon_crypto::{
     mailbox_key::MailboxKey,
     mailbox_registration::MailboxRegistration,
     mailbox_write_proof::BlobDigest,
+    network_access_proof::AccessConnection,
     work_count::{self, WorkCounts},
 };
 use pigeon_node::{
@@ -57,10 +66,12 @@ use pigeon_node::{
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{
     challenge::ChallengeNonce,
+    directory::DirectoryResponse,
+    identity_records::NetworkId,
     mailbox_v1::{
-        ConfirmIntro, ConfirmMailbox, ErrorCode, IntroBlobName, IntroBlobNames, MailboxBlobDigests,
-        ReadIntro, Register, RegistrationRecord, ReserveIntro, Response,
-        intro_confirm_signed_bytes,
+        ConfirmIntro, ConfirmMailbox, ErrorCode, INTRO_CONFIRM_DOMAIN, IntroBlobName,
+        IntroBlobNames, MailboxBlobDigests, ReadIntro, Register, RegistrationRecord, ReserveIntro,
+        Response, node_bound_confirm_fields,
         notify::{IntroNotifySubscribe, MailboxNotifySubscribe, NotifySubscribe},
     },
 };
@@ -1028,12 +1039,15 @@ fn bad_proof_confirms(
                 .issue_read_challenge(&queue, &crate::common::asker(&reader))
                 .unwrap();
             let signed =
-                intro_confirm_signed_bytes(&node.peer.to_bytes(), &queue, &nonce, &names).unwrap();
+                node_bound_confirm_fields(&node.peer.to_bytes(), &queue, &nonce, &names).unwrap();
             let request = ConfirmIntro {
                 account_id: account_bytes,
                 device_id,
                 names: names.clone(),
-                auth_proof: *wrong.sign_for_tests(&signed).unwrap().as_bytes(),
+                auth_proof: *wrong
+                    .sign_for_tests(INTRO_CONFIRM_DOMAIN, &signed)
+                    .unwrap()
+                    .as_bytes(),
                 challenge_nonce: nonce,
             };
             (request, reader)
@@ -1223,5 +1237,75 @@ fn a_mailbox_subscribe_does_the_same_work_for_every_id_and_every_proof() {
         let (verdict, work) = counted(|| auth.verify(subscribe, &nonce));
         assert!(verdict.is_none(), "{name}");
         assert_eq!(work, reference, "mailbox subscribe: {name}");
+    }
+}
+
+/// The work of a `ProveAccess` over an open challenge, whatever its answer: one
+/// signature check, and nothing that depends on the account.
+const PROVE_ACCESS_WORK: WorkCounts = WorkCounts {
+    classical_signature_checks: 1,
+    post_quantum_signature_checks: 0,
+    canonical_key_checks: 1,
+    hashed_bytes: 0,
+};
+
+/// The answer to a proof of `account` by `device` on a connection in `network`, with
+/// one bit of the signature changed when it is `spoiled`.
+fn proof_of_an_account(
+    node: &IntroNode,
+    network: &str,
+    (account, device): (&Account, &Device),
+    spoiled: bool,
+) -> (DirectoryResponse, WorkCounts) {
+    let proofs = node.mailbox.account_proofs().unwrap();
+    let client = common::test_keypair().public().to_peer_id();
+    let nonce = proofs
+        .challenge(&account.account_id_bytes(), &common::asker(&client))
+        .unwrap();
+    let network = NetworkId::new(network.as_bytes().to_vec()).unwrap();
+    let connection = AccessConnection {
+        network_id: &network,
+        node_peer_id: &node.peer.to_bytes(),
+        client_peer_id: &client.to_bytes(),
+    };
+    let mut proof = account.access_proof(device, &connection, &nonce);
+    proof.signature[0] ^= u8::from(spoiled);
+    let networks = node.networks.as_ref().unwrap();
+    counted(|| {
+        let device = proofs.check(&network, &client, &proof);
+        networks.proof_answer(Some(&network), &proof, device.as_ref())
+    })
+}
+
+#[test]
+fn a_proof_of_an_account_does_the_same_work_whatever_the_node_knows() {
+    let (alice, bob, device) = (Account::alice(), Account::bob(), Device::new(1));
+    let mut node = client_networks::support::node();
+    client_networks::support::fill_account(&node, ONE, &alice, &device);
+    node.networks = None;
+    let node = node.with_networks();
+    let nothing = DirectoryResponse::ProveAccess {
+        networks: Vec::new(),
+        incomplete: false,
+    };
+    for (name, network, who, spoiled) in [
+        ("a failed proof of a member", ONE, (&alice, &device), true),
+        ("a failed proof of nobody", ONE, (&bob, &device), true),
+        ("an unknown account", ONE, (&bob, &device), false),
+        ("a key of nobody", ONE, (&alice, &Device::new(1)), false),
+        ("a network he is not in", TWO, (&alice, &device), false),
+        (
+            "a network that is not there",
+            ABSENT,
+            (&alice, &device),
+            false,
+        ),
+    ] {
+        let (answer, work) = proof_of_an_account(&node, network, who, spoiled);
+        assert_eq!(
+            (answer, work),
+            (nothing.clone(), PROVE_ACCESS_WORK),
+            "{name}"
+        );
     }
 }

@@ -51,6 +51,7 @@ type Confirmed = ConfirmedOffer<<Libp2pConnector as LinkingConnector>::Node>;
 /// `approve-link`: sends this account to the new device whose code standard
 /// input carries, behind the check code, the password and the account number,
 /// and lists it. `profile` is open; `stdin` holds what follows its password.
+/// A private network is refused before anything of `stdin` is read.
 ///
 /// # Errors
 /// [`CommandError::Linking`] for every way the linking ends without a link,
@@ -60,6 +61,9 @@ pub fn approve_link(
     profile: &Profile,
     stdin: UnbufferedStdin,
 ) -> Result<(), CommandError> {
+    if !network(&args.network.0)?.is_public() {
+        return Err(LinkingFailure::NetworkNotPublic.into());
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;

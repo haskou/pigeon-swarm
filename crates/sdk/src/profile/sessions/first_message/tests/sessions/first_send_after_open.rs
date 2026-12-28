@@ -12,8 +12,10 @@
 //! - the set of fetched devices lives in memory: a second open asks again;
 //! - the exposure that stays, bounded (ADR 0014 section 2.9): a stale node, and a
 //!   list that a recovery signed over a stale node;
-//! - what the first send records as fetched (`mint_paths.rs`) and who a received
-//!   message is from after an open (`receive_standing.rs`).
+//! - what the first send records as fetched (`mint_paths.rs`), who a received
+//!   message is from after an open (`receive_standing.rs`), the fetch that names
+//!   it (`receive_fetch.rs`) and the wait while no node answers that fetch
+//!   (`receive_hold.rs`).
 
 use std::{fs, path::PathBuf};
 
@@ -27,12 +29,14 @@ use super::{
     revoked_support::{key_of, learn, revoking_list, rows_of_key},
     *,
 };
+use crate::mailbox_vault::MailboxVault;
 use crate::profile::sessions::first_message::tests::sessions::is_device_not_active;
 use crate::scripted::ScriptedNode;
 use crate::scripted::device_list_fetches;
 
 mod mint_paths;
 mod receive_fetch;
+mod receive_hold;
 mod receive_standing;
 mod stale_node_send;
 
@@ -76,6 +80,18 @@ impl Party {
             &seed,
         )
         .unwrap();
+        // The next run opened its inbox at the test node before it sends a grant, when
+        // the profile holds a mailbox.
+        let public = pigeon_proto::identity_records::NetworkId::new(b"public".to_vec()).unwrap();
+        let has_mailbox = MailboxVault::load(
+            &profile,
+            &crate::identifiers::NetworkId::from_proto(public.clone()),
+        )
+        .unwrap()
+        .is_some();
+        if has_mailbox {
+            crate::profile::test_mailboxes::register_at_the_test_node(&profile, &public);
+        }
         Self {
             directory,
             seed,

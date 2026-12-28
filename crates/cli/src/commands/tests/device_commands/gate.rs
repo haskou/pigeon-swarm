@@ -13,7 +13,7 @@ use pigeon_sdk::ProfileError;
 
 use crate::{
     commands::{CommandError, revoke_device::wrong_password},
-    profile::{RESTORE_TEXT, RETRY_TEXT, key_store_text},
+    profile::{ANOTHER_BUILD_TEXT, RESTORE_TEXT, RETRY_TEXT, key_store_text},
 };
 
 fn key_store(error: FactorError) -> ProfileError {
@@ -30,6 +30,10 @@ fn a_key_store_that_cannot_answer_at_the_gate_is_never_a_wrong_password() {
         (
             FactorError::Temporary(TemporaryReason::StoreLocked),
             RETRY_TEXT,
+        ),
+        (
+            FactorError::Temporary(TemporaryReason::PermissionDenied),
+            ANOTHER_BUILD_TEXT,
         ),
         (
             FactorError::KeyLost(KeyLossReason::KeyMissing),

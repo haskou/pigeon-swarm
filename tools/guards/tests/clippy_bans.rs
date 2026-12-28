@@ -68,6 +68,11 @@
 //!   (with the stub `deps/rustix`), `store-file-bans` and `sqlcipher-file-bans` (with the stub
 //!   `deps/rusqlite`). The rows and `<member>-planted.txt` must be the same set both ways, and each
 //!   row is reported exactly once.
+//! - `every_client_log_sink_row_fires_exactly_once_on_its_planted_use`: the `log sink bans` block of the
+//!   member configuration of `apps/client`, read verbatim between its marker lines, each entry an own method
+//!   entry, against the fixture member `client-log-sinks` (the real `tracing`, `tracing-subscriber`,
+//!   `tracing-log` and `log`). The rows and `client-log-sinks-planted.txt` must be the same set both ways,
+//!   and each row is reported exactly once.
 //! - `every_member_holds_the_attempt_bans_right_after_the_file_bans` and
 //!   `a_misplaced_or_diverging_attempt_block_is_refused`: the block of attempt bans opens on the line right
 //!   after the file bans block in the seven member files that hold both, is

@@ -25,8 +25,9 @@ const FALLBACK_POLL: Duration = Duration::from_secs(30);
 /// shorter than two fallback polls, so that a poll could not read the message in time.
 const RECEIVE_TIMEOUT_SECS: u64 = 58;
 
-/// The longest the whole test may take before it is called hung.
-const DEADLINE: Duration = Duration::from_secs(150);
+/// The longest the two commands may take before the test is called hung: well before the test
+/// runner would kill it, so that its nodes still stop and remove their files.
+const DEADLINE: Duration = Duration::from_secs(90);
 
 /// The pause between the card of the receiver and the send: past the first fallback poll, where
 /// the stream is up and nothing polls any more.
@@ -85,7 +86,7 @@ fn receive_reads_a_message_sent_after_the_stream_is_up_at_its_notice_before_the_
     };
     let expected = read_input(MESSAGE, false).unwrap();
     let profile = reopen(&inbox_owner.first_profile, PASSWORD.as_bytes());
-    let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
+    let mut notices = NoticeReporter::new(profile.own_device_events().unwrap().unwrap());
 
     let (received, sent) = block_on(async {
         tokio::time::timeout(DEADLINE, async {

@@ -24,6 +24,7 @@ use super::classify::BusFailure;
 use super::locator::StoreTag;
 use super::store_mark;
 use crate::keystore::FactorSourceError;
+use crate::keystore::t1_verdicts::{self, MarkRead, WindowFailure, presence_of_a_mark};
 
 #[cfg(test)]
 mod tests;
@@ -47,18 +48,24 @@ impl MarkReply {
         locked.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
         Self { unlocked, locked }
     }
+}
 
-    /// Whether the mark is here: `true` when unlocked, `false` when in neither list.
-    ///
-    /// # Errors
-    ///
-    /// `Temporary(StoreLocked)` when the mark is only in the locked list.
-    pub(super) fn presence(&self) -> Result<bool, BusFailure> {
-        store_mark::presence_of_a_mark(self.unlocked.len(), self.locked.len())
+impl MarkRead for MarkReply {
+    /// Whether the mark is here: `true` when unlocked, `false` when in neither list;
+    /// `Temporary(StoreLocked)` when it is only in the locked list.
+    fn presence(&self) -> Result<bool, FactorSourceError> {
+        presence_of_a_mark(self.unlocked.len(), self.locked.len())
     }
 }
 
-/// The verdict on the two mark reads of one operation.
+impl WindowFailure for BusFailure {
+    fn is_key_loss(&self) -> bool {
+        matches!(self, Self::Answered(FactorSourceError::KeyLost(_)))
+    }
+}
+
+/// The verdict on the two mark reads of one operation
+/// ([`t1_verdicts::verdict_of_the_window`]), as a bus failure.
 ///
 /// # Errors
 ///
@@ -69,23 +76,13 @@ pub(super) fn verdict_of_the_window(
     opening: &MarkReply,
     closing: &MarkReply,
 ) -> Result<(), BusFailure> {
-    opening.presence()?;
-    closing.presence()?;
-    if opening == closing {
-        Ok(())
-    } else {
-        Err(BusFailure::UNCLASSIFIED)
-    }
+    t1_verdicts::verdict_of_the_window(opening, closing).map_err(BusFailure::Answered)
 }
 
-/// Whether `answer` takes the closing mark read: a returned value or removal and a
-/// key loss do, since they return or retire something; every other failure already
-/// keeps the record and writes nothing.
-pub(super) const fn takes_the_closing_read<Answer>(answer: &Result<Answer, BusFailure>) -> bool {
-    matches!(
-        answer,
-        Ok(_) | Err(BusFailure::Answered(FactorSourceError::KeyLost(_)))
-    )
+/// Whether `answer` takes the closing mark read
+/// ([`t1_verdicts::takes_the_closing_read`]).
+pub(super) fn takes_the_closing_read<Answer>(answer: &Result<Answer, BusFailure>) -> bool {
+    t1_verdicts::takes_the_closing_read(answer)
 }
 
 /// Runs `body` inside the mark window of `tag` on `bus`: the opening read, `body`
@@ -95,7 +92,7 @@ pub(super) const fn takes_the_closing_read<Answer>(answer: &Result<Answer, BusFa
 ///
 /// # Errors
 ///
-/// The failure of either read, of [`MarkReply::presence`] at the opening, of
+/// The failure of either read, of the presence of the mark at the opening, of
 /// `body`, or of [`verdict_of_the_window`].
 pub(super) async fn within_the_mark_window<Answer, Body, Pending>(
     bus: &Bus,
@@ -107,7 +104,7 @@ where
     Pending: Future<Output = Result<Answer, BusFailure>>,
 {
     let opening = store_mark::search_the_mark_of(bus, tag).await?;
-    let prepared_here = opening.presence()?;
+    let prepared_here = opening.presence().map_err(BusFailure::Answered)?;
     let answer = body(prepared_here).await;
     if !takes_the_closing_read(&answer) {
         return answer;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The resend of the durable outbox on a messenger over real profiles (ADR 0021 section
-//! 2.6.2): an intro copy no node took stays queued, shows once in the history, goes only to the
-//! custodian it was sealed for, waits between two failed tries, and is sent once. The node is the
+//! 2.6.2): an intro copy no node took stays queued, shows once in the history, waits between two
+//! failed tries, and is sent once. The node is the
 //! mesh double; the keys, sessions and records are real.
 
 use std::{
@@ -27,14 +27,14 @@ use crate::{
 };
 
 /// A clock a test moves forward: the wait of an address is read from it.
-struct StepClock(Mutex<SystemTime>);
+pub(super) struct StepClock(Mutex<SystemTime>);
 
 impl StepClock {
-    fn new() -> Arc<Self> {
+    pub(super) fn new() -> Arc<Self> {
         Arc::new(Self(Mutex::new(TestClock.now())))
     }
 
-    fn pass(&self, time: Duration) {
+    pub(super) fn pass(&self, time: Duration) {
         *self.0.lock().unwrap() += time;
     }
 }
@@ -105,7 +105,7 @@ async fn a_message_every_device_refused_at_first_is_queued_and_shows_once_in_the
         "{sent:?}"
     );
     assert_eq!(sent.copies().len(), 1);
-    assert!(!sent.delivered_to_all());
+    assert!(!sent.taken_for_every_device());
     assert_eq!(
         texts_of(&alice, &bob),
         [("to bob".to_owned(), Direction::Sent)],
@@ -179,43 +179,6 @@ async fn a_queued_intro_copy_is_sent_by_the_resend_once_and_ends_as_sent() {
 }
 
 #[tokio::test]
-async fn an_intro_copy_goes_only_to_the_custodian_it_was_sealed_for() {
-    let clock = StepClock::new();
-    let (alice, bob, node) = scene(true).await;
-    let mesh = node.mesh.clone();
-    let messenger = Messenger::new(node, &alice.profile, clock.clone()).unwrap();
-    let network = SdkNetworkId::from_proto(public());
-    let mut inbox = messenger
-        .publish_inbox(&network, &NodeRoles::choose(&[node_address(1)]).unwrap())
-        .await
-        .unwrap();
-    let sent = messenger
-        .send(&mut inbox, &card_at(&bob, 1), &network, b"to bob")
-        .await
-        .unwrap();
-    assert!(matches!(sent.devices(), [(_, Delivery::Queued)]));
-    let account = SdkAccountId::from_crypto(bob.account_id());
-
-    // The card now names another node only: the copy was sealed with the bundle of node 1.
-    let elsewhere = messenger
-        .resend_queued(&mut inbox, &account, &card_at(&bob, 2), &network)
-        .await
-        .unwrap();
-
-    assert_eq!((elsewhere.sent(), elsewhere.still_queued()), (0, 1));
-    assert!(
-        !mesh.intro_addresses().contains(&node_address(2)),
-        "no intro went to a node the copy was not sealed for"
-    );
-    clock.pass(Duration::from_hours(1));
-    let custodian = messenger
-        .resend_queued(&mut inbox, &account, &card_at(&bob, 1), &network)
-        .await
-        .unwrap();
-    assert_eq!(custodian.sent(), 1, "the custodian takes it");
-}
-
-#[tokio::test]
 async fn an_address_that_failed_waits_and_is_tried_again_after_its_backoff() {
     let clock = StepClock::new();
     let (alice, bob, node) = scene(true).await;
@@ -274,6 +237,7 @@ async fn a_copy_older_than_the_age_limit_ends_as_failed_and_is_never_sent() {
     let account = SdkAccountId::from_crypto(bob.account_id());
     // A copy queued eight days ago, past the age limit of seven.
     let stale = QueueCopy::fresh(CopyRoute::Intro {
+        network: b"public".to_vec(),
         custodian: fixed_peer_id(1).to_bytes(),
     });
     let queued_at = alice.profile.outbox_now().unwrap() - 8 * 24 * 3600;

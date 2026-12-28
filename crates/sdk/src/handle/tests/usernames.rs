@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use pigeon_core::full_handle::FullHandle;
 use pigeon_core::handle_publication::{
     HandleStep, IndexKeys, PublicationRefusal, PublicationState, sign_step,
 };
@@ -25,19 +26,26 @@ use pigeon_proto::{
 };
 
 use super::{
-    fixture::{Home, PASSWORD, network, roles, runtime, start_with, within},
+    fixture::{Home, PASSWORD, network, roles, runtime, start, start_with, within},
     link_scene::{Device, LinkScene},
     net::{Net, Script},
 };
 use crate::{
-    Profile,
+    Messenger, Profile,
+    closing::Closing,
     error::SdkError,
-    handle::{Handle, HandleError, HandleLimits, UsernameStatus},
+    handle::{
+        Handle, HandleError, HandleLimits, UsernameStatus, local_read::Reader,
+        shared::SharedConnector,
+    },
     identifiers::AccountId,
     new_device_draft::ProfileEnvironment,
-    profile::username::{
-        AccountHandle, HandleLookup, KeyOutcome, LookedUp, UsernameConfig, UsernameError,
-        UsernameOutcome,
+    profile::{
+        test_mailboxes::damage_the_stored_seed,
+        username::{
+            AccountHandle, HandleLookup, KeyOutcome, LookedUp, UsernameConfig, UsernameError,
+            UsernameOutcome,
+        },
     },
     test_profile_net::Peer,
 };
@@ -85,7 +93,7 @@ fn plant_entry(script: &Script, peer: &Peer, text: &str) {
         name: name(text),
         keys: BOTH,
     };
-    let record = sign_step(
+    let records = sign_step(
         &peer.account,
         &step,
         network(b"public").as_proto(),
@@ -94,10 +102,13 @@ fn plant_entry(script: &Script, peer: &Peer, text: &str) {
     )
     .unwrap();
     let (full, by_name) = keys_of(text, &peer.account_id());
-    script
-        .names
-        .plant(HandleIndexKind::FullHandle, full, record.clone());
-    script.names.plant(HandleIndexKind::Name, by_name, record);
+    let keys = [
+        (HandleIndexKind::FullHandle, full),
+        (HandleIndexKind::Name, by_name),
+    ];
+    for ((index, key), record) in keys.into_iter().zip(records) {
+        script.names.plant(index, key, record);
+    }
 }
 
 pub(super) fn bob() -> Peer {
@@ -218,8 +229,8 @@ async fn a_name_that_breaks_a_rule_is_refused_at_the_call_with_no_dial() {
 }
 
 /// A refusal of a node comes back typed through the queue (the table of the six answers is
-/// `profile/username/tests/outcomes.rs`), and the error carries neither the account nor the name
-/// nor a key.
+/// `profile/username/tests/outcomes.rs`). The error carries no key and no account, and its
+/// `Display` and `Debug` texts show no username; the program reads the username from the field.
 #[tokio::test]
 async fn a_refusing_node_comes_back_typed_and_the_error_carries_no_key_or_account_bytes() {
     Box::pin(within(async {
@@ -243,7 +254,7 @@ async fn a_refusing_node_comes_back_typed_and_the_error_carries_no_key_or_accoun
         else {
             panic!("{published:?}");
         };
-        let HandleError::Username(UsernameError::NodeRefused { held, refused }) = &error else {
+        let HandleError::Username(UsernameError::NodeRefused { held, refused, .. }) = &error else {
             unreachable!("matched above");
         };
         assert_eq!(*held, IndexKeys::NONE);
@@ -343,9 +354,13 @@ async fn a_found_entry_becomes_a_contact_with_the_safety_number_of_its_account()
         let bob = bob();
         let entry = found_bob(&scene, &bob).await;
 
-        let added = within(scene.handle.add_contact_from_entry(&entry, &roles()))
-            .await
-            .unwrap();
+        let added = within(scene.handle.add_contact_from_entry(
+            &crate::NetworkId::public(),
+            &entry,
+            &roles(),
+        ))
+        .await
+        .unwrap();
 
         let id = AccountId::from_crypto(bob.account_id());
         assert_eq!(added.account_id(), id);
@@ -409,6 +424,86 @@ async fn the_status_reads_the_store_and_asks_no_node() {
         let requests = scene.script.names.requests();
         status(&scene).await;
         assert_eq!(scene.script.names.requests(), requests);
+    }))
+    .await;
+}
+
+/// The status gives the full username of the account while the name is published, and none once
+/// it is withdrawn (the case table is in the tests of `UsernameStatus`).
+#[tokio::test]
+async fn the_status_gives_the_full_username_of_the_account_while_the_name_is_published() {
+    Box::pin(within(async {
+        let scene = scene().await;
+        let suffix = HandleSuffix::of(&own_id(&scene));
+        publish(&scene, "alice", PublicationState::FullHandleOnly)
+            .await
+            .unwrap();
+
+        let held = status(&scene).await.unwrap();
+
+        let full = held
+            .full_username
+            .expect("a published name finds the account");
+        let typed = FullHandle::parse(&full.to_string()).unwrap();
+        assert_eq!(typed.name().as_str(), "alice");
+        assert_eq!(
+            typed.suffix(),
+            &suffix,
+            "the text reads back to the own suffix"
+        );
+
+        publish(&scene, "alice", PublicationState::NotPublished)
+            .await
+            .unwrap();
+        let withdrawn = status(&scene).await.unwrap();
+
+        assert_eq!(withdrawn.name.as_str(), "alice");
+        assert_eq!(
+            withdrawn.full_username, None,
+            "a withdrawn name finds nobody"
+        );
+    }))
+    .await;
+}
+
+/// A status read opens no seed: with the sealed seed of the profile damaged after the messenger
+/// opened it, the read still gives the name and the full username of the own account. The control
+/// is that the profile cannot open the seed any more.
+#[tokio::test]
+async fn the_status_is_read_when_the_sealed_seed_does_not_open() {
+    Box::pin(within(async {
+        let (home, script) = (Home::new(), Script::new());
+        script.serve_names();
+        let handle = start(&home, &script).await;
+        handle
+            .publish_username(
+                &network(b"public"),
+                &roles(),
+                "alice",
+                PublicationState::FullHandleOnly,
+            )
+            .await
+            .unwrap();
+        handle.close().await.unwrap();
+        let profile = home.reopened().await;
+        let connector = SharedConnector::new(Net(Arc::clone(&script)), Closing::never());
+        let messenger = Messenger::new(connector.clone(), &profile, Arc::new(SystemClock)).unwrap();
+        let usernames = UsernameConfig::standard().unwrap();
+        let reader = Reader::new(&messenger, &profile, &usernames, 0);
+
+        damage_the_stored_seed(&profile);
+        let status = reader
+            .username_status(&network(b"public"))
+            .unwrap()
+            .expect("a name is published");
+
+        assert!(
+            profile.device_account().is_err(),
+            "control: the seed does not open"
+        );
+        assert_eq!(status.name.as_str(), "alice");
+        let full = status.full_username.expect("a published name is findable");
+        assert_eq!(full.suffix(), &HandleSuffix::of(profile.account_id()));
     }))
     .await;
 }
@@ -587,6 +682,79 @@ async fn a_rename_of_a_withdrawn_name_is_refused_for_want_of_a_published_name() 
     .await;
 }
 
+/// The keys may still be held, but the person wants no name published, so there is no choice that a
+/// rename could keep.
+#[tokio::test]
+async fn a_rename_of_a_name_being_withdrawn_is_refused_for_want_of_a_published_name() {
+    Box::pin(within(async {
+        let scene = scene().await;
+        let (public, roles) = (network(b"public"), roles());
+        publish(&scene, "alice", PublicationState::FindableByName)
+            .await
+            .unwrap();
+        scene.script.refuse_directory();
+        let lost = within(scene.handle.withdraw_username(&public, &roles)).await;
+        assert!(lost.is_err(), "{lost:?}");
+        scene.script.serve_names();
+        let sent = scene.script.names.requests();
+
+        let renamed = within(scene.handle.rename_username(&public, &roles, "bobby")).await;
+
+        assert!(
+            matches!(renamed, Err(HandleError::NoUsername)),
+            "{renamed:?}"
+        );
+        assert_eq!(scene.script.names.requests(), sent, "nothing was sent");
+        assert!(status(&scene).await.unwrap().send_pending);
+    }))
+    .await;
+}
+
+/// The person takes the name back while the node cannot be reached: the withdrawal is signed and
+/// kept before the dial, so the next daily call sends it and no entry.
+#[tokio::test]
+async fn a_withdrawal_whose_dial_fails_is_kept_and_the_next_renewal_sends_it() {
+    Box::pin(within(async {
+        let scene = scene().await;
+        let own = own_id(&scene);
+        let (public, roles) = (network(b"public"), roles());
+        publish(&scene, "alice", PublicationState::FindableByName)
+            .await
+            .unwrap();
+        scene.script.refuse_directory();
+
+        let withdrawn = within(scene.handle.withdraw_username(&public, &roles)).await;
+
+        assert!(
+            matches!(withdrawn, Err(HandleError::Sdk(SdkError::Transport(_)))),
+            "{withdrawn:?}"
+        );
+        let waiting = status(&scene).await.unwrap();
+        assert_eq!(waiting.state, PublicationState::FindableByName);
+        assert!(waiting.send_pending, "the withdrawal is kept");
+        assert_eq!(waiting.renewal_due_at, None);
+
+        scene.script.serve_names();
+        let sent = within(scene.handle.renew_username_if_due(&public, &roles))
+            .await
+            .unwrap();
+
+        let UsernameOutcome::Published { results } = sent else {
+            panic!("the kept withdrawal was not sent: {sent:?}");
+        };
+        assert_eq!(kind_of(&results), [IndexKind::FullHandle, IndexKind::Name]);
+        assert_eq!(
+            status(&scene).await.unwrap().state,
+            PublicationState::NotPublished
+        );
+        let HandleLookup::Accounts(found) = find(&scene, "alice", &own).await else {
+            panic!("the key still names the account");
+        };
+        assert!(matches!(found.as_slice(), [LookedUp::Withdrawn(_)]));
+    }))
+    .await;
+}
+
 /// A handle over `home` whose profile reads `clock` as the wall clock, so a test moves the days.
 async fn start_on(clock: &ManualClock, home: &Home, script: &Arc<Script>) -> Handle {
     let (path, wall_clock) = (home.path(), clock.wall_clock());
@@ -679,6 +847,24 @@ async fn a_removed_device_renews_nothing_and_dials_no_node() {
         assert!(
             matches!(renewed, Err(HandleError::Sdk(SdkError::OwnDeviceRemoved))),
             "{renewed:?}"
+        );
+        assert_eq!(Script::count(&scene.script.directory_connects), 0);
+    }))
+    .await;
+}
+
+/// The answer of a node to a command that the removal stopped is unknown, so the store alone would
+/// say less than the truth.
+#[tokio::test]
+async fn the_status_of_a_username_on_a_removed_device_says_that_it_was_removed() {
+    Box::pin(within(async {
+        let scene = LinkScene::of(Device::Removed, std::time::Duration::ZERO).await;
+
+        let status = within(scene.handle.username_status(&network(b"public"))).await;
+
+        assert!(
+            matches!(status, Err(HandleError::Sdk(SdkError::OwnDeviceRemoved))),
+            "{status:?}"
         );
         assert_eq!(Script::count(&scene.script.directory_connects), 0);
     }))

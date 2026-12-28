@@ -140,15 +140,17 @@ impl Existing {
         profile.send_linking(offer, authorization).await
     }
 
-    /// A mailbox of this device in the network `public`, made now and registered
-    /// at the node at `address`. The profile holds its grant, so every later
-    /// provisioning carries it.
+    /// A mailbox of this device in the network `public`, made now, registered at
+    /// the node at `address` and recorded as registered there (the node its grant
+    /// names). The profile holds its grant, so every later provisioning carries
+    /// it.
     pub async fn registered_mailbox(&self, address: &str) -> OwnMailbox {
         let profile = self.profile().await;
         let mailbox = profile
             .create_mailbox_for_test(&network(), &SystemClock)
             .unwrap();
         register_at(&profile, &mailbox, address).await;
+        profile.mark_registered_for_test(&mailbox, address).unwrap();
         mailbox
     }
 
@@ -167,11 +169,15 @@ impl Existing {
 
     /// The `DeviceList` the node at `address` serves for the account, as bytes.
     pub async fn served_list_at(&self, address: &str) -> Vec<u8> {
-        let served =
-            DirectoryClient::new(super::connector().connect_directory(address).await.unwrap())
-                .fetch_device_list(*self.account_id().as_bytes())
+        let served = DirectoryClient::new(
+            super::connector()
+                .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
                 .await
-                .unwrap();
+                .unwrap(),
+        )
+        .fetch_device_list(*self.account_id().as_bytes())
+        .await
+        .unwrap();
         list_bytes(served)
     }
 

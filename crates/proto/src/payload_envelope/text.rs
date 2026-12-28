@@ -16,11 +16,12 @@ use super::{MAX_TEXT_BODY_BYTES, PayloadEnvelopeError};
 pub const TEXT_BODY_VERSION: u8 = 0x01;
 
 /// Bytes of the text version at the start of a text body.
-const TEXT_VERSION_BYTES: usize = 1;
+pub(super) const TEXT_VERSION_BYTES: usize = 1;
 
-/// The most bytes of the text itself: [`MAX_TEXT_BODY_BYTES`] minus the text
-/// version byte, 257 991 (ADR 0012 row V21, ADR 0028 section 2.9).
-pub const MAX_TEXT_BYTES: usize = MAX_TEXT_BODY_BYTES - TEXT_VERSION_BYTES;
+/// The most bytes of the text of a message, for the sender and for the reader (ADR 0012 row V21,
+/// ADR 0021 section 2.5.3). One number for every kind of send, so a text that the app takes can
+/// always be sent; `pigeon-core` and `pigeon-store` hold it to the rooms they know at compile time.
+pub const MAX_TEXT_BYTES: usize = 60_000;
 
 /// Why a text is not one valid text. Carries no byte of the text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

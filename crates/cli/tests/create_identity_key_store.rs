@@ -40,7 +40,7 @@ const NODE_ADDRESS: &str =
 /// prints for a key store that cannot serve now.
 const RETRY_TEXT: &str = "The key store is not available right now";
 /// The T2 banner (ADR 0008 section 2.3, rule 6).
-const T2_BANNER: &str = "No hardware or system key store";
+const T2_BANNER: &str = "No hardware or system key store protects this account";
 /// The numbered groups of a seed (`create::write_groups`): sixteen of four
 /// characters, a dash and the check letter, each with its number.
 const SEED_WORDS: usize = 32;

@@ -36,7 +36,8 @@ fn a_big_set_is_deleted_in_chunks_of_the_chunk_size() {
             deleted: usize::from(many),
             marks_deleted: 0,
             chunks: 3,
-            largest_chunk: SWEEP_CHUNK
+            largest_chunk: SWEEP_CHUNK,
+            stopped: false,
         }
     );
     assert_eq!(seen(&profile.database, &account_b(), 0), None);

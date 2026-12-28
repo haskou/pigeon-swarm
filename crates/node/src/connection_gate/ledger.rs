@@ -54,6 +54,40 @@ pub struct GateLimits {
     pub prefixes: PrefixLengths,
 }
 
+impl GateLimits {
+    /// These limits for an instance that holds at most `incoming` established
+    /// incoming connections: no share of a source or a peer is above that total,
+    /// the share of an IPv6 `/32` falls with it, so one `/32` holds no larger part
+    /// of a smaller total, and the reserve stays below the share of a prefix.
+    #[must_use]
+    pub fn within(self, incoming: u32) -> Self {
+        let per_prefix = self.max_incoming_per_prefix.min(incoming);
+        let per_ipv6_48 = self.max_incoming_per_ipv6_48.min(incoming);
+        let per_ipv6_32 = self
+            .part_of(incoming, self.max_incoming_per_ipv6_32)
+            .max(per_ipv6_48);
+        Self {
+            max_established_incoming: incoming,
+            max_established_per_peer: self.max_established_per_peer.min(incoming),
+            max_incoming_per_prefix: per_prefix,
+            max_pending_per_prefix: self.max_pending_per_prefix.min(incoming),
+            max_pending_per_ipv6_48: self.max_pending_per_ipv6_48.min(incoming),
+            max_incoming_per_ipv6_48: per_ipv6_48,
+            max_pending_per_ipv6_32: self.max_pending_per_ipv6_32.min(per_ipv6_32),
+            max_incoming_per_ipv6_32: per_ipv6_32,
+            peer_reserved_slots: self.peer_reserved_slots.min(per_prefix.saturating_sub(1)),
+            ..self
+        }
+    }
+
+    /// The part of `share` that `incoming` is of the total, rounded down.
+    fn part_of(self, incoming: u32, share: u32) -> u32 {
+        let part = u64::from(share) * u64::from(incoming)
+            / u64::from(self.max_established_incoming.max(1));
+        u32::try_from(part).unwrap_or(u32::MAX).min(incoming)
+    }
+}
+
 /// Why one more connection was refused. The refusal names a rule, never an
 /// address or a peer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -328,6 +362,58 @@ mod tests {
             Err(_) => panic!("valid prefix lengths"),
         },
     };
+
+    #[test]
+    fn limits_within_a_smaller_total_have_no_share_above_it() {
+        let node = GateLimits {
+            max_pending_incoming: 128,
+            max_established_incoming: 118,
+            max_established_per_peer: 8,
+            max_incoming_per_prefix: 16,
+            max_pending_per_prefix: 9,
+            max_pending_per_ipv6_48: 10,
+            max_incoming_per_ipv6_48: 17,
+            max_pending_per_ipv6_32: 32,
+            max_incoming_per_ipv6_32: 64,
+            peer_reserved_slots: 15,
+            ..LIMITS
+        };
+        assert_eq!(node.within(118), node);
+        let small = GateLimits {
+            max_established_incoming: 6,
+            max_established_per_peer: 6,
+            max_incoming_per_prefix: 6,
+            max_pending_per_prefix: 6,
+            max_pending_per_ipv6_48: 6,
+            max_incoming_per_ipv6_48: 6,
+            max_pending_per_ipv6_32: 6,
+            max_incoming_per_ipv6_32: 6,
+            // Below the share of a prefix; the handshake pool stays as it is.
+            peer_reserved_slots: 5,
+            ..node
+        };
+        assert_eq!(node.within(6), small);
+        assert_eq!(node.within(0).peer_reserved_slots, 0);
+        // The combined and the handshake share of an IPv6 `/32`: 64 of 118 is 55
+        // of 102, 37 of 70 and 27 of 50, and never below the 17 of a `/48`.
+        let of_ipv6_32 = |incoming| {
+            let limits = node.within(incoming);
+            (
+                limits.max_incoming_per_ipv6_32,
+                limits.max_pending_per_ipv6_32,
+            )
+        };
+        assert_eq!(of_ipv6_32(102), (55, 32));
+        assert_eq!(of_ipv6_32(70), (37, 32));
+        assert_eq!(of_ipv6_32(50), (27, 27));
+        assert_eq!(of_ipv6_32(20), (17, 17));
+        let largest = GateLimits {
+            max_established_incoming: u32::MAX,
+            max_incoming_per_ipv6_32: u32::MAX,
+            ..node
+        };
+        assert_eq!(largest.within(u32::MAX), largest);
+    }
 
     fn id(n: usize) -> ConnectionId {
         ConnectionId::new_unchecked(n)

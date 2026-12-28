@@ -180,6 +180,17 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .any(|(start, window)| haystack[start] == first && window == needle)
 }
 
+/// Whether the scan takes a copy of one of the two secrets for a copy of the
+/// other: in a form it searches, the spelling of one holds the spelling of the
+/// other. A list form has no closing bracket, so a last byte `7` is found in a
+/// last byte `71`.
+pub fn is_mistaken_for(one: &[u8], other: &[u8]) -> bool {
+    Form::ALL.into_iter().any(|form| {
+        let (one, other) = (spell(one, form), spell(other, form));
+        contains(&one, &other) || contains(&other, &one)
+    })
+}
+
 /// Searches every place for every spelling of every secret, after `plants` were
 /// written into their places. A planted copy is the first value of its secret in
 /// the spelling it names.
@@ -252,6 +263,39 @@ mod tests {
         for (form, bytes) in expected {
             assert_eq!(spell(secret, form).as_slice(), bytes, "{form:?}");
         }
+    }
+
+    /// A secret of 32 bytes that ends with `last`.
+    fn ending_with(last: u8) -> Vec<u8> {
+        let mut secret: Vec<u8> = (100..132).collect();
+        secret[31] = last;
+        secret
+    }
+
+    #[test]
+    fn two_secrets_are_mistaken_when_one_spelling_holds_the_other() {
+        let pairs = [
+            ("decimal 7 and 71", 7, 71, Form::DebugDecimalList),
+            ("hexadecimal 4 and 44", 0x04, 0x44, Form::DebugHexList),
+        ];
+        for (name, short, long, only_form) in pairs {
+            let (short, long) = (ending_with(short), ending_with(long));
+            let holding: Vec<Form> = Form::ALL
+                .into_iter()
+                .filter(|form| contains(&spell(&long, *form), &spell(&short, *form)))
+                .collect();
+            assert_eq!(holding, vec![only_form], "{name}");
+            assert!(is_mistaken_for(&short, &long), "{name}");
+            assert!(is_mistaken_for(&long, &short), "{name}, the other way");
+        }
+        let secret = ending_with(5);
+        assert!(is_mistaken_for(&secret, &secret), "one value");
+    }
+
+    #[test]
+    fn two_secrets_with_no_spelling_in_common_are_kept_apart() {
+        // 5 and 69 in decimal, 5 and 45 in hexadecimal.
+        assert!(!is_mistaken_for(&ending_with(0x05), &ending_with(0x45)));
     }
 
     #[test]

@@ -11,6 +11,7 @@ use super::*;
 use crate::mailbox_write_key::MailboxWriteKey;
 use crate::seed::Seed;
 use crate::test_support::assert_zeroize_on_drop;
+use crate::write_grant::GrantNode;
 
 /// The four padded sizes of `pigeon-core`'s padding (`PADDED_PLAINTEXT_BYTES`):
 /// the 4, 16, 64 and 256 KiB buckets minus the 4 KiB ciphertext reserve.
@@ -39,7 +40,13 @@ fn core_layout(size: usize, frame_length: u32) -> Vec<u8> {
 fn grant() -> WriteGrant {
     let key = MailboxWriteKey::generate_for_tests().expect("write key");
     let network = NetworkId::new(b"public".to_vec()).expect("network id");
-    WriteGrant::new(network, MailboxId::new([7; 32]), &key, 3)
+    WriteGrant::new(
+        network,
+        MailboxId::new([7; 32]),
+        &key,
+        3,
+        GrantNode::new(b"node-a").expect("node"),
+    )
 }
 
 #[test]

@@ -41,6 +41,7 @@ use pigeon_crypto::{
     intro_notify_proof::IntroNotifySubscribe,
     intro_read_proof::IntroReadProof,
     mailbox_proof::MailboxProofError,
+    network_access_proof::{AccessConnection, NetworkAccessProofError},
     prekeys::{PrivateOneTimePrekeys, PrivatePrekeys, PublicBundle},
     registration_id::RegistrationId,
     seed::Seed,
@@ -51,7 +52,7 @@ use pigeon_crypto::{
 };
 use pigeon_proto::{
     challenge::ChallengeNonce,
-    directory::{DeviceBundle, PrekeyBatch},
+    directory::{DeviceBundle, PrekeyBatch, ProveAccess},
     identity_records::NetworkId,
     mailbox_v1::IntroBlobNames,
 };
@@ -288,6 +289,16 @@ impl<'a> PermittedSigner<'a> {
         }
     }
 
+    /// The signer of the one proof of the account on a connection to `network`.
+    pub(super) const fn access_signer(self, network: NetworkId) -> AccessSigner<'a> {
+        AccessSigner {
+            signer: self.signer,
+            account_id: self.account_id,
+            device_id: self.device_id,
+            network,
+        }
+    }
+
     /// Refuses an account id that is not the one of this profile: the one
     /// comparison that every account id handed in by a caller goes through.
     /// Batches, seals and intro proofs sign for the own id that this signer
@@ -385,12 +396,60 @@ impl IntroSigner<'_> {
     }
 }
 
+/// The proof of the account on one connection to a private network (ADR 0039 section 2.1),
+/// signed with the device key of one profile for its account and device id. The network is fixed
+/// when the signer is made, and [`AccessSigner::sign`] takes `self`, so one signer makes one proof
+/// for one network. The input is the typed statement, never bytes to sign.
+#[must_use = "an access signer is spent by the one proof it was made for"]
+pub struct AccessSigner<'a> {
+    signer: &'a DeviceSigner,
+    account_id: AccountId,
+    device_id: DeviceId,
+    network: NetworkId,
+}
+
+impl AccessSigner<'_> {
+    /// The network that the connection opens, and that the proof names.
+    #[must_use]
+    pub const fn network(&self) -> &NetworkId {
+        &self.network
+    }
+
+    /// The account that the challenge is asked for: a public datum.
+    #[must_use]
+    pub const fn account_id(&self) -> &AccountId {
+        &self.account_id
+    }
+
+    /// The proof over the two peer ids that the handshake of the connection proved and the
+    /// `nonce` of the node.
+    ///
+    /// # Errors
+    /// [`NetworkAccessProofError::Statement`] for a peer id that is not of an Ed25519 key.
+    pub fn sign(
+        self,
+        node_peer_id: &[u8],
+        client_peer_id: &[u8],
+        nonce: &ChallengeNonce,
+    ) -> Result<ProveAccess, NetworkAccessProofError> {
+        let connection = AccessConnection {
+            network_id: &self.network,
+            node_peer_id,
+            client_peer_id,
+        };
+        self.signer
+            .state
+            .network_access_proof(&connection, &self.account_id, self.device_id, nonce)
+    }
+}
+
 /// The signer of an intro proof is held across the `await` of the one request
-/// it signs, in futures that must be `Send` (`crate::port`), so it is `Send` and
-/// `Sync`. Checked when the crate compiles, not when a test runs.
+/// it signs, and the signer of the account proof across the dial, in futures that must be `Send`
+/// (`crate::port`), so both are `Send` and `Sync`. Checked when the crate compiles, not when a test runs.
 const _: () = {
     const fn assert_send_and_sync<T: Send + Sync>() {}
     assert_send_and_sync::<IntroSigner<'static>>();
+    assert_send_and_sync::<AccessSigner<'static>>();
 };
 
 impl Profile {

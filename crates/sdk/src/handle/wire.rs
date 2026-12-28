@@ -6,11 +6,12 @@
 //! becomes `Wire` through one of two macros: `wire_public!` asserts it has `Debug`, `wire_secret!`
 //! asserts it has neither `Debug` nor `Display`. The type's own derives decide, so a class can
 //! never disagree with them. Never `Wire`: key types, `Profile`, `Messenger`, `Receiver`,
-//! `AcceptedReply`, `RotationGrantMessage`, every write grant, `LinkingOffer`, `ConfirmedOffer`,
-//! `UserAuthorization`, `PendingLinking`, `LinkedDevice`, `StepFour`, `DeviceAccount`,
+//! `AcceptedReply`, every write grant, `LinkingOffer`, `ConfirmedOffer`, `UserAuthorization`,
+//! `PendingLinking`, `LinkedDevice`, `StepFour`, `DeviceAccount`,
 //! `LinkingCode`, `PermittedSigner`, `DeviceSigner`, `IntroSigner` and `SendPermit`.
 //! `Password` (the crypto type) is never `Wire`; `GatePassword` is `wire_secret`, spent by one
-//! `LinkSend`.
+//! `LinkSend`, one `ChangePassword` or one deletion of the profile, and `NewPassword` is
+//! `wire_secret`, spent by one `ChangePassword`.
 //!
 //! The enum of the commands is written only by the `commands!` macro below, which classes every
 //! field and every answer.

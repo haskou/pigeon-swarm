@@ -14,12 +14,18 @@ use std::{
 
 use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
-    account::AccountId, clock::Clock, device_auth::DeviceAuthKey, registration_id::RegistrationId,
+    account::AccountId,
+    clock::Clock,
+    device::DeviceId,
+    device_auth::DeviceAuthKey,
+    identity_records::{RecordSigner, device_list::DeviceSet},
+    registration_id::RegistrationId,
 };
+use pigeon_store::{correspondents::plant_row_for_a_test, heard_from};
 
 use crate::profile::Profile;
-use crate::test_seed::account_id_of;
-use crate::test_seed::pq_key_of;
+use crate::test_support::seed::account_id_of;
+use crate::test_support::seed::pq_key_of;
 
 const OWNER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_c();
 const ALICE_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
@@ -67,12 +73,38 @@ impl Owner {
         let account = Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let networks = network_ids(networks).unwrap();
-        let records =
-            crate::test_signing::first_records(&account, &device_key, networks, &TestClock)
-                .unwrap();
+        let records = crate::test_support::signing::first_records(
+            &account,
+            &device_key,
+            networks,
+            &TestClock,
+        )
+        .unwrap();
         let account_id = account.account_id().unwrap();
         self.profile
             .accept_contact_crypto(&account_id, &records.identity_doc, &records.device_list)
+            .unwrap();
+        account_id
+    }
+
+    /// As [`Owner::contact_listing`], for an account of two active devices.
+    fn contact_of_two_devices(&self, seed: &[u8; 64], networks: &[Vec<u8>]) -> AccountId {
+        let account_id = self.contact_listing(seed, networks);
+        let held = self.profile.read_contact(&account_id).unwrap().unwrap();
+        let contact = held.contact;
+        let mut devices = DeviceSet::new();
+        for (device_id, key) in contact.device_list_crypto().devices().active() {
+            devices.add(device_id, key).unwrap();
+        }
+        let second = pigeon_crypto::mothers::device_auth_public_key();
+        devices.add(DeviceId::new(2).unwrap(), second).unwrap();
+        let account = Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap();
+        let (identity, identity_pq) = (account.identity().unwrap(), account.identity_pq().unwrap());
+        let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+        let list = crate::test_support::signing::device_list(&signer, 2, &devices).unwrap();
+        let document = contact.identity_doc_bytes();
+        self.profile
+            .accept_contact_crypto(&account_id, document, &list)
             .unwrap();
         account_id
     }
@@ -99,9 +131,23 @@ impl Profile {
     /// Test only: replaces the correspondent record of `peer` by a value the
     /// store never writes, as damage on disk would.
     pub(crate) fn damage_correspondent_record_for_tests(&self, peer: &AccountId) {
-        self.database
-            .put(&record_name("correspondent.v1.", peer), &[1, 0])
+        pigeon_store::correspondents::plant_row_for_a_test(&self.database, peer, &[2, 1, 0])
             .unwrap();
+    }
+
+    /// Test only: replaces the mark that `peer` wrote by a value the store never writes.
+    pub(crate) fn damage_heard_from_mark_for_tests(&self, peer: &AccountId) {
+        heard_from::plant_row_for_a_test(&self.database, peer, &[9]).unwrap();
+    }
+
+    /// Test only: stores the mark that `peer` wrote.
+    pub(crate) fn mark_heard_from_for_a_test(&self, peer: &AccountId) {
+        heard_from::plant_row_for_a_test(&self.database, peer, &[1]).unwrap();
+    }
+
+    /// Test only: whether the mark that `peer` wrote is stored.
+    pub(crate) fn heard_from_for_a_test(&self, peer: &AccountId) -> bool {
+        heard_from::contains(&self.database, peer).unwrap()
     }
 
     /// Test only: replaces the contact record of `peer` by bytes the store
@@ -113,6 +159,24 @@ impl Profile {
             b"not a contact",
         )
         .unwrap();
+    }
+
+    /// Test only: deletes the contact `peer`, which leaves its tombstone, and puts its contact
+    /// record and its correspondent record back beside it, which the store never writes.
+    pub(crate) fn hold_beside_a_tombstone_for_tests(&self, peer: &AccountId) {
+        let name = record_name("contact.v1.", peer);
+        let stored = self.database.get(&name).unwrap().unwrap();
+        self.delete_contact(peer).unwrap();
+        pigeon_store::contacts::plant_bytes_for_a_test(&self.database, &name, &stored).unwrap();
+        pigeon_store::correspondents::add_for_a_test(&self.database, peer).unwrap();
+    }
+
+    /// Test only: replaces the profile held for the contact `peer` by bytes the
+    /// store never writes.
+    pub(crate) fn damage_contact_profile_record_for_tests(&self, peer: &AccountId) {
+        self.database
+            .put(&record_name("contact.profile.v1.", peer), b"not a profile")
+            .unwrap();
     }
 }
 
@@ -134,6 +198,25 @@ fn a_contact_that_is_not_a_correspondent_is_not_carried() {
     assert_eq!(accounts, vec![*friend.as_bytes()]);
     assert!(!accounts.contains(stranger.as_bytes()));
     assert_eq!(skipped, 0, "a stranger is left out, not damaged");
+}
+
+/// How an account was accepted and whether it wrote stay on this device: the set that leaves it
+/// names the account and nothing else.
+#[test]
+fn the_provisioning_is_the_same_for_every_way() {
+    for way in 1..=4 {
+        for wrote in [false, true] {
+            let owner = Owner::new();
+            let friend = owner.contact(ALICE_SEED);
+            plant_row_for_a_test(&owner.profile.database, &friend, &[2, way]).unwrap();
+            if wrote {
+                owner.profile.mark_heard_from_for_a_test(&friend);
+            }
+            assert_eq!(owner.profile.heard_from_for_a_test(&friend), wrote);
+
+            assert_eq!(owner.carried(), (vec![*friend.as_bytes()], 0), "way {way}");
+        }
+    }
 }
 
 #[test]
@@ -249,11 +332,7 @@ fn a_malformed_trust_record_is_not_carried_and_is_counted() {
     let owner = Owner::new();
     let damaged = correspondent(&owner, ALICE_SEED);
     let sound = correspondent(&owner, BOB_SEED);
-    owner
-        .profile
-        .database
-        .put(&record_name("trust.v1.", &damaged), &[1, 1, 0, 0, 0])
-        .unwrap();
+    owner.profile.damage_trust_record_for_tests(&damaged);
 
     let (accounts, skipped) = owner.carried();
 

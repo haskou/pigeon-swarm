@@ -16,7 +16,9 @@
 //! Why random ids and the order: ADR 0014 section 2.6.3, `prekey_batch.rs`.
 
 use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
-use pigeon_proto::directory::{DirectoryEncodingError, OneTimePrekey, PrekeyBatch};
+use pigeon_proto::directory::{
+    DirectoryEncodingError, OneTimePrekey, PREKEY_BATCH_DOMAIN, PrekeyBatch,
+};
 use rand09::Rng;
 use sha2::{Digest, Sha256};
 
@@ -135,7 +137,7 @@ pub fn sign_prekey_batch(
         signature: [0; SIGNATURE_LEN],
     };
     let signature = device_key
-        .sign(&batch.signed_message(node_peer_id)?)
+        .sign(PREKEY_BATCH_DOMAIN, &batch.signed_fields(node_peer_id)?)
         .map_err(|_| DirectoryError::Internal)?;
     batch.signature = *signature.as_bytes();
     Ok(batch)
@@ -219,8 +221,8 @@ impl VerifiedPrekeyBatch {
         device: &RemoteDevice,
         before_signature: impl FnOnce() -> Result<(), R>,
     ) -> Result<SignedPrekeyBatch, R> {
-        let message = batch
-            .signed_message(node_peer_id)
+        let fields = batch
+            .signed_fields(node_peer_id)
             .map_err(DirectoryError::from)?;
         if batch.account_id != *device.account_id().as_bytes() {
             return Err(DirectoryError::WrongAccount.into());
@@ -233,7 +235,7 @@ impl VerifiedPrekeyBatch {
         before_signature()?;
         device
             .key()
-            .verify(&message, &signature)
+            .verify(PREKEY_BATCH_DOMAIN, &fields, &signature)
             .map_err(|_| DirectoryError::InvalidSignature)?;
         let encoded = batch.encode().map_err(DirectoryError::from)?;
         #[cfg(feature = "test-support")]

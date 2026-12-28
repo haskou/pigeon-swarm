@@ -13,7 +13,9 @@
 //! one encoding. The node's version floor (section 2.9) comes after the
 //! signature. Steps: ADR 0014 section 2.6.3, `device_bundle.rs`.
 
-use pigeon_proto::directory::{DeviceBundle, KyberPrekey, OneTimePrekey, SignedPrekey};
+use pigeon_proto::directory::{
+    DEVICE_BUNDLE_DOMAIN, DeviceBundle, KyberPrekey, OneTimePrekey, SignedPrekey,
+};
 
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature};
 use crate::error::keys_error;
@@ -53,7 +55,7 @@ pub fn sign_device_bundle(
     let device_public = device_key.public_key().map_err(internal)?;
     let mut fields = static_fields(bundle, own, &device_public, version).map_err(internal)?;
     let signature = device_key
-        .sign(&fields.signed_message())
+        .sign(DEVICE_BUNDLE_DOMAIN, &fields.signed_fields())
         .map_err(internal)?;
     fields.signature = *signature.as_bytes();
     fields.validate()?;
@@ -133,7 +135,7 @@ impl VerifiedDeviceBundle {
         before_signature()?;
         checked
             .device_key
-            .verify(&bundle.signed_message(), &signature)
+            .verify(DEVICE_BUNDLE_DOMAIN, &bundle.signed_fields(), &signature)
             .map_err(|_| invalid_signature())?;
         verify_prekey_signature(
             &checked.identity,

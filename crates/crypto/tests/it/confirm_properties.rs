@@ -24,8 +24,8 @@ use pigeon_crypto::mailbox_proof::MailboxProofError;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::{
-    ConfirmIntro, ConfirmMailbox, IntroBlobName, IntroBlobNames, MailboxBlobDigest,
-    MailboxBlobDigests, Request,
+    ConfirmIntro, ConfirmMailbox, INTRO_CONFIRM_DOMAIN, IntroBlobName, IntroBlobNames,
+    MailboxBlobDigest, MailboxBlobDigests, Request,
 };
 use proptest::prelude::*;
 
@@ -110,8 +110,8 @@ proptest! {
         position in any::<prop::sample::Index>(),
         mask in 1..=u8::MAX,
     ) {
-        // The intro confirm: its statement rebuilt and changed in one byte
-        // fails the device key's raw check.
+        // The intro confirm: its fields rebuilt and changed in one byte
+        // fail the device key's check.
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let device_public = device_key.public_key().unwrap();
         let account = new_account();
@@ -123,11 +123,11 @@ proptest! {
             IntroConfirmProof::sign(&device_key, &peer, &account, device, &nonce, &list).unwrap();
         let signature = DeviceAuthSignature::from_bytes(proof.as_bytes()).unwrap();
         let mut statement =
-            IntroConfirmProof::signed_bytes(&peer, &account, device, &nonce, &list).unwrap();
-        prop_assert!(device_public.verify(&statement, &signature).is_ok());
+            IntroConfirmProof::signed_fields(&peer, &account, device, &nonce, &list).unwrap();
+        prop_assert!(device_public.verify(INTRO_CONFIRM_DOMAIN, &statement, &signature).is_ok());
         let index = position.index(statement.len());
         statement[index] ^= mask;
-        prop_assert!(device_public.verify(&statement, &signature).is_err());
+        prop_assert!(device_public.verify(INTRO_CONFIRM_DOMAIN, &statement, &signature).is_err());
 
         // The mailbox confirm: one byte of its time or of one digest changed
         // is a statement the mailbox key never signed.

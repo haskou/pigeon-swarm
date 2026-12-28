@@ -50,8 +50,12 @@ impl Fixture {
     }
 
     fn re_signed(&self, mut batch: PrekeyBatch) -> PrekeyBatch {
-        let message = batch.signed_message(NODE).expect("valid");
-        batch.signature = *self.device_key.sign(&message).expect("sign").as_bytes();
+        let fields = batch.signed_fields(NODE).expect("valid");
+        batch.signature = *self
+            .device_key
+            .sign(PREKEY_BATCH_DOMAIN, &fields)
+            .expect("sign")
+            .as_bytes();
         batch
     }
 }

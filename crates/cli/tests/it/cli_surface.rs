@@ -35,12 +35,15 @@ const NODE_ADDRESS: &str =
 /// The commands whose surface the snapshot holds in full: the first six, the
 /// two that read a safety number, which no argument may carry, the three of
 /// flow F07 (`revoke-device` takes no password, key or fingerprint argument, and
-/// `publish-device-list` takes only the profile, the node and the password file),
+/// `publish-device-list` takes only the profile, the node, the network and the password file),
 /// `forget-key-store-attempts`, which takes only the profile path, and the two that bound the
 /// history (`delete-history` takes a card by `--to`, `history-retention` a count or `--off`), and
-/// `node-id`, which takes one `name:port` and no flag, and `accept-invitation`, whose invitation is
-/// a path or `-` and never text.
-const COMMANDS: [&str; 16] = [
+/// `node-id`, which takes one `name:port` and no flag, `accept-invitation`, whose invitation is
+/// a path or `-` and never text, and `resend-first-publication`, which takes the profile and at
+/// most another address of the node, and no seed, device or password argument, and
+/// `contact-devices`, which takes an account, a kind and a number, and `end-network` and
+/// `use-network`, which take one network and no node.
+const COMMANDS: [&str; 22] = [
     "send",
     "resend",
     "receive",
@@ -50,6 +53,7 @@ const COMMANDS: [&str; 16] = [
     "verify",
     "reconfirm",
     "devices",
+    "contact-devices",
     "revoke-device",
     "publish-device-list",
     "forget-key-store-attempts",
@@ -57,7 +61,15 @@ const COMMANDS: [&str; 16] = [
     "history-retention",
     "node-id",
     "accept-invitation",
+    "resend-first-publication",
+    "list-networks",
+    "join-network",
+    "end-network",
+    "use-network",
 ];
+
+/// An account id, as `receive` prints it.
+const ACCOUNT: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 
 /// A safety number in the grouped form, as a user would paste it.
 const NUMBER: &str = "12345 67890 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890";
@@ -411,41 +423,32 @@ fn revoke_device_refusals() -> Vec<Vec<&'static str>> {
     ]
 }
 
-/// The refusals of `publish-device-list`: a missing flag, and the
-/// arguments it must not take (a device, a key, a fingerprint, a password),
-/// which the parser refuses before any profile or node is touched.
+/// The refusals of `publish-device-list`: a missing flag, the network among them (no network is
+/// taken by default), and the arguments it must not take (a device, a key, a fingerprint, a
+/// password), which the parser refuses before any profile or node is touched.
 fn publish_device_list_refusals() -> Vec<Vec<&'static str>> {
-    vec![
-        vec!["publish-device-list", "--profile", "p"],
-        vec!["publish-device-list", "--node", NODE_ADDRESS],
-        vec![
-            "publish-device-list",
-            "--profile",
-            "p",
-            "--node",
-            NODE_ADDRESS,
-            "--device",
-            "1",
-        ],
-        vec![
-            "publish-device-list",
-            "--profile",
-            "p",
-            "--node",
-            NODE_ADDRESS,
-            "--fingerprint",
-            "AAAA-AAAA-AAAA-AAAA",
-        ],
-        vec![
-            "publish-device-list",
-            "--profile",
-            "p",
-            "--node",
-            NODE_ADDRESS,
-            "--password",
-            "x",
-        ],
-    ]
+    let whole = [
+        "publish-device-list",
+        "--profile",
+        "p",
+        "--node",
+        NODE_ADDRESS,
+        "--network",
+        "70",
+    ];
+    let mut refused = vec![
+        whole[..5].to_vec(),
+        [&whole[..3], &whole[5..]].concat(),
+        [&whole[..1], &whole[3..]].concat(),
+    ];
+    for extra in [
+        ["--device", "1"],
+        ["--fingerprint", "AAAA-AAAA-AAAA-AAAA"],
+        ["--password", "x"],
+    ] {
+        refused.push([&whole[..], &extra[..]].concat());
+    }
+    refused
 }
 
 /// The refusals of `forget-key-store-attempts`: no flag gives the confirmation, a
@@ -480,6 +483,24 @@ fn history_refusals() -> Vec<Vec<&'static str>> {
     ]
 }
 
+/// The refusals of `contact-devices`: no account, an account of another length, a kind with no
+/// line, and one of `--got-it` and `--count` without the other.
+fn contact_devices_refusals() -> Vec<Vec<&'static str>> {
+    let with = |more: &[&'static str]| {
+        let mut args = vec!["contact-devices", "--profile", "p", "--account", ACCOUNT];
+        args.extend(more);
+        args
+    };
+    vec![
+        vec!["contact-devices", "--profile", "p"],
+        vec!["contact-devices", "--profile", "p", "--account", "a1a1"],
+        with(&["--got-it", "renamed", "--count", "1"]),
+        with(&["--got-it", "removed"]),
+        with(&["--count", "1"]),
+        with(&["--got-it", "removed", "--count", "one"]),
+    ]
+}
+
 /// The refusals of `node-id`: the grammar of the typed address, a second address and the flags
 /// that other commands take.
 fn node_id_refusals() -> Vec<Vec<&'static str>> {
@@ -490,6 +511,86 @@ fn node_id_refusals() -> Vec<Vec<&'static str>> {
         vec!["node-id", "a.example.org:1", "--peer", NODE_ADDRESS],
         vec!["node-id", "a.example.org:1", "--profile", "p"],
     ]
+}
+
+/// The refusals of `resend-first-publication`.
+fn resend_first_publication_refusals() -> Vec<Vec<&'static str>> {
+    vec![
+        vec!["resend-first-publication"],
+        vec!["resend-first-publication", "--profile", "p", "--seed", "x"],
+        vec![
+            "resend-first-publication",
+            "--profile",
+            "p",
+            "--device",
+            "1",
+        ],
+        vec!["resend-first-publication", "--profile", "p", "--node"],
+        vec![
+            "resend-first-publication",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--node",
+            NODE_ADDRESS,
+        ],
+    ]
+}
+
+/// The refusals of `list-networks` and `join-network`: a missing flag, an id that is no
+/// hexadecimal, and a flag that the command does not have.
+fn network_refusals() -> Vec<Vec<&'static str>> {
+    let join = [
+        "join-network",
+        "--profile",
+        "p",
+        "--node",
+        NODE_ADDRESS,
+        "--network",
+        "70",
+        "--member-file",
+        "m",
+    ];
+    vec![
+        vec!["list-networks", "--profile", "p"],
+        vec!["list-networks", "--node", NODE_ADDRESS],
+        [&["list-networks"], &join[1..7]].concat(),
+        join[..7].to_vec(),
+        [&join[..5], &join[7..]].concat(),
+        [&join[..6], &["public"], &join[7..]].concat(),
+    ]
+}
+
+/// The refusals of `end-network` and `use-network`: no network, a network that is not hexadecimal,
+/// a node, and the switch of the first given to the second.
+fn network_use_refusals() -> Vec<Vec<&'static str>> {
+    let of = |command: &'static str| {
+        [
+            vec![command, "--profile", "p"],
+            vec![command, "--profile", "p", "--network", "family"],
+            vec![
+                command,
+                "--profile",
+                "p",
+                "--network",
+                "70",
+                "--node",
+                NODE_ADDRESS,
+            ],
+        ]
+    };
+    let switch = vec![
+        "use-network",
+        "--profile",
+        "p",
+        "--network",
+        "70",
+        "--even-if-revocation-waits",
+    ];
+    let mut cases = [of("end-network"), of("use-network")].concat();
+    cases.push(switch);
+    cases
 }
 
 /// Every case of the snapshot: the arguments of one run of the binary.
@@ -522,7 +623,11 @@ fn cases() -> Vec<Vec<&'static str>> {
     cases.extend(publish_device_list_refusals());
     cases.extend(forget_key_store_attempts_refusals());
     cases.extend(history_refusals());
+    cases.extend(contact_devices_refusals());
     cases.extend(node_id_refusals());
+    cases.extend(resend_first_publication_refusals());
+    cases.extend(network_refusals());
+    cases.extend(network_use_refusals());
     cases
 }
 

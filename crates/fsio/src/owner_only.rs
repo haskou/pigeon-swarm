@@ -28,6 +28,14 @@ pub(crate) const OWNER_ONLY_FILE_MODE: u32 = 0o600;
 #[cfg(unix)]
 const OWNER_ONLY_DIRECTORY_MODE: u32 = 0o700;
 
+/// `mode` as the `rustix` mode of an open or a `fchmod`. `mode_t` is `u32` on
+/// Linux and `u16` on Apple targets; every mode of this crate is at most
+/// `0o777`, so it fits both, and a bit above them is dropped, never set.
+#[cfg(unix)]
+pub(crate) fn rustix_mode(mode: u32) -> rustix::fs::Mode {
+    rustix::fs::Mode::from_bits_truncate(mode as rustix::fs::RawMode)
+}
+
 /// A file that [`create_new`] made: exclusive, owner-only, open for writing.
 ///
 /// Only [`create_new`] makes one; no `Clone`, `Default` or struct literal.

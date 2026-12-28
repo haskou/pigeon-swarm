@@ -7,7 +7,6 @@
 //! record again and seal on the one that won, or give up without a blob.
 
 use crate::identifiers::DeviceId as SdkDeviceId;
-use crate::identifiers::NetworkId as SdkNetworkId;
 use crate::size_class::SizeClass as SdkSizeClass;
 use std::{
     cell::{Cell, RefCell},
@@ -93,7 +92,7 @@ impl OtherHandle {
             SdkDeviceId::from_crypto(self.device_id),
             plaintext,
             crate::test_network::SENT_MS,
-            &SdkNetworkId::from_proto(public()),
+            &self.profile.use_for_tests(b"public"),
             SdkSizeClass::MailboxPut,
             clock(),
             None,

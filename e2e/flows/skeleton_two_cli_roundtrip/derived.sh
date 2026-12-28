@@ -168,7 +168,8 @@ sk_blob_present() {
 # sk_blob_gone <what> <snapshot before the send> <snapshot stored> <snapshot
 # confirmed>: after the receiver's confirm the copy holds no blob over the one
 # before the send (ck_blob_stored exits 1: the node deleted it), and what
-# the confirm took away is what the send added (ck_blob_removed, exit 0).
+# the confirm took away is what the send added (sk_blob_removed). Not for a
+# message whose reading stores a blob of its own: see the reply in flow.sh.
 sk_blob_gone() {
   sbg_count=$(canary_new_bytes "$SK_DIR/disk/idnode-$2" "$SK_DIR/disk/idnode-$4") || sbg_count="?"
   sbg_rc=0
@@ -178,9 +179,15 @@ sk_blob_gone() {
   else
     fail "skeleton blob: the $1 is still on the identity node's disk after the confirm, or the copies could not be compared (exit $sbg_rc, $sbg_count new bytes)"
   fi
-  sbg_removed=$(canary_new_bytes "$SK_DIR/disk/idnode-$4" "$SK_DIR/disk/idnode-$3") || sbg_removed="?"
+  sk_blob_removed "$1" "$3" "$4"
+}
+
+# sk_blob_removed <what> <snapshot stored> <snapshot confirmed>: the confirm
+# took the stored blob away (ck_blob_removed, exit 0).
+sk_blob_removed() {
+  sbg_removed=$(canary_new_bytes "$SK_DIR/disk/idnode-$3" "$SK_DIR/disk/idnode-$2") || sbg_removed="?"
   sbg_rc=0
-  ck_blob_removed "$SK_DIR/disk/idnode-$3" "$SK_DIR/disk/idnode-$4" "$SK_BLOB_MIN" || sbg_rc=$?
+  ck_blob_removed "$SK_DIR/disk/idnode-$2" "$SK_DIR/disk/idnode-$3" "$SK_BLOB_MIN" || sbg_rc=$?
   if [ "$sbg_rc" -eq 0 ]; then
     pass "skeleton blob: the confirm of the $1 removed the content the send added ($sbg_removed bytes, at least $SK_BLOB_MIN)"
   else

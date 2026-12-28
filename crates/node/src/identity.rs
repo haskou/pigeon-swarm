@@ -11,14 +11,15 @@
 //! [`NodeKeypair`] is the only holder of the libp2p key.
 //! [`open_existing_node_secret`] opens the node secret alone, and
 //! [`open_existing_identity`] the libp2p key alone, for a command that runs
-//! beside a stopped node; neither ever makes a file. `with_command_key_files` is the
+//! beside a stopped node; neither ever makes a file. [`open_network_key_file`] opens the
+//! `pnet` key of a private network, which the node never makes. `with_command_key_files` is the
 //! one setup of such a command: the charter, the operator key and the key files.
 
 use std::path::{Path, PathBuf};
 
 use pigeon_crypto::node_keys::{
-    NodeInstance, NodeKeyFileError, NodeSecret, OperatorKey, open_identity_seed, open_node_secret,
-    seal_new_identity_seed, seal_new_node_secret,
+    NetworkKey, NodeInstance, NodeKeyFileError, NodeSecret, OperatorKey, open_identity_seed,
+    open_network_key, open_node_secret, seal_new_identity_seed, seal_new_node_secret,
 };
 use pigeon_node_charter::NodeCharter;
 use pigeon_platform::{
@@ -29,6 +30,7 @@ use pigeon_platform::{
         NodeKeyFile, SealedFileError, create_node_key_or_read, read_sealed_node_file,
     },
 };
+use pigeon_proto::identity_records::NetworkId;
 
 use crate::config::{
     Config,
@@ -238,6 +240,38 @@ pub fn open_existing_identity(
         });
     };
     files.open_keypair(instance, &identity_file, &bytes)
+}
+
+/// The `pnet` key file of a private network, as the start finds it.
+pub enum NetworkKeyFile {
+    /// There is no file at this path: the network does not run (ADR 0031
+    /// section 5.3 rule 8).
+    Absent(PathBuf),
+    /// The file opened in the slot of the network.
+    Opened(NetworkKey),
+}
+
+/// The `pnet` key of `network`: the sealed file is read and opened in its slot,
+/// and nothing is ever made or written.
+///
+/// # Errors
+///
+/// [`IdentityError::Read`] for a file that cannot be read and
+/// [`IdentityError::Open`] for a file that does not open: another operator key
+/// sealed it, or it belongs to another network. Only a missing file is no error.
+pub fn open_network_key_file(
+    files: &mut KeyFiles<'_>,
+    network: &NetworkId,
+) -> Result<NetworkKeyFile, IdentityError> {
+    let instance = NodeInstance::Private(network.clone());
+    let file = NodeKeyFile::Pnet(NodeInstanceName::new(&instance.locator())?);
+    let path = files.path_of(&file);
+    let Some(bytes) = read_sealed_node_file(files.lock, &file)? else {
+        return Ok(NetworkKeyFile::Absent(path));
+    };
+    open_network_key(files.charter, files.operator_key, network, &bytes)
+        .map(NetworkKeyFile::Opened)
+        .map_err(|source| IdentityError::Open { path, source })
 }
 
 /// What a command of the node (`invitation create`, `admission-token issue`) opens from the key

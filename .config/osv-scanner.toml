@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Findings of osv-scanner that are accepted for now (docs/dev.md, "Second list of known security holes: osv-scanner").
+# An entry holds the id of the advisory, the reason and an end date. From the end date on the scan reports the finding
+# again, and every milestone review reads each entry again before that date. An entry for a vulnerability or for unsound
+# code needs a security review first. An entry that matches nothing any more is removed: the scan prints "has unused
+# ignores" for it, and that line counts as a failure.
+#
+# `just deny` does not report the four unmaintained crates here: it checks for those only among the direct
+# dependencies of the workspace.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0370"
+effectiveUntil = 2027-03-31
+reason = "proc-macro-error 1.0.4 is unmaintained, no flaw is known. It runs only while the GTK 3 bindings of the desktop client are compiled (glib-macros, gtk3-macros)."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0429"
+effectiveUntil = 2027-03-31
+reason = "glib 0.18.5: the iterator VariantStrIter is unsound. Neither the client nor a crate between the client and glib calls it. The fix is in glib 0.20, which the GTK 3 bindings do not take, so the entry ends when wry and tao leave GTK 3."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436"
+effectiveUntil = 2027-03-31
+reason = "paste 1.0.15 is unmaintained, no flaw is known. It is a macro that runs only while netlink-packet-core, below libp2p, is compiled."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2025-0057"
+effectiveUntil = 2027-03-31
+reason = "fxhash 0.2.1 is unmaintained, no flaw is known. Only the Android build of wry uses it, and no product is built for Android."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0097"
+effectiveUntil = 2027-03-31
+reason = "rand 0.7.3 is unsound when a logger draws from the generator of the thread. Only the Android build of wry uses this release, and no product is built for Android. The other rand releases in Cargo.lock have the fix. The entry ends when wry drops kuchikiki, its HTML parser for Android."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0173"
+effectiveUntil = 2027-03-31
+reason = "proc-macro-error2 2.0.1 is unmaintained, no flaw is known. It is a helper of the proof macros of hax-lib, below libcrux, and no Linux or macOS build compiles it."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0717"
+effectiveUntil = 2027-03-31
+reason = "tao 0.34.8 is unsound on Linux: it does not check for a missing X11 display before it returns a raw display handle. No build compiles that code: it is behind the features x11 and rwh_05 of tao, vendor/dioxus-desktop turns on rwh_06 alone, and x11-dl, which the code needs, is not in Cargo.lock. The entry ends when vendor/dioxus-desktop moves to a release on tao 0.37.2 or later."

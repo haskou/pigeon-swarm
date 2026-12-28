@@ -6,7 +6,7 @@
 use std::{
     future::Future,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::ThreadId,
@@ -24,25 +24,26 @@ use pigeon_proto::{
 };
 use tokio::sync::watch;
 
-use super::names_node::{Directory, Names};
+use super::{
+    held_linking::HeldLinking,
+    names_node::{Directory, Names},
+};
 
 use crate::{
     error::{IntroSendError, TransportError},
-    linking::{
-        ListNode,
-        test_support::{ScriptedConnector, ScriptedNode},
-    },
+    linking::{ListNode, test_support::ScriptedConnector},
     port::{
-        DirectoryConnector, IntroNode, IntroSigner, LinkingConnector, NodeConnector, OutboundNode,
-        OwnIntroQueue, OwnMailboxNode, PutPermit, SendPermit,
+        AccessList, AccessSigner, DirectoryConnector, IntroNode, IntroSigner, LinkingConnector,
+        NodeConnector, OutboundNode, OwnIntroQueue, OwnMailboxNode, PutPermit, SendPermit,
     },
+    test_support::read_limit::ReadLimit,
 };
 
 /// A gate that starts closed: [`Gate::pass`] waits until [`Gate::open`].
 pub(super) struct Gate(watch::Sender<bool>);
 
 impl Gate {
-    fn closed() -> Self {
+    pub(super) fn closed() -> Self {
         Self(watch::channel(false).0)
     }
 
@@ -51,13 +52,90 @@ impl Gate {
         self.0.send_replace(true);
     }
 
-    async fn pass(&self) {
+    pub(super) async fn pass(&self) {
         let _ = self.0.subscribe().wait_for(|open| *open).await;
     }
 }
 
+/// Opens a gate when it goes out of scope: a test that failed before the owner thread was let go
+/// ends with its message, not at the limit of the wait for that thread.
+pub(super) struct OpensAtTheEnd<'gate>(pub(super) &'gate Gate);
+
+impl Drop for OpensAtTheEnd<'_> {
+    fn drop(&mut self) {
+        self.0.open();
+    }
+}
+
+/// What a dial does with the name lookup it starts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LookupUse {
+    /// The dial waits for the lookup.
+    Awaited,
+    /// The dial fails at once and leaves the lookup behind.
+    LeftBehind,
+}
+
+/// A name lookup that blocks a thread of the blocking pool until the test ends it, as the resolver
+/// of the operating system does: nothing on the runtime can cancel it.
+pub(super) struct Lookup {
+    used: LookupUse,
+    open: Mutex<bool>,
+    opened: Condvar,
+    started: AtomicBool,
+    ended: AtomicBool,
+}
+
+impl Lookup {
+    pub(super) fn new(used: LookupUse) -> Arc<Self> {
+        Arc::new(Self {
+            used,
+            open: Mutex::new(false),
+            opened: Condvar::new(),
+            started: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+        })
+    }
+
+    /// Lets the lookup end.
+    pub(super) fn open(&self) {
+        *self.open.lock().unwrap() = true;
+        self.opened.notify_all();
+    }
+
+    pub(super) fn has_started(&self) -> bool {
+        self.started.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn has_ended(&self) -> bool {
+        self.ended.load(Ordering::SeqCst)
+    }
+
+    fn block(&self) {
+        self.started.store(true, Ordering::SeqCst);
+        let open = self.open.lock().unwrap();
+        drop(self.opened.wait_while(open, |open| !*open).unwrap());
+        self.ended.store(true, Ordering::SeqCst);
+    }
+
+    /// Runs the lookup of one dial.
+    async fn of_a_dial(self: Arc<Self>) -> Result<(), TransportError> {
+        let used = self.used;
+        let looking = tokio::task::spawn_blocking(move || self.block());
+        if used == LookupUse::LeftBehind {
+            return Err(TransportError::TimedOut);
+        }
+        looking.await.map_err(TransportError::connect)
+    }
+}
+
+/// Code of a test that the double runs once while it answers.
+type Hook = Box<dyn FnOnce() + Send>;
+
 /// What the connections do and what they were asked, shared by the test and the connector.
 pub(super) struct Script {
+    /// Ends the test when a poll never answers.
+    limit: ReadLimit,
     /// `connect_own` calls, which `publish_inbox` makes first.
     pub(super) own_connects: AtomicUsize,
     /// `fetch` calls of the own mailbox.
@@ -79,10 +157,16 @@ pub(super) struct Script {
     /// A directory connect waits at this gate when [`Script::hold_directory`] was called.
     pub(super) directory_gate: Gate,
     holds_directory: AtomicBool,
+    /// Reservations for the send of a linking.
+    pub(super) linking_reserves: AtomicUsize,
+    /// Such a reservation waits at this gate when [`Script::hold_linking`] was called.
+    pub(super) linking_gate: Gate,
+    holds_linking: AtomicBool,
     /// The blobs the own mailbox serves until a confirm names them.
     served_blobs: Mutex<Vec<Vec<u8>>>,
     holds_connects: AtomicBool,
     holds_fetches: AtomicBool,
+    keeps_reads: AtomicBool,
     panics_on_connect: AtomicBool,
     fails_mailbox_reads: AtomicBool,
     fails_intro_reads: AtomicBool,
@@ -94,16 +178,23 @@ pub(super) struct Script {
     pub(super) dropped_on: Mutex<Vec<ThreadId>>,
     /// The `DeviceList` a directory connection serves; none refuses the connection.
     served_list: Mutex<Option<Vec<u8>>>,
+    /// The answer to the proof of the account; `None`: nobody answers.
+    pub(super) access_list: Mutex<Option<AccessList>>,
     /// The node the linking connections reach; none refuses them.
     linking_node: Mutex<Option<ScriptedConnector>>,
     /// The username node of [`Script::serve_names`].
     pub(super) names: Arc<Names>,
     serves_names: AtomicBool,
+    /// The name lookup every directory dial starts, if any.
+    lookup: Mutex<Option<Arc<Lookup>>>,
+    /// Runs inside the next dial of the directory or of the own mailbox, which then answers at once.
+    at_the_next_dial: Mutex<Option<Hook>>,
 }
 
 impl Script {
     pub(super) fn new() -> Arc<Self> {
         Arc::new(Self {
+            limit: ReadLimit::default(),
             own_connects: AtomicUsize::new(0),
             fetches: AtomicUsize::new(0),
             directory_connects: AtomicUsize::new(0),
@@ -115,9 +206,13 @@ impl Script {
             fetch_gate: Gate::closed(),
             directory_gate: Gate::closed(),
             holds_directory: AtomicBool::new(false),
+            linking_reserves: AtomicUsize::new(0),
+            linking_gate: Gate::closed(),
+            holds_linking: AtomicBool::new(false),
             served_blobs: Mutex::new(Vec::new()),
             holds_connects: AtomicBool::new(false),
             holds_fetches: AtomicBool::new(false),
+            keeps_reads: AtomicBool::new(false),
             panics_on_connect: AtomicBool::new(false),
             fails_mailbox_reads: AtomicBool::new(false),
             fails_intro_reads: AtomicBool::new(false),
@@ -125,10 +220,31 @@ impl Script {
             threads: Mutex::new(Vec::new()),
             dropped_on: Mutex::new(Vec::new()),
             served_list: Mutex::new(None),
+            access_list: Mutex::new(None),
             linking_node: Mutex::new(None),
             names: Arc::new(Names::default()),
             serves_names: AtomicBool::new(false),
+            lookup: Mutex::new(None),
+            at_the_next_dial: Mutex::new(None),
         })
+    }
+
+    /// Every directory dial starts `lookup` from now on.
+    pub(super) fn look_up_with(&self, lookup: &Arc<Lookup>) {
+        *self.lookup.lock().unwrap() = Some(Arc::clone(lookup));
+    }
+
+    /// The next dial of the directory or of the own mailbox runs `hook` and then answers at once,
+    /// so what the hook does comes between two requests of one poll of the owner thread.
+    pub(super) fn at_the_next_dial(&self, hook: impl FnOnce() + Send + 'static) {
+        *self.at_the_next_dial.lock().unwrap() = Some(Box::new(hook));
+    }
+
+    fn run_the_hook(&self) {
+        let hook = self.at_the_next_dial.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
     }
 
     /// Every connect to the own mailbox waits at [`Script::connect_gate`].
@@ -141,9 +257,27 @@ impl Script {
         self.holds_fetches.store(true, Ordering::SeqCst);
     }
 
+    /// As [`Script::hold_fetches`], and the connection keeps a read whose call was dropped, as the
+    /// real one does: the next call that may go on with it asks for no other.
+    pub(super) fn keep_reads_out(&self) {
+        self.keeps_reads.store(true, Ordering::SeqCst);
+        self.hold_fetches();
+    }
+
     /// Every directory connect waits at [`Script::directory_gate`].
     pub(super) fn hold_directory(&self) {
         self.holds_directory.store(true, Ordering::SeqCst);
+    }
+
+    /// Every reservation of a linking send waits at [`Script::linking_gate`].
+    pub(super) fn hold_linking(&self) {
+        self.holds_linking.store(true, Ordering::SeqCst);
+    }
+
+    pub(super) async fn pass_the_linking_gate(&self) {
+        if self.holds_linking.load(Ordering::SeqCst) {
+            self.linking_gate.pass().await;
+        }
     }
 
     /// The own mailbox serves `blob` until a confirm names its digest.
@@ -151,7 +285,8 @@ impl Script {
         self.served_blobs.lock().unwrap().push(blob);
     }
 
-    /// The next connect to the own mailbox panics.
+    /// The next connect to the own mailbox panics, and so does one that waits at the gate once it
+    /// is let through.
     pub(super) fn panic_on_connect(&self) {
         self.panics_on_connect.store(true, Ordering::SeqCst);
     }
@@ -177,8 +312,10 @@ impl Script {
         self.serves_names.store(true, Ordering::SeqCst);
     }
 
-    /// Directory connections are refused until [`Script::serve_list`] serves a list again.
+    /// Directory connections are refused until [`Script::serve_list`] or [`Script::serve_names`]
+    /// serves one again.
     pub(super) fn refuse_directory(&self) {
+        self.serves_names.store(false, Ordering::SeqCst);
         *self.served_list.lock().unwrap() = None;
     }
 
@@ -230,8 +367,28 @@ impl Drop for Net {
     }
 }
 
-/// A class U connection of [`Net`].
-pub(super) struct Own(Arc<Script>);
+/// A class U connection of [`Net`] and the address it was opened to.
+pub(super) struct Own {
+    script: Arc<Script>,
+    address: String,
+    /// A read of an earlier call is still out.
+    read_is_out: bool,
+}
+
+impl Own {
+    /// The answer to the read that is out.
+    async fn answer(&mut self) -> Result<Vec<Vec<u8>>, TransportError> {
+        self.script.limit.restart();
+        if self.script.holds_fetches.load(Ordering::SeqCst) {
+            self.script.fetch_gate.pass().await;
+        }
+        self.read_is_out = false;
+        if self.script.fails_mailbox_reads.load(Ordering::SeqCst) {
+            return Err(TransportError::TimedOut);
+        }
+        Ok(self.script.served_blobs.lock().unwrap().clone())
+    }
+}
 
 impl OwnMailboxNode for Own {
     fn register(
@@ -242,16 +399,22 @@ impl OwnMailboxNode for Own {
         std::future::ready(Ok(()))
     }
 
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        crate::scripted::peer_id_at(&self.address)
+    }
+
     async fn fetch(&mut self, _mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {
-        self.0.note_thread();
-        self.0.fetches.fetch_add(1, Ordering::SeqCst);
-        if self.0.holds_fetches.load(Ordering::SeqCst) {
-            self.0.fetch_gate.pass().await;
+        self.script.note_thread();
+        self.script.fetches.fetch_add(1, Ordering::SeqCst);
+        self.read_is_out = true;
+        self.answer().await
+    }
+
+    async fn fetch_on(&mut self, mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {
+        if self.read_is_out && self.script.keeps_reads.load(Ordering::SeqCst) {
+            return self.answer().await;
         }
-        if self.0.fails_mailbox_reads.load(Ordering::SeqCst) {
-            return Err(TransportError::TimedOut);
-        }
-        Ok(self.0.served_blobs.lock().unwrap().clone())
+        self.fetch(mailbox_key).await
     }
 
     fn confirm(
@@ -265,8 +428,8 @@ impl OwnMailboxNode for Own {
             .iter()
             .map(|digest| *digest.as_bytes())
             .collect();
-        self.0.confirmed.lock().unwrap().extend(&named);
-        self.0
+        self.script.confirmed.lock().unwrap().extend(&named);
+        self.script
             .served_blobs
             .lock()
             .unwrap()
@@ -327,22 +490,32 @@ impl NodeConnector for Net {
     type Own = Own;
     type Outbound = Quiet;
 
-    async fn connect_own(&self, address: &str) -> Result<Own, TransportError> {
+    async fn connect_own(
+        &self,
+        _network: &crate::NetworkId,
+        address: &str,
+    ) -> Result<Own, TransportError> {
         self.0.note_dial("own", address);
         self.0.note_thread();
         self.0.own_connects.fetch_add(1, Ordering::SeqCst);
+        if self.0.holds_connects.load(Ordering::SeqCst) {
+            self.0.connect_gate.pass().await;
+        }
         assert!(
             !self.0.panics_on_connect.load(Ordering::SeqCst),
             "the connector panics on purpose"
         );
-        if self.0.holds_connects.load(Ordering::SeqCst) {
-            self.0.connect_gate.pass().await;
-        }
-        Ok(Own(Arc::clone(&self.0)))
+        self.0.run_the_hook();
+        Ok(Own {
+            script: Arc::clone(&self.0),
+            address: address.to_owned(),
+            read_is_out: false,
+        })
     }
 
     fn connect_outbound(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Quiet, TransportError>> + Send {
         self.0.note_dial("outbound", address);
@@ -354,12 +527,21 @@ impl NodeConnector for Net {
 impl DirectoryConnector for Net {
     type Node = Directory;
 
-    async fn connect_directory(&self, address: &str) -> Result<Directory, TransportError> {
+    async fn connect_directory(
+        &self,
+        _entry: crate::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<Directory, TransportError> {
         self.0.note_dial("directory", address);
         self.0.directory_connects.fetch_add(1, Ordering::SeqCst);
         if self.0.holds_directory.load(Ordering::SeqCst) {
             self.0.directory_gate.pass().await;
         }
+        let lookup = self.0.lookup.lock().unwrap().clone();
+        if let Some(lookup) = lookup {
+            lookup.of_a_dial().await?;
+        }
+        self.0.run_the_hook();
         self.0.directory_passed.fetch_add(1, Ordering::SeqCst);
         if self.0.serves_names.load(Ordering::SeqCst) {
             return Ok(Directory::Names(Arc::clone(&self.0.names)));
@@ -370,16 +552,27 @@ impl DirectoryConnector for Net {
             None => Err(TransportError::TimedOut),
         }
     }
+
+    fn networks_of_account(
+        &self,
+        _signer: AccessSigner<'_>,
+        address: &str,
+    ) -> impl Future<Output = Result<AccessList, TransportError>> + Send {
+        self.0.note_dial("access", address);
+        let answer = self.0.access_list.lock().unwrap().clone();
+        std::future::ready(answer.ok_or(TransportError::TimedOut))
+    }
 }
 
 /// Linking connections reach the node a test served, or are refused.
 impl LinkingConnector for Net {
-    type Node = ScriptedNode;
+    type Node = HeldLinking;
 
     fn connect_linking(
         &self,
+        network: &crate::NetworkId,
         address: &str,
-    ) -> impl Future<Output = Result<ScriptedNode, TransportError>> + Send {
+    ) -> impl Future<Output = Result<HeldLinking, TransportError>> + Send {
         self.0.linking_connects.fetch_add(1, Ordering::SeqCst);
         let node = self
             .0
@@ -388,10 +581,13 @@ impl LinkingConnector for Net {
             .unwrap()
             .as_ref()
             .map(ScriptedConnector::sibling);
-        let address = address.to_owned();
+        let (address, script) = (address.to_owned(), Arc::clone(&self.0));
         async move {
             match node {
-                Some(node) => node.connect_linking(&address).await,
+                Some(node) => {
+                    let node = node.connect_linking(network, &address).await?;
+                    Ok(HeldLinking { node, script })
+                }
                 None => Err(TransportError::Rejected(ErrorCode::Denied)),
             }
         }

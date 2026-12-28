@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The holders H2 and H3 of ADR 0028 section 2.5.5 for the two values that
-//! sign. `PermittedSigner` and `IntroSigner` leak and copy nothing, hold exactly
-//! the signer and the two ids of one profile, and every method that signs takes
+//! The holders H2 and H3 of ADR 0028 section 2.5.5 for the three values that
+//! sign. `PermittedSigner`, `IntroSigner` and `AccessSigner` leak and copy nothing, hold exactly
+//! the signer and the two ids of one profile (`AccessSigner` its network too), and every method that signs takes
 //! the value itself, so one refusal covers one signature. The compiler answers.
 
 use std::fmt;
@@ -25,6 +25,7 @@ use pigeon_crypto::{
     intro_notify_proof::IntroNotifySubscribe,
     intro_read_proof::IntroReadProof,
     mailbox_proof::MailboxProofError,
+    network_access_proof::NetworkAccessProofError,
     prekeys::{PrivateOneTimePrekeys, PrivatePrekeys, PublicBundle},
     seed::Seed,
     session::linking::{
@@ -34,12 +35,12 @@ use pigeon_crypto::{
 };
 use pigeon_proto::{
     challenge::ChallengeNonce,
-    directory::{DeviceBundle, PrekeyBatch},
+    directory::{DeviceBundle, PrekeyBatch, ProveAccess},
     identity_records::NetworkId,
     mailbox_v1::{IntroBlobName, IntroBlobNames, limits::INTRO_BLOB_NAME_BYTES},
 };
 
-use super::super::{BatchOrder, DeviceSigner, IntroSigner, PermittedSigner};
+use super::super::{AccessSigner, BatchOrder, DeviceSigner, IntroSigner, PermittedSigner};
 use crate::{
     error::SdkError,
     port::OwnIntroQueue,
@@ -69,6 +70,7 @@ fn the_values_that_sign_implement_no_print_copy_serialize_or_default() {
     assert_leaks_and_copies_nothing!(
         PermittedSigner<'static>,
         IntroSigner<'static>,
+        AccessSigner<'static>,
         SendingDevice<'static>,
     );
 }
@@ -89,6 +91,13 @@ fn the_values_that_sign_hold_exactly_the_signer_and_the_ids_of_one_profile() {
              account_id,
              device_id,
          }| (signer, account_id, device_id);
+    const _: for<'a> fn(AccessSigner<'a>) -> (&'a DeviceSigner, AccountId, DeviceId, NetworkId) =
+        |AccessSigner {
+             signer,
+             account_id,
+             device_id,
+             network,
+         }| (signer, account_id, device_id, network);
 }
 
 /// One pin for each method that signs, and one for the only way to get a
@@ -144,6 +153,13 @@ fn signature_pins<'a, 's>() {
         &VerifiedDeviceList,
     ) -> Result<PendingProvisioning<'s>, ProvisioningError> = PermittedSigner::bind_provisioning;
     let _: fn(PermittedSigner<'a>) -> IntroSigner<'a> = PermittedSigner::intro_signer;
+    let _: fn(PermittedSigner<'a>, NetworkId) -> AccessSigner<'a> = PermittedSigner::access_signer;
+    let _: fn(
+        AccessSigner<'a>,
+        &[u8],
+        &[u8],
+        &ChallengeNonce,
+    ) -> Result<ProveAccess, NetworkAccessProofError> = AccessSigner::sign;
     let _: fn(
         IntroSigner<'a>,
         &[u8],

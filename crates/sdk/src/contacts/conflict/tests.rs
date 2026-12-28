@@ -79,7 +79,7 @@ impl Held {
                 pigeon_crypto::mothers::device_auth_public_key(),
             )
             .unwrap();
-        let list = crate::test_signing::device_list(&signer, 1, &devices).unwrap();
+        let list = crate::test_support::signing::device_list(&signer, 1, &devices).unwrap();
         let contact = accept_from(
             Source::Served,
             None,

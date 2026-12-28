@@ -3,9 +3,9 @@
 //! reply-serial rewrite of injected bytes.
 //!
 //! [`decode`] is the parse the adapter's socket reader makes on every frame it receives
-//! (`zbus` 6.2.1 `runtime/io/reader.rs`, `Message::from_raw_parts`, reached here through
-//! `Message::from_bytes`). That reader first cuts exactly the length the primary header declares
-//! (`connection/socket/mod.rs`, `read_primary_header`), the cut [`frame_length`] and [`split_frames`]
+//! (`zbus` 6.9.0 `runtime/io/reader.rs`, `Received::check`; `Message::from_bytes` makes the same
+//! checks here). That reader first cuts exactly the length the primary header declares
+//! (`message/header.rs`, `PrimaryHeader::parse_with_len`), the cut [`frame_length`] and [`split_frames`]
 //! make here; `from_bytes` itself does not compare the bytes with that length, and accepts a frame whose
 //! body is cut short (its body then fails to deserialize). Bytes of exactly their [`frame_length`] are
 //! what a bus peer can make the product parse; bytes of any other length are inputs the product's
@@ -41,15 +41,17 @@ pub fn decode(bytes: &[u8], endian: Endian) -> zbus::Result<Message> {
     let data = Data::new(bytes.to_vec(), Context::new(endian, 0));
     #[expect(
         unsafe_code,
-        reason = "the parser under test: `from_bytes` is the public form of the call the adapter's \
-                  socket reader makes on every received frame"
+        deprecated,
+        reason = "the parser under test: `from_bytes` makes the checks of the adapter's socket reader on \
+                  bytes of any length, and its safe successor `from_parts` parses only a frame of \
+                  exactly the declared length"
     )]
-    // SAFETY: `from_bytes` is `unsafe` only because the bytes may be badly encoded (its `# Safety`
-    // section). It parses and checks the header (`parser::parse`, `check_whole`) before it builds the
-    // message, as the socket reader of the product does with the bytes of a bus peer; unlike that
-    // reader it is not handed exactly the declared length, which it does not check (module doc).
-    // Finding where those checks are not enough is what this harness is for, and the debug assertions
-    // of std catch a broken precondition.
+    // SAFETY: the caller of `from_bytes` has nothing to uphold (its `# Safety` section). It parses and
+    // checks the header (`parser::parse`, `Received::checked`) before it builds the message, as the
+    // socket reader of the product does with the bytes of a bus peer; unlike that reader it is not
+    // handed exactly the declared length, which it does not check (module doc). Finding where those
+    // checks are not enough is what this harness is for, and the debug assertions of std catch a
+    // broken precondition.
     let message = unsafe { Message::from_bytes(data) };
     message
 }
@@ -74,7 +76,7 @@ fn read_u32(bytes: &[u8], at: usize, endian: Endian) -> Option<u32> {
 
 /// The whole length of the frame whose primary header is `header` (header, its field array padded to
 /// eight bytes, body), or `None` for a header that names no endianness or claims more than
-/// [`MAX_FRAME_LENGTH`].
+/// [`MAX_FRAME_LENGTH`]. `zbus` 6.9.0 also refuses a field array over 64 MiB, which this accepts.
 #[must_use]
 pub fn frame_length(header: &[u8; PRIMARY_HEADER_LENGTH]) -> Option<usize> {
     let endian = endian_of(header[0])?;

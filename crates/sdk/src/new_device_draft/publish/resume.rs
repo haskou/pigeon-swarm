@@ -24,7 +24,7 @@ use crate::{
     directory::{DirectoryClient, FetchKind},
     error::{SdkError, TransportError},
     peer::verify_identity_doc,
-    port::DirectoryConnector,
+    port::{DirectoryConnector, NetworkEntry},
     profile::{Profile, ProfileError},
 };
 
@@ -67,7 +67,7 @@ pub(crate) async fn resume_new_device_keys<C: DirectoryConnector>(
         .public_key()
         .map_err(|_| PublishKeysError::NotTheLinkedProfile)?;
     let node = connector
-        .connect_directory(node_address)
+        .connect_directory(NetworkEntry::public(), node_address)
         .await
         .map_err(SdkError::from)?;
     let mut directory = DirectoryClient::new(node);

@@ -7,17 +7,14 @@
 
 use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use crate::identifiers::DeviceId as SdkDeviceId;
-pub(crate) use crate::test_seed::device_id as device;
+pub(crate) use crate::test_support::seed::device_id as device;
 use std::path::PathBuf;
 
-use pigeon_core::registration::network_ids;
 use pigeon_core::rotation::rounds::Round;
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
-    identity::IdentityPrivateKey,
-    identity_pq::IdentityPqKey,
     identity_records::{
         AccountKeys, RecordSigner,
         device_list::{
@@ -38,9 +35,10 @@ use super::{
 };
 use crate::{
     error::SdkError,
-    identity::AccountCreation,
     new_device_draft::ProfileEnvironment,
     profile::{Profile, test_mailboxes::add_own_mailbox},
+    test_network::network,
+    test_support::account::TestAccount,
 };
 
 mod answers;
@@ -48,19 +46,22 @@ mod cap;
 mod compaction;
 mod exemption;
 mod keep;
+mod key_checks;
+pub(crate) mod planted;
 mod revoking;
 mod rotation;
 mod source;
 mod stored_state;
+mod stream;
 
 /// Test account A of the shared mothers of `pigeon-crypto`.
 const SEED: &[u8; 64] = mothers::provisioning_a();
 
 /// The seed of every scene's account.
 pub(crate) fn seed() -> Seed {
-    crate::test_seed::from_provisioning(SEED).unwrap()
+    crate::test_support::seed::from_provisioning(SEED).unwrap()
 }
-const PASSWORD: &str = "own observation test password";
+pub(crate) const PASSWORD: &str = "own observation test password";
 /// The time every scene starts at, in Unix seconds: a day in 2027.
 pub(crate) const NOW_SECONDS: u64 = 1_800_000_000;
 
@@ -72,11 +73,7 @@ pub(crate) struct Scene {
     /// The wall clock of the profile: the rotation schedule reads its deadlines
     /// from it, and a test moves it by hand.
     pub(crate) clock: ManualClock,
-    identity: IdentityPrivateKey,
-    identity_pq: IdentityPqKey,
-    /// The signed `IdentityDoc`, made once: a second signature at one version
-    /// is a fork the keep refuses.
-    identity_doc: Vec<u8>,
+    account: TestAccount,
 }
 
 pub(crate) fn new_key() -> DeviceAuthPublicKey {
@@ -97,25 +94,56 @@ pub(crate) fn key_larger_than(key: &DeviceAuthPublicKey) -> DeviceAuthPublicKey 
 impl Scene {
     /// A new profile, with no baseline yet.
     pub(crate) fn new() -> Self {
+        Self::of_account(TestAccount::provisioning_a())
+    }
+
+    /// As [`Scene::new`], for an account whose identity document lists `networks`.
+    pub(crate) fn in_networks(networks: &[&[u8]]) -> Self {
+        Self::of_account(TestAccount::in_networks(SEED, networks))
+    }
+
+    fn of_account(account: TestAccount) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
-        let seed = crate::test_seed::from_provisioning(SEED).unwrap();
         let clock = ManualClock::at_unix_secs(NOW_SECONDS);
         let profile = Self::open_at(&path, &clock);
         add_own_mailbox(&profile, b"public");
-        let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
-        let identity_doc = RecordSigner::new(&identity, &identity_pq)
-            .unwrap()
-            .identity_doc(1, network_ids(&[b"public".to_vec()]).unwrap(), None)
-            .unwrap();
         Self {
             directory,
             path,
             profile,
             clock,
-            identity,
-            identity_pq,
-            identity_doc,
+            account,
+        }
+    }
+
+    /// Every file of the profile folder as it is now, as a backup copies them.
+    pub(crate) fn backup(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        let entries = std::fs::read_dir(self.directory.path()).unwrap();
+        let read = |path: PathBuf| (path.clone(), std::fs::read(path).unwrap());
+        entries.map(|entry| read(entry.unwrap().path())).collect()
+    }
+
+    /// The profile is closed, and `backup` is put back over its files and opened.
+    pub(crate) fn restored(self, backup: &[(PathBuf, Vec<u8>)]) -> Self {
+        let Self {
+            directory,
+            path,
+            profile,
+            clock,
+            account,
+        } = self;
+        drop(profile);
+        for (path, bytes) in backup {
+            pigeon_test_support::files::write(path, bytes).unwrap();
+        }
+        let profile = Self::open_at(&path, &clock);
+        Self {
+            directory,
+            path,
+            profile,
+            clock,
+            account,
         }
     }
 
@@ -132,9 +160,7 @@ impl Scene {
             path,
             profile,
             clock,
-            identity,
-            identity_pq,
-            identity_doc,
+            account,
         } = self;
         drop(profile);
         let profile = Self::open_at(&path, &clock);
@@ -143,22 +169,20 @@ impl Scene {
             path,
             profile,
             clock,
-            identity,
-            identity_pq,
-            identity_doc,
+            account,
         }
     }
 
     pub(crate) fn signer(&self) -> RecordSigner<'_> {
-        RecordSigner::new(&self.identity, &self.identity_pq).unwrap()
+        self.account.signer()
     }
 
     pub(crate) fn keys(&self) -> AccountKeys {
-        self.signer().keys().clone()
+        self.account.keys()
     }
 
     pub(crate) fn account_id(&self) -> AccountId {
-        *self.signer().keys().account_id()
+        self.account.account_id()
     }
 
     pub(crate) fn own_key(&self) -> DeviceAuthPublicKey {
@@ -171,7 +195,7 @@ impl Scene {
 
     /// The signed bytes of a `DeviceList` at `version` with `devices`.
     pub(crate) fn list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        crate::test_signing::device_list(&self.signer(), version, devices).unwrap()
+        self.account.list(version, devices)
     }
 
     /// The signed bytes of a `DeviceList` at `version` with the checkpoint
@@ -181,16 +205,10 @@ impl Scene {
         version: u64,
         floor: u64,
         compacted_count: u32,
-        entries: &[crate::test_signing::CheckpointEntry],
+        entries: &[crate::test_support::signing::CheckpointEntry],
     ) -> Vec<u8> {
-        crate::test_signing::checkpoint_list(
-            &self.identity,
-            &self.identity_pq,
-            version,
-            floor,
-            compacted_count,
-            entries,
-        )
+        self.account
+            .checkpoint_list(version, floor, compacted_count, entries)
     }
 
     /// A list signed for linking step A9: `offered` listed, with the
@@ -202,7 +220,7 @@ impl Scene {
         offered: &DeviceAuthPublicKey,
         failure_rule: &[DeviceAuthPublicKey],
     ) -> IntendedDeviceList {
-        crate::test_signing::device_list_with_intent(
+        crate::test_support::signing::device_list_with_intent(
             &self.signer(),
             version,
             devices,
@@ -222,7 +240,7 @@ impl Scene {
         devices: &DeviceSet,
         failure_rule: &[DeviceAuthPublicKey],
     ) -> IntendedDeviceList {
-        crate::test_signing::device_list_with_intent(
+        crate::test_support::signing::device_list_with_intent(
             &self.signer(),
             version,
             devices,
@@ -235,25 +253,33 @@ impl Scene {
     }
 
     pub(crate) fn identity_doc(&self) -> Vec<u8> {
-        self.identity_doc.clone()
+        self.account.identity_doc()
+    }
+
+    /// The signed bytes of an `IdentityDoc` at `version` that lists `networks`, as another device
+    /// of the account signs it.
+    pub(crate) fn doc(&self, version: u64, networks: &[&str]) -> Vec<u8> {
+        let networks = networks.iter().map(|name| network(name.as_bytes()));
+        let signed = self
+            .signer()
+            .identity_doc(version, networks.collect(), None);
+        signed.unwrap()
+    }
+
+    /// The `IdentityDoc` that the profile keeps.
+    pub(crate) fn kept_doc(&self) -> Vec<u8> {
+        let kept = self.profile.kept_own_records().unwrap().unwrap();
+        kept.identity_doc_bytes().to_vec()
     }
 
     /// The devices of the first list: this device alone.
     pub(crate) fn first_devices(&self) -> DeviceSet {
-        crate::test_seed::first_devices(self.own_id(), self.own_key())
+        TestAccount::first_devices(&self.profile)
     }
 
     /// Account creation: keeps the first list, which writes the baseline.
     pub(crate) fn baseline(&self) {
-        let list = self.list(1, &self.first_devices());
-        self.profile
-            .keep_created_records(
-                &self.account_id(),
-                &self.identity_doc(),
-                &list,
-                &AccountCreation::for_tests(),
-            )
-            .unwrap();
+        self.account.keep_first_records(&self.profile);
     }
 
     /// Hands the bytes of a list to the observation step of the received paths.
@@ -305,6 +331,20 @@ impl Scene {
         self.profile.database.put(name, value).unwrap();
     }
 
+    /// Every record of `profile`'s store, by name.
+    pub(crate) fn every_record(profile: &Profile) -> std::collections::BTreeMap<String, Vec<u8>> {
+        profile
+            .database
+            .names_with_prefix("")
+            .unwrap()
+            .into_iter()
+            .map(|name| {
+                let value = profile.database.get(&name).unwrap().unwrap().to_vec();
+                (name, value)
+            })
+            .collect()
+    }
+
     /// The keys of the rotation schedule (rotated for and in a round, of every
     /// mailbox), in ascending byte order, or `None` when none is held.
     pub(crate) fn rotation_mark_keys(&self) -> Option<Vec<Vec<u8>>> {
@@ -345,7 +385,7 @@ impl Scene {
 fn a_key_another_device_added_raises_device_added_and_an_event_after_the_commit() {
     let scene = Scene::new();
     scene.baseline();
-    let mut events = scene.profile.own_device_events().unwrap();
+    let mut events = scene.profile.own_device_events().unwrap().unwrap();
     let mut devices = scene.first_devices();
     let other = new_key();
     devices.add(device(2), other).unwrap();
@@ -375,7 +415,7 @@ fn a_key_another_device_added_raises_device_added_and_an_event_after_the_commit(
 fn a_replayed_list_raises_nothing_and_queues_no_second_event() {
     let scene = Scene::new();
     scene.baseline();
-    let mut events = scene.profile.own_device_events().unwrap();
+    let mut events = scene.profile.own_device_events().unwrap().unwrap();
     let mut devices = scene.first_devices();
     devices.add(device(2), new_key()).unwrap();
     let bytes = scene.list(2, &devices);

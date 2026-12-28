@@ -11,10 +11,11 @@ use pigeon_store::{
     own_mailboxes::OwnMailbox,
 };
 
+use super::fault_hook;
 use crate::{
     Profile,
     identifiers::NetworkId,
-    mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault as _},
+    mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault as _, RegisteredAt as _},
 };
 
 const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
@@ -93,7 +94,7 @@ fn registered_record_name(network: &[u8], node_address: &str) -> String {
     format!(
         "mailbox.registered.v1.{}.{}",
         hex(network),
-        hex(node_address.as_bytes())
+        hex(&crate::scripted::peer_id_at(node_address).unwrap())
     )
 }
 
@@ -206,10 +207,7 @@ fn nothing_is_recorded_as_registered_before_a_node_accepted_it() {
     let bench = Bench::new();
     let mailbox = bench.create(b"public");
 
-    assert_eq!(
-        bench.profile.registered_version(&mailbox, NODE).unwrap(),
-        None
-    );
+    assert_eq!(bench.profile.version_at(&mailbox, NODE).unwrap(), None);
 }
 
 #[test]
@@ -217,28 +215,28 @@ fn an_accepted_registration_is_recorded_for_that_node_only() {
     let bench = Bench::new();
     let mailbox = bench.create(b"public");
 
-    bench.profile.mark_registered(&mailbox, NODE).unwrap();
+    bench.profile.mark_at(&mailbox, NODE).unwrap();
 
-    let recorded = |node| bench.profile.registered_version(&mailbox, node).unwrap();
+    let recorded = |node| bench.profile.version_at(&mailbox, node).unwrap();
     assert_eq!(recorded(NODE), Some(1));
-    assert_eq!(recorded("/ip4/10.0.0.1/tcp/1"), None);
+    assert_eq!(recorded(crate::test_profile_net::ADDRESS_TWO), None);
 }
 
 #[test]
 fn a_rotation_removes_the_record_of_the_older_version_so_the_new_one_is_registered_again() {
     let bench = Bench::new();
     let mailbox = bench.create(b"public");
-    bench.profile.mark_registered(&mailbox, NODE).unwrap();
+    bench.profile.mark_at(&mailbox, NODE).unwrap();
 
     let rotated = bench.rotate(&mailbox);
 
-    let recorded = || bench.profile.registered_version(&rotated, NODE).unwrap();
+    let recorded = || bench.profile.version_at(&rotated, NODE).unwrap();
     assert_eq!(
         recorded(),
         None,
         "the new version is not recorded until a node accepts it"
     );
-    bench.profile.mark_registered(&rotated, NODE).unwrap();
+    bench.profile.mark_at(&rotated, NODE).unwrap();
     assert_eq!(recorded(), Some(2));
 }
 
@@ -260,7 +258,7 @@ fn the_test_accessors_record_and_read_the_registration_of_the_profile() {
         .unwrap();
 
     assert_eq!(read(), Some(2));
-    let recorded = bench.profile.registered_version(&rotated, NODE).unwrap();
+    let recorded = bench.profile.version_at(&rotated, NODE).unwrap();
     assert_eq!(recorded, Some(2));
 }
 
@@ -270,12 +268,9 @@ fn a_record_of_another_network_is_not_read_for_this_one() {
     let public = bench.create(b"public");
     let private = bench.create(b"private");
 
-    bench.profile.mark_registered(&public, NODE).unwrap();
+    bench.profile.mark_at(&public, NODE).unwrap();
 
-    assert_eq!(
-        bench.profile.registered_version(&private, NODE).unwrap(),
-        None
-    );
+    assert_eq!(bench.profile.version_at(&private, NODE).unwrap(), None);
 }
 
 /// What the vault answers for the mailbox in `public` when its registration
@@ -288,7 +283,7 @@ fn answer_over_a_planted_record(planted: &[u8]) -> Result<Option<u64>, StoreErro
         .database
         .put(&registered_record_name(b"public", NODE), planted)
         .unwrap();
-    bench.profile.registered_version(&mailbox, NODE)
+    bench.profile.version_at(&mailbox, NODE)
 }
 
 #[test]
@@ -296,6 +291,9 @@ fn a_record_that_names_another_mailbox_is_refused() {
     let mut planted = vec![1, 0xAA];
     planted.extend_from_slice(&[0xAA; 31]);
     planted.extend_from_slice(&1_u64.to_be_bytes());
+    let address = crate::grant_node::node_of_address(NODE).unwrap();
+    planted.push(u8::try_from(address.as_bytes().len()).unwrap());
+    planted.extend_from_slice(address.as_bytes());
 
     assert_eq!(
         answer_over_a_planted_record(&planted),
@@ -316,7 +314,7 @@ fn a_record_written_by_the_vault_has_the_documented_name() {
     let bench = Bench::new();
     let mailbox = bench.create(b"public");
 
-    bench.profile.mark_registered(&mailbox, NODE).unwrap();
+    bench.profile.mark_at(&mailbox, NODE).unwrap();
 
     let stored = bench
         .profile
@@ -324,8 +322,34 @@ fn a_record_written_by_the_vault_has_the_documented_name() {
         .get(&registered_record_name(b"public", NODE))
         .unwrap()
         .expect("the record is under its documented name");
-    assert_eq!(stored.len(), 41);
+    let address = crate::grant_node::node_of_address(NODE).unwrap();
+    let address = address.as_bytes();
     assert_eq!(stored[0], 1, "format byte");
     assert_eq!(&stored[1..33], mailbox.mailbox_id().as_bytes());
-    assert_eq!(&stored[33..], &1_u64.to_be_bytes());
+    assert_eq!(&stored[33..41], &1_u64.to_be_bytes());
+    assert_eq!(usize::from(stored[41]), address.len());
+    assert_eq!(&stored[42..], address);
+}
+
+/// The last write of a rotation is who is still to be told, so a failure there
+/// must undo the version and the write key too.
+#[test]
+fn a_rotation_whose_last_write_fails_keeps_the_old_version_and_arms_nobody() {
+    let bench = Bench::new();
+    let mailbox = bench.create(b"public");
+    let before = bench.write_key_records();
+    let armed = || bench.profile.pending_fanouts().unwrap().records.len();
+    let fault = fault_hook::set(|| Err(StoreError::BackendFault(None)));
+
+    let failed = bench.profile.rotate(&mailbox, &clock());
+
+    assert!(matches!(failed, Err(StoreError::BackendFault(None))));
+    drop(fault);
+    let kept = bench.profile.load(&network(b"public")).unwrap().unwrap();
+    assert_eq!(kept.registration_version(), FIRST_REGISTRATION_VERSION);
+    assert_eq!(bench.write_key_records(), before);
+    assert_eq!(armed(), 0);
+
+    bench.rotate(&kept);
+    assert_eq!(armed(), 1, "the own account, for its other devices");
 }

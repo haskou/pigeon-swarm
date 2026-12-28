@@ -11,7 +11,8 @@ source "$here/count-check.sh"
 source "$here/ban-control.sh"
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+fakes=()
+trap 'kill "${fakes[@]}" 2>/dev/null || true; rm -rf "$work"' EXIT
 log=$work/log
 
 fail() {
@@ -248,7 +249,7 @@ refused_for ss_live_filter "$work/trailing-comment.sh" "is not a plain quoted va
 # result lines of the stage's own nextest log, with a planted log for each way a group can be lost. No text
 # parse of run.sh can hold this, since any shape of bash can change what nextest really runs; the planted logs
 # are what such a run would leave. Each control is refused for its own cause, by the message.
-[[ $(ss_expected_tests) -eq 88 ]] || fail "the table does not sum to 88: $(ss_expected_tests)"
+[[ $(ss_expected_tests) -eq 91 ]] || fail "the table does not sum to 91: $(ss_expected_tests)"
 platform_text=${SS_STAGE_GROUPS[0]#*:}
 create_text=${SS_STAGE_GROUPS[3]#*:}
 recover_text=${SS_STAGE_GROUPS[4]#*:}
@@ -258,7 +259,7 @@ stage_log=$work/stage.log
 emit_lines() {
     local index
     for ((index = 1; index <= $3; index++)); do
-        printf '        %s [   0.100s] (%2d/88) %stest_%d\n' "$1" "$index" "$2" "$index"
+        printf '        %s [   0.100s] (%2d/91) %stest_%d\n' "$1" "$index" "$2" "$index"
     done
 }
 
@@ -266,7 +267,7 @@ emit_lines() {
 # bus leaf rows after it), all clean.
 start_stage_log() {
     local index row
-    printf '    Starting 88 tests across 7 binaries (292 tests and 69 binaries skipped)\n' >"$stage_log"
+    printf '    Starting 91 tests across 7 binaries (292 tests and 69 binaries skipped)\n' >"$stage_log"
     for index in 0 1 2 3 5 6; do
         row=${SS_STAGE_GROUPS[index]}
         emit_lines PASS "${row#*:}" "${row%%:*}" >>"$stage_log"
@@ -288,19 +289,19 @@ refuses_stage() {
 
 start_stage_log
 emit_lines PASS "$recover_text" 1 >>"$stage_log"
-end_stage_log 88
+end_stage_log 91
 ss_check_stage "$stage_log" >/dev/null 2>"$work/err" || fail "refused the clean stage log: $(cat "$work/err")"
 
-# Lowered: the recover test dropped from what nextest runs, and the count lowered with it (88 - 1 = 87).
+# Lowered: the recover test dropped from what nextest runs, and the count lowered with it (91 - 1 = 90).
 start_stage_log
-end_stage_log 87
-refuses_stage "expected 88 tests run and passed" "a stage log of 87 of 87 with no recover test"
+end_stage_log 90
+refuses_stage "expected 91 tests run and passed" "a stage log of 90 of 90 with no recover test"
 
-# The recover binary named only on a FAIL or a SKIP line, with a summary that says 88 passed.
+# The recover binary named only on a FAIL or a SKIP line, with a summary that says 91 passed.
 for status in FAIL SKIP; do
     start_stage_log
     emit_lines "$status" "$recover_text" 1 >>"$stage_log"
-    end_stage_log 88
+    end_stage_log 91
     refuses_stage "has 0 PASS lines of 'pigeon-cli::recover_key_store', the table requires 1" \
         "the recover test only on a $status line"
 done
@@ -309,20 +310,20 @@ done
 # zero-line case the controls around this one hold).
 start_stage_log
 emit_lines PASS "$recover_text" 2 >>"$stage_log"
-end_stage_log 88
+end_stage_log 91
 refuses_stage "has 2 PASS lines of 'pigeon-cli::recover_key_store', the table requires 1" "two recover PASS lines"
 
 # The recover PASS line replaced by a PASS line of another binary at an equal total.
 start_stage_log
 emit_lines PASS "pigeon-libp2p-client::another_ignored_binary " 1 >>"$stage_log"
-end_stage_log 88
+end_stage_log 91
 refuses_stage "has 0 PASS lines of 'pigeon-cli::recover_key_store', the table requires 1" \
     "the recover test swapped for another binary at an equal total"
 
 # The recover PASS line replaced by one more PASS line of the create-identity row: the row is over its count.
 start_stage_log
 emit_lines PASS "$create_text" 1 >>"$stage_log"
-end_stage_log 88
+end_stage_log 91
 refuses_stage "has 3 PASS lines of 'pigeon-cli::create_identity_key_store', the table requires 2" \
     "the recover test swapped for one more create-identity test"
 
@@ -331,14 +332,14 @@ start_stage_log
 grep -vF -- "${platform_text}test_72" "$stage_log" >"$work/short.log" || fail "the control found no platform line to drop"
 cp "$work/short.log" "$stage_log"
 emit_lines PASS "$recover_text" 2 >>"$stage_log"
-end_stage_log 88
-refuses_stage "has 73 PASS lines of 'pigeon-platform keystore::secret_service::daemon_tests::', the table requires 74" \
+end_stage_log 91
+refuses_stage "has 74 PASS lines of 'pigeon-platform keystore::secret_service::daemon_tests::', the table requires 75" \
     "a platform test lost and a recover test too many"
 
 # The recover binary named on lines that are not result lines.
 start_stage_log
-printf '%s\n' "note: PASS [   0.100s] ( 1/88) ${recover_text}test_1" "# PASS [   0.100s] ( 2/88) ${recover_text}test_2" >>"$stage_log"
-end_stage_log 88
+printf '%s\n' "note: PASS [   0.100s] ( 1/91) ${recover_text}test_1" "# PASS [   0.100s] ( 2/91) ${recover_text}test_2" >>"$stage_log"
+end_stage_log 91
 refuses_stage "has 0 PASS lines of 'pigeon-cli::recover_key_store', the table requires 1" \
     "the recover test named on lines that are not result lines"
 
@@ -425,6 +426,26 @@ setsid sh -c "sleep $2; kill -KILL $daemon" </dev/null >/dev/null 2>&1 &'
     if ! dbus-run-session -- env SS_BUS_EXIT_POLLS=10 bash "$here/session.sh" true >/dev/null 2>"$work/bus.err"; then
         fail "session.sh waited for the bus of another run: $(cat "$work/bus.err")"
     fi
+    # An exiting bus has no environment left but may still hold the pipes: a dbus-daemon of our user with an empty
+    # environment keeps the wait going (negative control of the empty-environment rule), and a zombie of that name does not.
+    cp "$(command -v sleep)" "$work/dbus-daemon"
+    env -i "$work/dbus-daemon" 30 &
+    no_environment=$!
+    fakes+=("$no_environment")
+    # env execs the copy: wait until the process carries the name, or the wait could end before it does
+    for _ in {1..100}; do [[ $(<"/proc/$no_environment/comm") == dbus-daemon ]] && break; sleep 0.01; done
+    if SS_BUS_EXIT_POLLS=5 bash "$here/session.sh" true >/dev/null 2>"$work/bus.err"; then
+        fail "session.sh returned while a dbus-daemon without its environment was alive"
+    fi
+    kill "$no_environment"; wait "$no_environment" 2>/dev/null || true
+    sh -c '"$1" 0 & exec "$1" 30' sh "$work/dbus-daemon" &
+    zombie_parent=$!
+    fakes+=("$zombie_parent")
+    for _ in {1..100}; do [[ $(ps -o stat= --ppid "$zombie_parent") == Z* ]] && break; sleep 0.01; done
+    if ! SS_BUS_EXIT_POLLS=5 bash "$here/session.sh" true >/dev/null 2>"$work/bus.err"; then
+        fail "session.sh waited for a zombie dbus-daemon: $(cat "$work/bus.err")"
+    fi
+    kill "$zombie_parent"; wait "$zombie_parent" 2>/dev/null || true
     # Refused before anything starts: a value that is not a whole number from 1 to 200.
     for polls in 0 201 1000 -5 ten; do
         if SS_BUS_EXIT_POLLS=$polls bash "$here/session.sh" true >/dev/null 2>"$work/bus.err"; then fail "accepted SS_BUS_EXIT_POLLS='$polls'"; fi

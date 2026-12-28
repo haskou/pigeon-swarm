@@ -5,10 +5,12 @@ use super::support::{
     ANCHOR_RECORD, NOTICES_RECORD, OBSERVED_SET_RECORD, Owner, RAISED_AT, commit, id, set_of,
 };
 use crate::own_records::support::Profile;
+use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_crypto::identity_records::device_list::observation::observed_set::ObservedSet;
 use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_store::error::{OwnDeviceError, StoreError};
-use pigeon_store::own_device_notices::{load_observed_set, load_own_anchor};
+use pigeon_store::own_device_notices::{load_observation, load_raw_observation};
 
 /// A larger key than `than` (byte order), or a smaller one.
 fn key_ordered(than: &DeviceAuthPublicKey, larger: bool) -> DeviceAuthPublicKey {
@@ -20,20 +22,39 @@ fn key_ordered(than: &DeviceAuthPublicKey, larger: bool) -> DeviceAuthPublicKey 
     }
 }
 
+/// The read that checks the keys and the read that checks none refuse the stored records alike.
+fn assert_both_reads_refuse(profile: &Profile, account_id: &AccountId) {
+    let malformed = StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed);
+    assert_eq!(
+        load_observation(&profile.database, account_id),
+        Err(malformed)
+    );
+    assert_eq!(
+        load_raw_observation(&profile.database, account_id).err(),
+        Some(malformed)
+    );
+}
+
 #[test]
 fn the_anchor_is_written_with_the_first_observed_set_and_loads_back_after_a_restart() {
     let mut profile = Profile::new();
     let owner = Owner::new();
     let tombstone = key_ordered(&owner.own, true);
     let baseline = owner.recovered(&set_of(&[(1, owner.own, false), (2, tombstone, true)]));
+    let account_id = *owner.keys().account_id();
     assert_eq!(
-        load_own_anchor(&profile.database, owner.keys().account_id()),
-        Ok(None)
+        load_observation(&profile.database, &account_id),
+        Ok((ObservedSet::empty(account_id), None))
     );
+    assert!(matches!(
+        load_raw_observation(&profile.database, &account_id),
+        Ok(None)
+    ));
     commit(&profile.database, &baseline, RAISED_AT).expect("baseline");
     profile.restart();
-    let anchor = load_own_anchor(&profile.database, owner.keys().account_id())
+    let anchor = load_observation(&profile.database, &account_id)
         .expect("loads")
+        .1
         .expect("stored");
     assert_eq!(&anchor, baseline.anchor());
     assert_eq!(anchor.listing_id(), id(1));
@@ -114,21 +135,11 @@ fn a_stored_anchor_that_is_malformed_or_does_not_match_the_observed_set_is_refus
             .database
             .put(ANCHOR_RECORD, &planted)
             .expect("planted");
-        assert_eq!(
-            load_own_anchor(&profile.database, &account_id),
-            Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))
-        );
-        assert_eq!(
-            load_observed_set(&profile.database, &account_id),
-            Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))
-        );
+        assert_both_reads_refuse(&profile, &account_id);
     }
     // A set with no anchor.
     profile.database.delete(ANCHOR_RECORD).expect("removed");
-    assert_eq!(
-        load_own_anchor(&profile.database, &account_id),
-        Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))
-    );
+    assert_both_reads_refuse(&profile, &account_id);
     // An anchor with no set.
     profile
         .database
@@ -138,8 +149,5 @@ fn a_stored_anchor_that_is_malformed_or_does_not_match_the_observed_set_is_refus
         .database
         .delete(OBSERVED_SET_RECORD)
         .expect("removed");
-    assert_eq!(
-        load_own_anchor(&profile.database, &account_id),
-        Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))
-    );
+    assert_both_reads_refuse(&profile, &account_id);
 }

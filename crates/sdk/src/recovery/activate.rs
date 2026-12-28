@@ -20,7 +20,7 @@ use crate::{
     error::SdkError,
     identifiers::DeviceId,
     identity::{DeviceIdentity, Published},
-    port::DirectoryConnector,
+    port::{DirectoryConnector, NetworkEntry},
     profile::Profile,
 };
 
@@ -87,8 +87,11 @@ impl RecoveryCandidate {
     /// profile would list a key without a holder. A new recovery on that path
     /// then fails with `ProfileError::AlreadyExists`; the next start runs
     /// [`finish`](Self::finish) (the listing is unconfirmed) or
-    /// [`resume`](Self::resume) (it is confirmed and the bundle is missing),
-    /// and the profile cannot be opened as an identity until then.
+    /// [`resume`](Self::resume) (it is confirmed and the bundle is missing).
+    /// While the listing is unconfirmed the profile cannot be opened as an
+    /// identity; once it is confirmed it opens, and
+    /// [`Profile::restore_standing`](crate::Profile::restore_standing) says
+    /// that its keys are not published.
     ///
     /// # One caller per path
     /// The profile is created exclusively: a path that holds a profile is
@@ -166,7 +169,9 @@ impl RecoveryCandidate {
             profile.crypto_device_id(),
             profile.signer().registration_id(),
         );
-        let node = connector.connect_directory(&self.node_address).await?;
+        let node = connector
+            .connect_directory(NetworkEntry::public(), &self.node_address)
+            .await?;
         let mut directory = DirectoryClient::new(node);
         let device_key = profile.signer().public_key().map_err(SdkError::from)?;
 

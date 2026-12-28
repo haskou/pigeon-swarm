@@ -10,6 +10,9 @@ use super::{NETWORK, PASSWORD, PREKEYS, support};
 use support::displayed_seed::{SeedTexts, confirm_new_identity};
 use support::node_process::NodeProcess;
 
+/// The name of the profile of the first device in its folder.
+pub(super) const FIRST_PROFILE_FILE: &str = "first.db";
+
 /// The account's first device, created and published the way F01 does.
 pub(super) struct FirstDevice {
     /// The seed as the account's records are signed under it: 64 characters.
@@ -33,7 +36,7 @@ pub(super) async fn first_device_in(address: &str, environment: ProfileEnvironme
     let mut identity = {
         confirmed
             .open_profile_in(
-                &directory.path().join("first.db"),
+                &directory.path().join(FIRST_PROFILE_FILE),
                 PASSWORD.as_bytes(),
                 &environment,
             )

@@ -14,7 +14,7 @@ use super::{Scene, device, new_key};
 
 /// A list of the own key and `revoked` keys, each listed and revoked under
 /// one id (a revoked key frees its id).
-fn crowded(scene: &Scene, revoked: &[DeviceAuthPublicKey]) -> DeviceSet {
+pub(super) fn crowded(scene: &Scene, revoked: &[DeviceAuthPublicKey]) -> DeviceSet {
     let mut devices = scene.first_devices();
     for key in revoked {
         devices.add(device(2), *key).unwrap();
@@ -23,13 +23,12 @@ fn crowded(scene: &Scene, revoked: &[DeviceAuthPublicKey]) -> DeviceSet {
     devices
 }
 
-#[test]
-fn at_the_cap_a_received_list_with_an_unheld_key_raises_observation_full() {
-    let scene = Scene::new();
+/// Keeps a first list of 1 024 keys, the own key and revoked ones, as the baseline of `scene`, and
+/// returns the revoked ones.
+pub(super) fn full_baseline(scene: &Scene) -> Vec<DeviceAuthPublicKey> {
     let revoked: Vec<DeviceAuthPublicKey> =
         (0..MAX_DEVICE_ENTRIES - 1).map(|_| new_key()).collect();
-    // The baseline holds 1 024 keys: the own key and 1 023 revoked ones.
-    let baseline = scene.list(1, &crowded(&scene, &revoked));
+    let baseline = scene.list(1, &crowded(scene, &revoked));
     scene
         .profile
         .keep_created_records(
@@ -39,6 +38,13 @@ fn at_the_cap_a_received_list_with_an_unheld_key_raises_observation_full() {
             &crate::identity::AccountCreation::for_tests(),
         )
         .unwrap();
+    revoked
+}
+
+#[test]
+fn at_the_cap_a_received_list_with_an_unheld_key_raises_observation_full() {
+    let scene = Scene::new();
+    let revoked = full_baseline(&scene);
     assert_eq!(
         scene
             .profile
@@ -54,4 +60,40 @@ fn at_the_cap_a_received_list_with_an_unheld_key_raises_observation_full() {
     scene.receive(&scene.list(2, &next)).unwrap();
 
     assert_eq!(scene.kinds(), vec![OwnDeviceNoticeKind::ObservationFull]);
+}
+
+#[test]
+fn an_answer_to_a_replaced_change_leaves_the_new_one_pending() {
+    use crate::profile::devices::own_observation::{AnswerError, ChangeId, NoticeAnswer};
+
+    let scene = Scene::new();
+    let revoked = full_baseline(&scene);
+    let unheld = new_key();
+    let mut next = crowded(&scene, &revoked[..MAX_DEVICE_ENTRIES - 2]);
+    next.add(device(3), unheld).unwrap();
+    scene.receive(&scene.list(2, &next)).unwrap();
+    let first = ChangeId::from_store(scene.pending()[0].change_id());
+    // A list of a higher version with another key the set cannot hold resets the one record.
+    let mut later = crowded(&scene, &revoked[..MAX_DEVICE_ENTRIES - 3]);
+    later.add(device(3), unheld).unwrap();
+    later.add(device(4), new_key()).unwrap();
+    scene.receive(&scene.list(3, &later)).unwrap();
+    let second = ChangeId::from_store(scene.pending()[0].change_id());
+    assert_ne!(first, second, "the reset record is a new change");
+    assert_eq!(scene.kinds(), vec![OwnDeviceNoticeKind::ObservationFull]);
+
+    assert_eq!(
+        scene
+            .profile
+            .answer_own_device_list_change(first, NoticeAnswer::Mine),
+        Err(AnswerError::UnknownChange)
+    );
+
+    assert_eq!(scene.pending().len(), 1, "the new change is still pending");
+    assert_eq!(
+        scene
+            .profile
+            .answer_own_device_list_change(second, NoticeAnswer::Mine),
+        Ok(())
+    );
 }

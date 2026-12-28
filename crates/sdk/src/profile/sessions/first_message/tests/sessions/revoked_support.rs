@@ -118,6 +118,9 @@ pub(super) fn plant(owner: &Party, name: &str, value: &[u8]) {
     } else if name.starts_with("contact.v1.") {
         pigeon_store::contacts::plant_bytes_for_a_test(&owner.profile.database, name, value)
             .unwrap();
+    } else if name.starts_with("grant.v1.") {
+        pigeon_store::received_grants::plant_row_for_a_test(&owner.profile.database, name, value)
+            .unwrap();
     } else {
         owner.profile.database.put(name, value).unwrap();
     }
@@ -129,8 +132,9 @@ pub(super) fn all_names(owner: &Party) -> Vec<String> {
 }
 
 /// Every record of the profile file, name and value, in name order: what a
-/// refused step must leave exactly as it was.
+/// refused step must leave exactly as it was. The own mailbox that a reader has is made first.
 pub(super) fn snapshot(owner: &Party) -> Vec<(String, Vec<u8>)> {
+    owner.profile.use_for_tests(b"public");
     all_names(owner)
         .into_iter()
         .map(|name| {

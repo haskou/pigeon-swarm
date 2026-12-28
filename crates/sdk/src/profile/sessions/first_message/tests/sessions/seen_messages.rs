@@ -13,8 +13,8 @@ use pigeon_store::{
     seen_messages::{Seen, lookup_in, sweep},
 };
 
-use super::grants::with_mailbox;
 use super::*;
+use super::{grants::with_mailbox, send_conflict::OtherHandle};
 use crate::{
     error::StoreCause,
     profile::{
@@ -46,9 +46,9 @@ pub(super) async fn send_id_at(
     id: MessageId,
     sent_ms: u64,
 ) -> Vec<u8> {
+    from.holds_the_contact(to);
     let (peer, device_id) = (to.account_id(), to.account.device_id());
     let handle = from.profile.device_account().unwrap();
-    let network = public();
     from.profile
         .seal_content_for_device(
             &handle,
@@ -57,7 +57,13 @@ pub(super) async fn send_id_at(
                 peer: &peer,
                 device_id,
             },
-            &SendContent::text(text, id, sent_ms, &network, SizeClass::MailboxPut),
+            &SendContent::text(
+                text,
+                id,
+                sent_ms,
+                &from.profile.use_for_tests(b"public"),
+                SizeClass::MailboxPut,
+            ),
             clock(),
             None,
         )
@@ -80,8 +86,8 @@ pub(super) fn open_in(
     owner: &Party,
     inbox: &mut ProfileInbox<'_>,
     sealed: &[u8],
-) -> Result<(Received, Replies), ReceiveError> {
-    inbox.open_handing(&owner.account, sealed, BlobSource::Mailbox)
+) -> Result<(Read, Replies), ReceiveError> {
+    inbox.read_handing(&owner.account, sealed, BlobSource::Mailbox)
 }
 
 /// Bob wrote to Alice, so a list of hers was fetched in his open and her messages name their
@@ -116,6 +122,16 @@ pub(super) fn texts(owner: &Party, peer: &Party) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// The texts of the message request of `peer` that `owner` holds, oldest first.
+pub(super) fn request_texts(owner: &Party, peer: &Party) -> Vec<Vec<u8>> {
+    let account = crate::identifiers::AccountId::from_crypto(peer.account_id());
+    let kept = owner.profile.message_request_texts(&account).unwrap();
+    kept.texts()
+        .iter()
+        .map(|kept| kept.text().to_vec())
+        .collect()
+}
+
 pub(super) fn seen_names(owner: &Party) -> Vec<String> {
     owner
         .profile
@@ -139,7 +155,7 @@ async fn a_second_copy_of_a_session_starting_text_is_not_shown_and_its_session_s
         matches!(refused, Err(ReceiveError::AlreadyShown)),
         "{refused:?}"
     );
-    assert_eq!(texts(&bob, &alice), [b"hello".to_vec()]);
+    assert_eq!(request_texts(&bob, &alice), [b"hello".to_vec()]);
     // The step the second copy made is stored: a third message of the session opens.
     let third = send_id(&alice, &mut bob, b"third", id(8)).await;
     assert_eq!(open(&bob, &third).unwrap().as_slice(), b"third");
@@ -161,7 +177,10 @@ async fn a_second_copy_on_an_established_session_is_not_shown_and_its_ratchet_st
         matches!(refused, Err(ReceiveError::AlreadyShown)),
         "{refused:?}"
     );
-    assert_eq!(texts(&bob, &alice), [b"hello".to_vec(), b"first".to_vec()]);
+    assert_eq!(
+        request_texts(&bob, &alice),
+        [b"first".to_vec(), b"hello".to_vec()]
+    );
     let third = send_id(&alice, &mut bob, b"third", id(8)).await;
     assert_eq!(open(&bob, &third).unwrap().as_slice(), b"third");
     // A copy is opened once: the sealed that was refused as a duplicate is a replay now.
@@ -173,10 +192,7 @@ async fn a_second_copy_on_an_established_session_is_not_shown_and_its_ratchet_st
 async fn a_hit_writes_no_history_row_no_grant_and_no_seen_record() {
     let (alice, mut bob) = established().await;
     with_mailbox(&alice, b"public");
-    alice
-        .profile
-        .add_correspondent_crypto(&bob.account_id())
-        .unwrap();
+    alice.profile.accept_request_for_a_test(&bob.account_id());
     let one = send_id(&alice, &mut bob, b"hello", id(7)).await;
     open(&bob, &one).unwrap();
     let names = seen_names(&bob);
@@ -302,12 +318,16 @@ async fn the_first_seen_time_is_the_wall_clock_of_the_profile() {
 
 #[tokio::test]
 async fn two_copies_of_one_id_that_race_past_the_lookup_are_shown_once() {
-    let (alice, mut bob) = established().await;
+    let (mut alice, mut bob) = established().await;
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let (one, two) = (
         send_id(&alice, &mut bob, b"hello", id(7)).await,
         send_id(&alice, &mut bob, b"hello", id(7)).await,
     );
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob
+        .profile
+        .inbox(clock())
+        .reading(&bob.profile.use_for_tests(b"public"));
     // Another handle on the file, as a second receiver of the profile would be.
     let path = bob.directory.path().join("profile.db");
     let other = Profile::sharing_the_file(|| {
@@ -315,6 +335,12 @@ async fn two_copies_of_one_id_that_race_past_the_lookup_are_shown_once() {
     })
     .unwrap();
     let account = other.account(&bob.seed).unwrap();
+    let alice_id = alice.account_id();
+    alice
+        .served
+        .learn_contact_list(&other, &alice_id)
+        .await
+        .unwrap();
     let second = std::rc::Rc::new(std::cell::RefCell::new(None));
     let _gap = {
         let second = std::rc::Rc::clone(&second);
@@ -323,7 +349,8 @@ async fn two_copies_of_one_id_that_race_past_the_lookup_are_shown_once() {
             *second.borrow_mut() = Some(
                 other
                     .inbox(clock())
-                    .open_handing(&account, &two, BlobSource::Mailbox)
+                    .reading(&other.use_for_tests(b"public"))
+                    .read_handing(&account, &two, BlobSource::Mailbox)
                     .map(|(received, ..)| received.as_slice().to_vec()),
             );
         })
@@ -342,9 +369,11 @@ async fn two_copies_of_one_id_that_race_past_the_lookup_are_shown_once() {
         b"hello".to_vec(),
         "the copy that inserted first is shown"
     );
-    // The other handle has no confirmed sender, so it wrote no row; the copy that lost the insert
-    // wrote none either.
-    assert_eq!(texts(&bob, &alice), [b"first".to_vec()]);
+    assert_eq!(
+        texts(&bob, &alice),
+        [b"hello".to_vec(), b"first".to_vec()],
+        "the copy that lost the insert wrote no second row"
+    );
     assert!(matches!(entry(&bob, &alice, &id(7)), Some(Seen::Owed(_))));
 }
 
@@ -352,15 +381,20 @@ async fn two_copies_of_one_id_that_race_past_the_lookup_are_shown_once() {
 
 /// `owner` holds a grant of `sender`'s mailbox in `public`.
 pub(super) fn holds_grant_of(owner: &Party, sender: &Party) {
+    holds_grant_in(owner, sender, b"public");
+}
+
+/// `owner` holds a grant of `sender`'s mailbox in the network called `name`.
+fn holds_grant_in(owner: &Party, sender: &Party, name: &[u8]) {
     let device = sender.remote();
-    let networks = [public()];
+    let networks = [network(name)];
     owner.profile.keep_received_grant(
         &GrantSource {
             held_holder: Some(&device),
             sender: &device,
             sender_networks: &networks,
         },
-        &super::grants::received_grant(b"public"),
+        &super::grants::received_grant(name),
     );
 }
 
@@ -371,25 +405,39 @@ pub(super) async fn queue_ack(
     due: AckDue,
 ) -> Option<SessionRecordAddress> {
     let handle = owner.profile.device_account().unwrap();
+    // As the receiver does before its first wait.
     owner
         .profile
-        .queue_ack(&mut peer.served, &handle, &clock(), due, &public())
+        .keep_ack_owed(&due, &owner.profile.use_for_tests(b"public"));
+    owner
+        .profile
+        .queue_ack(
+            &mut peer.served,
+            &handle,
+            &clock(),
+            &due,
+            &owner.profile.use_for_tests(b"public"),
+        )
         .await
 }
 
 /// How many acknowledgement copies `owner` holds queued for the device of `peer`.
 pub(super) fn queued_for(owner: &Party, peer: &Party) -> usize {
     let address = SessionRecordAddress::of(&peer.remote()).unwrap();
-    usize::from(owner.profile.queue_head(&address).unwrap().is_some())
+    usize::from(
+        owner
+            .profile
+            .queue_head(&address, &OwnMailboxes::unread(b"public"))
+            .unwrap()
+            .is_some(),
+    )
 }
 
 /// Bob made Alice an accepted correspondent and holds her grant: her first text is acknowledged.
 pub(super) async fn bob_accepted_alice() -> (Party, Party) {
     let (alice, bob) = established().await;
     with_mailbox(&bob, b"public");
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     holds_grant_of(&bob, &alice);
     (alice, bob)
 }
@@ -404,7 +452,10 @@ async fn an_accepted_correspondents_text_is_written_owed_and_the_queued_acknowle
 {
     let (mut alice, mut bob) = bob_accepted_alice().await;
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob
+        .profile
+        .inbox(clock())
+        .reading(&bob.profile.use_for_tests(b"public"));
 
     let (received, replies) = open_in(&bob, &mut inbox, &sealed).unwrap();
 
@@ -429,10 +480,52 @@ async fn an_accepted_correspondents_text_is_written_owed_and_the_queued_acknowle
 }
 
 #[tokio::test]
+async fn a_text_read_by_an_inbox_that_names_no_network_is_shown_and_never_acknowledged() {
+    let (alice, mut bob) = bob_accepted_alice().await;
+    let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
+    let mut inbox = bob.profile.inbox(clock());
+
+    let (received, replies) = open_in(&bob, &mut inbox, &sealed).unwrap();
+
+    assert_eq!(received.as_slice(), b"hello");
+    assert!(replies.ack.is_none());
+    let shown = entry(&bob, &alice, &id(7));
+    assert!(matches!(shown, Some(Seen::Shown { .. })), "{shown:?}");
+}
+
+/// The end settled every owed entry of the network, and the text is opened already: it is kept, and
+/// its entry is settled like the others.
+#[tokio::test]
+async fn a_text_opened_before_the_end_of_the_use_and_stored_after_it_owes_no_acknowledgement() {
+    let (alice, mut bob) = bob_accepted_alice().await;
+    let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
+    let used = bob.profile.use_for_tests(b"public");
+    let mut inbox = bob.profile.inbox(clock()).reading(&used);
+    let (other, network) = (
+        OtherHandle::of(&bob, &alice).profile,
+        used.network().clone(),
+    );
+    let hook = fault_hook::before_write(move || {
+        other.end_network(&network, false).unwrap();
+    });
+
+    let (received, _) = open_in(&bob, &mut inbox, &sealed).unwrap();
+    drop(hook);
+
+    assert_eq!(received.as_slice(), b"hello");
+    assert!(bob.profile.check_use(&used).is_err(), "the use ended");
+    let shown = entry(&bob, &alice, &id(7));
+    assert!(matches!(shown, Some(Seen::Shown { .. })), "{shown:?}");
+}
+
+#[tokio::test]
 async fn an_owed_entry_that_two_listings_name_gets_one_acknowledgement_not_two() {
     let (mut alice, mut bob) = bob_accepted_alice().await;
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob
+        .profile
+        .inbox(clock())
+        .reading(&bob.profile.use_for_tests(b"public"));
     open_in(&bob, &mut inbox, &sealed).unwrap();
     // Two receivers of one profile list the same owed entry before either of them seals.
     let first = bob.profile.owed_acks(None).pop().expect("an owed entry");
@@ -460,16 +553,76 @@ async fn an_owed_entry_that_two_listings_name_gets_one_acknowledgement_not_two()
 }
 
 #[tokio::test]
+async fn a_late_acknowledgement_of_one_network_leaves_the_entry_owed_in_another() {
+    let (mut alice, mut bob) = bob_accepted_alice().await;
+    let second = network(b"second");
+    with_mailbox(&bob, b"second");
+    let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
+    let mut inbox = bob
+        .profile
+        .inbox(clock())
+        .reading(&bob.profile.use_for_tests(b"public"));
+    open_in(&bob, &mut inbox, &sealed).unwrap();
+    let listed = || bob.profile.owed_acks(None).pop().expect("an owed entry");
+    let (first, late) = (listed(), listed());
+    assert!(queue_ack(&bob, &mut alice, first).await.is_some());
+    // The receiver of the second network reads one more copy of the text.
+    let again = AckDue::shown_again_for_a_test(alice.remote(), id(7));
+    bob.profile
+        .keep_ack_owed(&again, &bob.profile.use_for_tests(second.as_bytes()));
+    let queued = || {
+        let names = bob.profile.database.names_with_prefix("outbox.q.v1.");
+        names.unwrap().len()
+    };
+
+    let sent = queue_ack(&bob, &mut alice, late).await;
+
+    assert!(sent.is_none(), "the entry is owed in the other network");
+    let Some(Seen::Owed(owed)) = entry(&bob, &alice, &id(7)) else {
+        panic!("the entry stays owed");
+    };
+    assert_eq!(owed.network(), second.as_bytes());
+    let listed_in = |network| {
+        let due = bob.profile.owed_acks_of(&alice.account_id(), network);
+        due.len()
+    };
+    // The first text of the session is owed in `public`: each network lists only its own entry.
+    assert_eq!(listed_in(&second), 1);
+    assert_eq!(listed_in(&public()), 1);
+    assert_eq!(queued(), 1, "the acknowledgement of the first network");
+
+    holds_grant_in(&bob, &alice, b"second");
+    let handle = bob.profile.device_account().unwrap();
+    let sent = bob
+        .profile
+        .queue_ack(
+            &mut alice.served,
+            &handle,
+            &clock(),
+            &again,
+            &bob.profile.use_for_tests(second.as_bytes()),
+        )
+        .await;
+    assert!(sent.is_some());
+    assert!(matches!(
+        entry(&bob, &alice, &id(7)),
+        Some(Seen::Shown { .. })
+    ));
+    assert_eq!(queued(), 2);
+}
+
+#[tokio::test]
 async fn an_acknowledgement_that_cannot_be_queued_leaves_the_entry_owed() {
     let (alice, mut bob) = established().await;
     // Accepted, no grant of her mailbox held: nothing can be queued.
     with_mailbox(&bob, b"public");
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let mut alice = alice;
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob
+        .profile
+        .inbox(clock())
+        .reading(&bob.profile.use_for_tests(b"public"));
     let (_, replies) = open_in(&bob, &mut inbox, &sealed).unwrap();
 
     let queued = queue_ack(&bob, &mut alice, replies.ack.unwrap()).await;
@@ -483,7 +636,10 @@ async fn an_acknowledgement_that_cannot_be_queued_leaves_the_entry_owed() {
 async fn an_acknowledgement_that_finds_the_outbox_full_leaves_the_entry_owed_and_queues_nothing() {
     let (mut alice, mut bob) = bob_accepted_alice().await;
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob
+        .profile
+        .inbox(clock())
+        .reading(&bob.profile.use_for_tests(b"public"));
     let (_, replies) = open_in(&bob, &mut inbox, &sealed).unwrap();
     super::delivery_ack::fill_the_acknowledgement_share(&bob).await;
 
@@ -500,7 +656,10 @@ async fn a_duplicate_of_a_shown_entry_of_an_accepted_correspondent_is_acknowledg
     let first = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let again = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let once_more = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob
+        .profile
+        .inbox(clock())
+        .reading(&bob.profile.use_for_tests(b"public"));
     let (_, replies) = open_in(&bob, &mut inbox, &first).unwrap();
     queue_ack(&bob, &mut alice, replies.ack.unwrap())
         .await
@@ -532,12 +691,13 @@ async fn a_duplicate_of_a_shown_entry_of_an_accepted_correspondent_is_acknowledg
 async fn a_duplicate_of_an_owed_entry_sends_nothing() {
     let (alice, mut bob) = established().await;
     with_mailbox(&bob, b"public");
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let first = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let again = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob
+        .profile
+        .inbox(clock())
+        .reading(&bob.profile.use_for_tests(b"public"));
     open_in(&bob, &mut inbox, &first).unwrap();
     assert!(matches!(entry(&bob, &alice, &id(7)), Some(Seen::Owed(_))));
 
@@ -558,7 +718,10 @@ async fn a_duplicate_from_an_account_that_is_not_accepted_is_acknowledged_by_nob
     let (alice, mut bob) = established().await;
     let first = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let again = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob
+        .profile
+        .inbox(clock())
+        .reading(&bob.profile.use_for_tests(b"public"));
     let (_, replies) = open_in(&bob, &mut inbox, &first).unwrap();
     assert!(replies.ack.is_none());
     assert!(matches!(entry(&bob, &alice, &id(7)), Some(Seen::Owed(_))));
@@ -576,7 +739,10 @@ async fn a_message_request_read_and_not_accepted_is_shown_once_when_its_copy_is_
     let (alice, mut bob) = established().await;
     let request = send_id(&alice, &mut bob, b"may I?", id(7)).await;
     let resealed = send_id(&alice, &mut bob, b"may I?", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob
+        .profile
+        .inbox(clock())
+        .reading(&bob.profile.use_for_tests(b"public"));
     assert_eq!(
         open_in(&bob, &mut inbox, &request).unwrap().0.as_slice(),
         b"may I?"
@@ -587,11 +753,8 @@ async fn a_message_request_read_and_not_accepted_is_shown_once_when_its_copy_is_
     assert!(matches!(second, Err(ReceiveError::AlreadyShown)));
     assert!(inbox.take_duplicate_ack().is_none());
     assert_eq!(
-        texts(&bob, &alice)
-            .iter()
-            .filter(|t| *t == b"may I?")
-            .count(),
-        1
+        request_texts(&bob, &alice),
+        [b"first".to_vec(), b"may I?".to_vec()]
     );
 }
 
@@ -600,7 +763,10 @@ async fn a_re_acknowledgement_that_cannot_be_queued_turns_the_shown_entry_into_a
     let (mut alice, mut bob) = bob_accepted_alice().await;
     let first = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let again = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob
+        .profile
+        .inbox(clock())
+        .reading(&bob.profile.use_for_tests(b"public"));
     // The acknowledgement of the first copy is queued, so the entry is in the shown form.
     let (_, replies) = open_in(&bob, &mut inbox, &first).unwrap();
     queue_ack(&bob, &mut alice, replies.ack.unwrap())
@@ -632,9 +798,7 @@ async fn an_owed_entry_settles_once_a_grant_is_held_and_not_again_after_a_restar
     let (alice, mut bob) = established().await;
     let mut alice = alice;
     with_mailbox(&bob, b"public");
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
     open(&bob, &sealed).unwrap();
     // The first text of the session, read before the acceptance, is owed too.
@@ -672,17 +836,17 @@ async fn an_owed_entry_settles_once_a_grant_is_held_and_not_again_after_a_restar
 async fn an_owed_entry_whose_device_no_longer_holds_its_key_is_settled_with_nothing_sent() {
     let (alice, bob) = established().await;
     with_mailbox(&bob, b"public");
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     holds_grant_of(&bob, &alice);
     let name = pigeon_store::seen_messages::owed_row_name(&alice.account_id(), &id(7));
-    // An owed entry for device 1 of Alice written for a key she does not hold.
-    let mut value = vec![0x02];
+    // An owed entry of another network for device 1 of Alice, for a key she does not hold.
+    let mut value = vec![0x03];
     value.extend_from_slice(&5_u64.to_be_bytes());
     value.extend_from_slice(&6_u64.to_be_bytes());
     value.extend_from_slice(&[0xEE; 32]);
     value.push(alice.account.device_id().get());
+    value.push(7);
+    value.extend_from_slice(b"another");
     bob.plant_row_at(&name, &value);
 
     let due = bob.profile.owed_acks(None);
@@ -708,9 +872,7 @@ async fn owed_acknowledgements_are_listed_in_the_order_of_their_names() {
     let (alice, mut bob) = established().await;
     let carol = party("carol", 3).await;
     for peer in [&alice, &carol] {
-        bob.profile
-            .add_correspondent_crypto(&peer.account_id())
-            .unwrap();
+        bob.profile.accept_request_for_a_test(&peer.account_id());
     }
     let _ = &mut bob;
     // Carol's contact is stored by the records she attaches to a first message.
@@ -745,6 +907,7 @@ async fn owed_acknowledgements_are_listed_in_the_order_of_their_names() {
 #[tokio::test]
 async fn no_history_delete_removes_a_seen_id_and_no_sweep_removes_a_history_row() {
     let (alice, mut bob) = established().await;
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
     open(&bob, &sealed).unwrap();
     assert_eq!(texts(&bob, &alice).len(), 2);
@@ -767,12 +930,10 @@ async fn no_history_delete_removes_a_seen_id_and_no_sweep_removes_a_history_row(
 }
 
 #[tokio::test]
-async fn deleting_a_contact_removes_no_seen_id_of_it() {
+async fn deleting_a_contact_keeps_the_seen_id_of_it_and_settles_what_it_was_owed() {
     let (alice, mut bob) = established().await;
     with_mailbox(&bob, b"public");
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
     open(&bob, &sealed).unwrap();
     let held = entry(&bob, &alice, &id(7));
@@ -780,16 +941,29 @@ async fn deleting_a_contact_removes_no_seen_id_of_it() {
 
     bob.profile.delete_contact(&alice.account_id()).unwrap();
 
-    assert_eq!(entry(&bob, &alice, &id(7)), held, "the seen id stays");
+    let after = entry(&bob, &alice, &id(7));
+    let Some(Seen::Shown {
+        first_seen,
+        sender_time_ms,
+    }) = after
+    else {
+        panic!("the id stays, settled: {after:?}");
+    };
+    let Some(Seen::Owed(owed)) = held else {
+        unreachable!("asserted above");
+    };
+    assert_eq!(
+        (first_seen, sender_time_ms),
+        (owed.first_seen(), owed.sender_time_ms()),
+        "the same time of first sight and sender time"
+    );
 }
 
 #[tokio::test]
 async fn a_text_whose_id_cannot_be_recorded_is_still_shown_and_acknowledged_by_nobody() {
     let (alice, mut bob) = established().await;
     with_mailbox(&bob, b"public");
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let name = pigeon_store::seen_messages::shown_row_name(&alice.account_id(), &id(7));
     let planted = std::rc::Rc::new(std::cell::Cell::new(false));
@@ -806,7 +980,10 @@ async fn a_text_whose_id_cannot_be_recorded_is_still_shown_and_acknowledged_by_n
             planted.set(true);
         })
     };
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob
+        .profile
+        .inbox(clock())
+        .reading(&bob.profile.use_for_tests(b"public"));
 
     let (received, replies) = open_in(&bob, &mut inbox, &sealed).unwrap();
 
@@ -822,7 +999,11 @@ async fn the_handler_of_the_receiver_hands_over_the_acknowledgement_of_a_copy_it
     let (mut alice, mut bob) = bob_accepted_alice().await;
     let first = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let again = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut opens = ProfileOpens::new(bob.profile.inbox(clock()));
+    let mut opens = ProfileOpens::new(
+        bob.profile
+            .inbox(clock())
+            .reading(&bob.profile.use_for_tests(b"public")),
+    );
 
     opens
         .open(&bob.account, &first, BlobSource::Mailbox)

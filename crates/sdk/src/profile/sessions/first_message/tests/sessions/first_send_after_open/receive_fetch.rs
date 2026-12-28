@@ -7,20 +7,17 @@
 //!
 //! The trigger is the open of the message, never the claim of its envelope: the first open
 //! authenticates the device on the stored session (or binds the first message to a device the
-//! contact rules accepted) and is rolled back; the receiver fetches the contact's list once
-//! per contact per open and opens the blob once more, and that second open is final.
+//! contact rules accepted) and is rolled back; the receiver fetches the contact's list and opens
+//! the blob once more. What happens while no node answers is in `receive_hold.rs`.
 
 use std::{
     collections::HashMap,
     future::{Future, pending, ready},
     pin::Pin,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 use pigeon_core::{account::Account, envelope::Envelope};
-use pigeon_crypto::clock::timeout;
-use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::{
     directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind},
     mailbox_id::MailboxId,
@@ -44,33 +41,36 @@ use crate::{
         PutPermit, SendPermit, ViaClient,
     },
     profile::{ContactListLearner, ReceiverDirectory},
+    test_support::read_limit::ReadLimit,
 };
 
 /// What the directory double serves and what it was asked.
 #[derive(Default)]
-struct Served {
+pub(super) struct Served {
     /// The `DeviceList` of each account, by the bytes of the account id.
     lists: HashMap<Vec<u8>, Vec<u8>>,
     /// The list requests the node got, answered or not.
     asked: usize,
     /// The node does not answer.
     down: bool,
+    /// A fetch starts and never ends.
+    hangs: bool,
 }
 
 /// A directory node that serves the list a test gave it for the account asked, and nothing else.
 #[derive(Clone, Default)]
-struct Lists(Arc<Mutex<Served>>);
+pub(super) struct Lists(Arc<Mutex<Served>>);
 
 impl Lists {
     /// A node that serves the list `party` published.
-    fn of(party: &Party) -> Self {
+    pub(super) fn of(party: &Party) -> Self {
         let lists = Self::default();
         lists.serve(party, party.device_list.clone());
         lists
     }
 
     /// From now on the node serves `list` for the account of `party`.
-    fn serve(&self, party: &Party, list: Vec<u8>) {
+    pub(super) fn serve(&self, party: &Party, list: Vec<u8>) {
         self.0
             .lock()
             .unwrap()
@@ -78,12 +78,16 @@ impl Lists {
             .insert(party.account_id().as_bytes().to_vec(), list);
     }
 
-    fn set_down(&self, down: bool) {
+    pub(super) fn set_down(&self, down: bool) {
         self.0.lock().unwrap().down = down;
     }
 
+    pub(super) fn set_hanging(&self, hangs: bool) {
+        self.0.lock().unwrap().hangs = hangs;
+    }
+
     /// How many list requests the node got.
-    fn asked(&self) -> usize {
+    pub(super) fn asked(&self) -> usize {
         self.0.lock().unwrap().asked
     }
 }
@@ -124,24 +128,16 @@ impl DirectoryNode for Lists {
 
 /// The class N connection of a receiver: it fetches the list of a held contact on the production
 /// connection over [`Lists`] and has no other duty, so every request it makes is that fetch.
-struct Contacts {
+pub(super) struct Contacts {
     connection: DirectoryClient<Lists>,
-    /// The fetch starts and never ends.
-    hangs: bool,
+    lists: Lists,
 }
 
 impl Contacts {
-    fn over(lists: &Lists) -> Self {
+    pub(super) fn over(lists: &Lists) -> Self {
         Self {
             connection: DirectoryClient::new(lists.clone()),
-            hangs: false,
-        }
-    }
-
-    fn hanging(lists: &Lists) -> Self {
-        Self {
-            connection: DirectoryClient::new(lists.clone()),
-            hangs: true,
+            lists: lists.clone(),
         }
     }
 }
@@ -162,7 +158,7 @@ impl ContactListLearner for Contacts {
         profile: &'call Profile,
         peer: &'call AccountId,
     ) -> Pin<Box<dyn Future<Output = Result<(), SdkError>> + 'call>> {
-        if self.hangs {
+        if self.lists.0.lock().unwrap().hangs {
             return Box::pin(pending());
         }
         self.connection.learn_contact_list(profile, peer)
@@ -191,11 +187,28 @@ impl OwnListLearner for OwnListOnly {
 impl ReceiverDirectory for OwnListOnly {}
 
 /// Both connections of a receiver: the node serves `mailbox` from the own mailbox and `intro` from
-/// the own intro queue, and confirms and writes nothing.
+/// the own intro queue, counts the blobs the receiver confirms and keeps serving them.
 #[derive(Clone, Default)]
-struct Queues {
+pub(super) struct Queues {
     mailbox: Vec<Vec<u8>>,
     intro: Vec<Vec<u8>>,
+    confirmed: Confirmed,
+    /// Ends the test when a poll never answers.
+    limit: Arc<ReadLimit>,
+}
+
+/// How many confirmed blobs the node of a receiver saw.
+#[derive(Clone, Default)]
+pub(super) struct Confirmed(Arc<Mutex<usize>>);
+
+impl Confirmed {
+    pub(super) fn count(&self) -> usize {
+        *self.0.lock().unwrap()
+    }
+
+    fn add(&self, blobs: usize) {
+        *self.0.lock().unwrap() += blobs;
+    }
 }
 
 impl OwnMailboxNode for Queues {
@@ -207,10 +220,15 @@ impl OwnMailboxNode for Queues {
         ready(Ok(()))
     }
 
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        None
+    }
+
     fn fetch(
         &mut self,
         _mailbox_key: &pigeon_crypto::mailbox_key::MailboxKey,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
+        self.limit.restart();
         ready(Ok(self.mailbox.clone()))
     }
 
@@ -218,8 +236,9 @@ impl OwnMailboxNode for Queues {
         &mut self,
         _mailbox_key: &pigeon_crypto::mailbox_key::MailboxKey,
         _confirm_ts_ms: u64,
-        _digests: &MailboxBlobDigests,
+        digests: &MailboxBlobDigests,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        self.confirmed.add(digests.as_slice().len());
         ready(Ok(()))
     }
 }
@@ -239,15 +258,17 @@ impl IntroNode for Queues {
         _own: &OwnIntroQueue,
         _signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
+        self.limit.restart();
         ready(Ok(self.intro.clone()))
     }
 
     fn confirm_own_intro(
         &mut self,
         _own: &OwnIntroQueue,
-        _names: &IntroBlobNames,
+        names: &IntroBlobNames,
         _signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        self.confirmed.add(names.as_slice().len());
         ready(Ok(()))
     }
 }
@@ -268,38 +289,54 @@ impl OutboundNode for Queues {
 /// The receiver of `alice` over the blobs of its two sources, built the way the product builds it.
 fn receiver_over<'profile>(
     alice: &'profile Party,
-    (mailbox, intro): (Vec<Vec<u8>>, Vec<Vec<u8>>),
+    blobs: (Vec<Vec<u8>>, Vec<Vec<u8>>),
     directory: Option<Box<dyn ReceiverDirectory + 'profile>>,
 ) -> Receiver<'profile, Queues, Queues> {
+    receiver_counting(alice, blobs, directory).0
+}
+
+/// As [`receiver_over`], with the count of the blobs the receiver confirms.
+pub(super) fn receiver_counting<'profile>(
+    alice: &'profile Party,
+    (mailbox, intro): (Vec<Vec<u8>>, Vec<Vec<u8>>),
+    directory: Option<Box<dyn ReceiverDirectory + 'profile>>,
+) -> (Receiver<'profile, Queues, Queues>, Confirmed) {
+    let confirmed = Confirmed::default();
     let record = alice
         .profile
         .vault
         .mailbox(&alice.profile.database, &public())
         .unwrap()
         .expect("the profile has its mailbox (may_grant)");
-    Receiver::over_for_tests(
+    let receiver = Receiver::over_for_tests(
         &alice.profile,
         Arc::new(alice.profile.device_account().unwrap()),
         (
             Queues {
                 mailbox,
                 intro: Vec::new(),
+                confirmed: confirmed.clone(),
+                limit: Arc::default(),
             },
             Queues {
                 mailbox: Vec::new(),
                 intro,
+                confirmed: confirmed.clone(),
+                limit: Arc::default(),
             },
         ),
         record,
         directory,
-    )
+    );
+    (receiver, confirmed)
 }
 
 /// Every message the receiver hands out, in order, until a poll has nothing more.
-async fn drain(receiver: &mut Receiver<'_, Queues, Queues>) -> Vec<InboxOutcome> {
+pub(super) async fn drain(receiver: &mut Receiver<'_, Queues, Queues>) -> Vec<InboxOutcome> {
     let mut outcomes = Vec::new();
     while let Some(outcome) = receiver.poll().await.unwrap() {
         outcomes.push(outcome);
+        assert!(outcomes.len() <= 1_000, "the receiver has an end");
     }
     outcomes
 }
@@ -316,7 +353,7 @@ async fn read(alice: &Party, blobs: Vec<Vec<u8>>, lists: &Lists) -> Vec<InboxOut
 }
 
 /// Whether `outcome` is the message `text` named as sent by the device of `from`.
-fn is_named(outcome: &InboxOutcome, text: &[u8], from: &Party) -> bool {
+pub(super) fn is_named(outcome: &InboxOutcome, text: &[u8], from: &Party) -> bool {
     matches!(
         outcome,
         InboxOutcome::Message(shown, sender)
@@ -327,13 +364,13 @@ fn is_named(outcome: &InboxOutcome, text: &[u8], from: &Party) -> bool {
 }
 
 /// Whether `outcome` is the message `text` with no sender.
-fn is_unnamed(outcome: &InboxOutcome, text: &[u8]) -> bool {
+pub(super) fn is_unnamed(outcome: &InboxOutcome, text: &[u8]) -> bool {
     matches!(outcome, InboxOutcome::UnconfirmedMessage(shown) if shown.as_slice() == text)
 }
 
 /// Alice wrote to Bob, Bob opened it, and Alice holds Bob as an accepted correspondent and has a
 /// mailbox; Bob has a session with Alice's device.
-async fn alice_holds_bob() -> (Party, Party) {
+pub(super) async fn alice_holds_bob() -> (Party, Party) {
     let (alice, bob) = alice_wrote_to_bob().await;
     may_grant(&alice, &bob);
     (alice, bob)
@@ -473,44 +510,7 @@ async fn a_contact_confirmed_by_a_send_in_this_open_makes_no_receive_fetch() {
     );
 }
 
-// What a failed or refused fetch leaves.
-
-#[tokio::test]
-async fn a_failed_receive_fetch_leaves_the_message_unnamed_and_is_not_retried_this_open() {
-    let (mut alice, bob) = alice_holds_bob().await;
-    let one = send(&bob, &mut alice, b"one").await.unwrap();
-    let two = send(&bob, &mut alice, b"two").await.unwrap();
-    alice.restart();
-    let lists = Lists::of(&bob);
-    lists.set_down(true);
-
-    let outcomes = read(&alice, vec![one, two], &lists).await;
-
-    assert_eq!(outcomes.len(), 2, "both are returned");
-    assert!(is_unnamed(&outcomes[0], b"one") && is_unnamed(&outcomes[1], b"two"));
-    assert_eq!(lists.asked(), 1, "no retry in this open");
-}
-
-#[tokio::test]
-async fn the_next_open_asks_again_after_a_failed_receive_fetch() {
-    let (mut alice, bob) = alice_holds_bob().await;
-    let one = send(&bob, &mut alice, b"one").await.unwrap();
-    alice.restart();
-    let lists = Lists::of(&bob);
-    lists.set_down(true);
-    assert!(is_unnamed(
-        &read(&alice, vec![one], &lists).await[0],
-        b"one"
-    ));
-    let two = send(&bob, &mut alice, b"two").await.unwrap();
-    alice.restart();
-    lists.set_down(false);
-
-    let outcomes = read(&alice, vec![two], &lists).await;
-
-    assert!(is_named(&outcomes[0], b"two", &bob));
-    assert_eq!(lists.asked(), 2);
-}
+// What a refused fetch leaves.
 
 #[tokio::test]
 async fn a_refused_list_leaves_the_message_unnamed() {
@@ -526,32 +526,6 @@ async fn a_refused_list_leaves_the_message_unnamed() {
 
     assert!(is_unnamed(&outcomes[0], b"from Bob"));
     assert_eq!(lists.asked(), 1);
-}
-
-#[tokio::test]
-async fn a_dropped_poll_during_the_receive_fetch_leaves_the_message_unnamed_on_the_next_read() {
-    let (mut alice, bob) = alice_holds_bob().await;
-    let message = send(&bob, &mut alice, b"cut").await.unwrap();
-    alice.restart();
-    let lists = Lists::of(&bob);
-    let mut receiver = receiver_over(
-        &alice,
-        (vec![message], Vec::new()),
-        Some(Box::new(Contacts::hanging(&lists))),
-    );
-    let cut = timeout(&TokioTimer, Duration::from_millis(50), receiver.poll()).await;
-    assert!(cut.is_err(), "the fetch never ended: the poll was dropped");
-
-    let after = receiver
-        .poll()
-        .await
-        .unwrap()
-        .expect("the next read opens it");
-
-    assert!(
-        is_unnamed(&after, b"cut"),
-        "the try was marked: fail closed"
-    );
 }
 
 // What does not trigger a fetch.
@@ -615,10 +589,18 @@ async fn a_message_request_sender_makes_no_receive_fetch() {
 
     let outcomes = read(&alice, vec![later], &lists).await;
 
+    let bob_id = crate::identifiers::AccountId::from_crypto(bob.account_id());
     assert!(
-        is_unnamed(&outcomes[0], b"a later message"),
+        matches!(&outcomes[0], InboxOutcome::MessageRequest { account } if *account == bob_id),
         "Bob is no accepted correspondent"
     );
+    let kept = alice.profile.message_request_texts(&bob_id).unwrap();
+    let texts: Vec<_> = kept
+        .texts()
+        .iter()
+        .map(crate::messenger::MessageRequestText::text)
+        .collect();
+    assert_eq!(texts, [&b"a first message"[..], b"a later message"]);
     assert_eq!(lists.asked(), 0);
 }
 
@@ -701,7 +683,7 @@ async fn the_deferred_open_leaves_ratchet_history_and_seen_ids_unchanged() {
     let seen = seen_names(&alice);
     let mut asking = alice.profile.inbox(clock()).asking_for_contact_lists();
 
-    let deferred = asking.open(&alice.account, &message);
+    let deferred = asking.read(&alice.account, &message);
 
     assert!(
         matches!(deferred, Err(ReceiveError::ContactListDue)),
@@ -730,13 +712,12 @@ async fn the_deferred_open_leaves_ratchet_history_and_seen_ids_unchanged() {
     assert!(entry(&alice, &bob, &id(7)).is_none());
     // The second open, after the fetch: the same blob opens, named, and is stored.
     let bob_id = bob.account_id();
-    assert!(alice.profile.try_first_receive_list_fetch(&bob_id));
     alice
         .profile
         .learn_contact_list(&mut bob.served, &bob_id)
         .await
         .unwrap();
-    let opened = asking.open(&alice.account, &message).unwrap();
+    let opened = asking.read(&alice.account, &message).unwrap();
     assert_eq!(opened.confirmed_sender(), Some(&bob.remote()));
     assert_ne!(
         alice.row_for(&bob).unwrap(),
@@ -752,23 +733,18 @@ async fn a_copy_of_a_text_shown_before_is_refused_as_shown_and_waits_for_no_list
     let copy = send_id(&bob, &mut alice, b"twice", id(9)).await;
     let again = send_id(&bob, &mut alice, b"twice", id(9)).await;
     alice.restart();
+    Contacts::over(&Lists::of(&bob))
+        .learn_contact_list(&alice.profile, &bob.account_id())
+        .await
+        .unwrap();
     let mut asking = alice.profile.inbox(clock()).asking_for_contact_lists();
-    assert!(matches!(
-        asking.open(&alice.account, &copy),
-        Err(ReceiveError::ContactListDue)
-    ));
-    assert!(
-        alice
-            .profile
-            .try_first_receive_list_fetch(&bob.account_id())
-    );
-    let shown = asking.open(&alice.account, &copy).unwrap();
-    assert!(is_unconfirmed_with(&shown, b"twice"));
+    let shown = asking.read(&alice.account, &copy).unwrap();
+    assert!(matches!(*shown, Received::Message(..)), "stored and shown");
     drop(asking);
     alice.restart();
     let mut asking = alice.profile.inbox(clock()).asking_for_contact_lists();
 
-    let second = asking.open(&alice.account, &again);
+    let second = asking.read(&alice.account, &again);
 
     assert!(
         matches!(second, Err(ReceiveError::AlreadyShown)),
@@ -791,7 +767,7 @@ async fn a_first_message_deferred_for_a_list_stores_nothing_and_asks_once() {
     let before = stored(&alice);
     let mut asking = alice.profile.inbox(clock()).asking_for_contact_lists();
 
-    let deferred = asking.open(&alice.account, &first);
+    let deferred = asking.read(&alice.account, &first);
 
     assert!(
         matches!(deferred, Err(ReceiveError::ContactListDue)),
@@ -802,12 +778,12 @@ async fn a_first_message_deferred_for_a_list_stores_nothing_and_asks_once() {
         before,
         "no session, no seen base key, no history row, no spent prekey was stored"
     );
-    assert!(
-        alice
-            .profile
-            .try_first_receive_list_fetch(&bob.account_id())
-    );
-    let opened = asking.open(&alice.account, &first).unwrap();
+    alice
+        .profile
+        .contact_list_fetch(bob.account_id())
+        .unwrap()
+        .answered();
+    let opened = asking.read(&alice.account, &first).unwrap();
     assert!(
         is_unconfirmed_with(&opened, b"first"),
         "no list was fetched, so no sender"
@@ -815,17 +791,8 @@ async fn a_first_message_deferred_for_a_list_stores_nothing_and_asks_once() {
 }
 
 /// Every record of the profile of `party`, by name.
-fn stored(party: &Party) -> Vec<(String, Vec<u8>)> {
-    let database = &party.profile.database;
-    database
-        .names_with_prefix("")
-        .unwrap()
-        .into_iter()
-        .map(|name| {
-            let value = database.get(&name).unwrap().map(|bytes| bytes.to_vec());
-            (name, value.unwrap_or_default())
-        })
-        .collect()
+pub(super) fn stored(party: &Party) -> Vec<(String, Vec<u8>)> {
+    party.profile.rows_for_a_test()
 }
 
 // The residual and the revocation.
@@ -836,14 +803,26 @@ async fn a_restored_profile_refuses_a_message_of_a_revoked_device_after_the_rece
     may_grant(&alice, &bob);
     let lists = Lists::of(&bob);
     lists.serve(&bob, revoking);
+    let seen = seen_names(&alice);
+    let (mut receiver, confirmed) = receiver_counting(
+        &alice,
+        (from_the_thief, Vec::new()),
+        Some(Box::new(Contacts::over(&lists))),
+    );
 
-    let outcomes = read(&alice, from_the_thief, &lists).await;
+    let outcomes = drain(&mut receiver).await;
 
     assert!(
         outcomes.is_empty(),
         "the served list names no device of Bob: both are refused"
     );
     assert_eq!(lists.asked(), 1, "one fetch for the contact");
+    assert_eq!(seen_names(&alice), seen, "no id is recorded");
+    assert!(
+        alice.profile.owed_acks(None).is_empty(),
+        "nothing is acknowledged"
+    );
+    assert_eq!(confirmed.count(), 2, "the node may delete both");
 }
 
 #[tokio::test]

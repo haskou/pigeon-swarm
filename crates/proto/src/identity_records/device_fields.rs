@@ -13,6 +13,7 @@ use super::layout;
 use super::limits::{
     ACCOUNT_ID_BYTES, DEVICE_AUTH_PUBLIC_KEY_BYTES, MAX_DEVICE_ENTRIES, MAX_DEVICE_ID,
 };
+use crate::signing_domain::{Identity, SigningDomain};
 
 /// Whether a [`DeviceList`] entry's key is still valid or revoked for good.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,7 +100,7 @@ impl DeviceList {
 }
 
 impl IdentityRecordFields for DeviceList {
-    const DOMAIN: &'static [u8] = DEVICE_LIST_DOMAIN;
+    const DOMAIN: SigningDomain<Identity> = DEVICE_LIST_DOMAIN;
     const KNOWN_EXTENSION_TYPES: &'static [u32] = KNOWN_DEVICE_LIST_EXTENSIONS;
 
     fn account_id(&self) -> &[u8; ACCOUNT_ID_BYTES] {

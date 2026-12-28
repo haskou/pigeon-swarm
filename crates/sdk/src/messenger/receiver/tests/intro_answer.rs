@@ -16,6 +16,7 @@ use pigeon_core::grants::gate::GrantRefusal as CoreGrantRefusal;
 use std::{
     cell::{Cell, RefCell},
     future::{Future, ready},
+    path::PathBuf,
     rc::Rc,
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -24,6 +25,7 @@ use std::{
 use pigeon_core::{
     account::Account,
     outbound::{OutboundConversation, SendingDevice},
+    outbox::inbox_read::OwnMailboxes,
     payload::{BlobSource, OutgoingOwnGrant, OutgoingPayload, SizeClass},
     registration::{FIRST_VERSION, PublicationRoom, network_ids, test_support::first_batch},
 };
@@ -66,22 +68,29 @@ use crate::{
         test_hook,
     },
     scripted::MemoryDirectory,
-    test_signing,
+    test_support::signing,
 };
+
+mod after_open;
+mod local_walks;
+mod long_text;
+mod settle;
+mod still_to_tell;
+mod strangers;
 
 /// The profile of `fixture` holds the contact of the account of `seed`, whose
 /// verified `IdentityDoc` lists `networks`, and returns its one device as a
 /// contact sees it. The account is not a correspondent yet.
 fn held_peer(fixture: &Fixture, seed: &'static [u8; 64], networks: &[&[u8]]) -> RemoteDevice {
     let account = Account::for_device(
-        crate::test_seed::from_provisioning(seed).unwrap(),
+        crate::test_support::seed::from_provisioning(seed).unwrap(),
         DeviceId::new(1).unwrap(),
         RegistrationId::generate(),
     );
     let key = DeviceAuthKey::generate_for_tests().unwrap();
     let listed: Vec<Vec<u8>> = networks.iter().map(|name| name.to_vec()).collect();
     let records =
-        test_signing::first_records(&account, &key, network_ids(&listed).unwrap(), &SystemClock)
+        signing::first_records(&account, &key, network_ids(&listed).unwrap(), &SystemClock)
             .unwrap();
     let contact = fixture
         .scene
@@ -217,17 +226,24 @@ fn public() -> NetworkId {
 
 /// A real profile of one device with its published records and the directory
 /// that serves what a node would about it.
-struct Peer {
+pub(super) struct Peer {
     directory: tempfile::TempDir,
     seed: Vec<u8>,
-    profile: Profile,
-    account: Account,
-    identity_doc: Vec<u8>,
-    device_list: Vec<u8>,
+    pub(super) profile: Profile,
+    pub(super) account: Account,
+    pub(super) identity_doc: Vec<u8>,
+    pub(super) device_list: Vec<u8>,
     served: DirectoryClient<MemoryDirectory>,
+    /// The ids of its one-time prekeys, in the order the directory hands them out.
+    pub(super) one_time_ids: Vec<u32>,
 }
 
-async fn peer(word: &str, device_id: u8) -> Peer {
+pub(super) async fn peer(word: &str, device_id: u8) -> Peer {
+    peer_in(word, device_id, &ProfileEnvironment::for_open()).await
+}
+
+/// As [`peer`], with the profile opened in `environment` (a test that moves its wall clock).
+pub(super) async fn peer_in(word: &str, device_id: u8, environment: &ProfileEnvironment) -> Peer {
     let seed = seed_of(word);
     let directory = tempfile::tempdir().unwrap();
     let profile = Profile::open_or_create_as_device_in(
@@ -235,13 +251,13 @@ async fn peer(word: &str, device_id: u8) -> Peer {
         PASSWORD.as_bytes(),
         &seed,
         SdkDeviceId::from_crypto(DeviceId::new(device_id).unwrap()),
-        &ProfileEnvironment::for_open(),
+        environment,
     )
     .unwrap();
     let account = profile.account(&seed).unwrap();
     let key = profile.device_key_for_test();
     let mut served = DirectoryClient::new(MemoryDirectory::default());
-    let mut records = test_signing::first_records(
+    let mut records = signing::first_records(
         &account,
         key,
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -267,6 +283,7 @@ async fn peer(word: &str, device_id: u8) -> Peer {
         )
         .unwrap();
     let (identity_doc, device_list) = (records.identity_doc.clone(), records.device_list.clone());
+    let one_time_ids = batch.one_time_prekeys.iter().map(|key| key.id).collect();
     let permit = || crate::port::SendPermit::for_test();
     served
         .publish_record_proto(RecordKind::IdentityDoc, records.identity_doc, permit())
@@ -289,16 +306,105 @@ async fn peer(word: &str, device_id: u8) -> Peer {
         identity_doc,
         device_list,
         served,
+        one_time_ids,
     }
 }
 
 impl Peer {
-    fn id(&self) -> AccountId {
+    pub(super) fn id(&self) -> AccountId {
         self.account.account_id().unwrap()
     }
 
+    /// The application started again: the profile is dropped and opened from its file in
+    /// `environment`.
+    pub(super) fn reopened_in(self, environment: &ProfileEnvironment) -> Self {
+        drop(self.profile);
+        let profile = Profile::open_or_create_as_device_in(
+            &self.directory.path().join("profile.db"),
+            PASSWORD.as_bytes(),
+            &self.seed,
+            SdkDeviceId::from_crypto(self.account.device_id()),
+            environment,
+        )
+        .unwrap();
+        Self { profile, ..self }
+    }
+
+    /// The list of this peer's account that removes its device reaches its profile.
+    pub(super) fn remove_this_device(&self) {
+        self.profile
+            .observe_received_own_list(
+                &self.id(),
+                self.account.keys().unwrap(),
+                &removing_list(self),
+            )
+            .unwrap();
+        assert!(matches!(
+            self.profile.refuse_sending_when_removed(),
+            Err(SdkError::OwnDeviceRemoved)
+        ));
+    }
+
+    /// What brings the list that removes this device to its profile when it runs, through another
+    /// handle of the file opened in `environment`, and then does `after` with that handle.
+    pub(super) fn removal_by_another_handle(
+        &self,
+        environment: &ProfileEnvironment,
+        after: impl FnOnce(&Profile) + Send + 'static,
+    ) -> impl FnOnce() + Send + 'static {
+        let (id, list, seed) = (self.id(), removing_list(self), self.seed.clone());
+        let other = Profile::sharing_the_file(|| {
+            Profile::open_or_create_as_device_in(
+                &self.directory.path().join("profile.db"),
+                PASSWORD.as_bytes(),
+                &self.seed,
+                SdkDeviceId::from_crypto(self.account.device_id()),
+                environment,
+            )
+        })
+        .unwrap();
+        move || {
+            let account = other.account(&seed).unwrap();
+            other
+                .observe_received_own_list(&id, account.keys().unwrap(), &list)
+                .unwrap();
+            after(&other);
+        }
+    }
+
+    /// Every file of the profile, as a copy of its folder.
+    pub(super) fn files(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        let entries = std::fs::read_dir(self.directory.path()).unwrap();
+        let paths = entries.map(|entry| entry.unwrap().path());
+        paths
+            .map(|path| (path.clone(), std::fs::read(&path).unwrap()))
+            .collect()
+    }
+
+    /// The application started again in `environment` from `files`, an older copy of the profile.
+    pub(super) fn restored_in(
+        self,
+        files: &[(PathBuf, Vec<u8>)],
+        environment: &ProfileEnvironment,
+    ) -> Self {
+        // Closed before its files are replaced.
+        drop(self.profile);
+        for (path, bytes) in files {
+            pigeon_test_support::files::write(path, bytes).unwrap();
+        }
+        let profile = Profile::open_or_create_as_device_in(
+            &self.directory.path().join("profile.db"),
+            PASSWORD.as_bytes(),
+            &self.seed,
+            SdkDeviceId::from_crypto(self.account.device_id()),
+            environment,
+        )
+        .unwrap();
+        Self { profile, ..self }
+    }
+
     /// This peer's device as a contact sees it.
-    fn remote(&self) -> RemoteDevice {
+    pub(super) fn remote(&self) -> RemoteDevice {
         self.profile
             .published_records_crypto(&self.id())
             .unwrap()
@@ -325,6 +431,25 @@ impl Peer {
     /// `self` seals `text` for the device of `to` through the directory `to`
     /// serves, as a first message into the intro queue.
     async fn first_message_to(&self, to: &mut Self, text: &[u8]) -> Vec<u8> {
+        self.first_message_for(to, text, SdkSizeClass::IntroQueue)
+            .await
+    }
+
+    /// Stores the records that `peer` published when this peer holds none of its account: a send
+    /// of the product stores the contact before it seals.
+    fn holds_the_contact(&self, peer: &Self) {
+        self.profile
+            .hold_contact_for_a_test(&peer.id(), &peer.identity_doc, &peer.device_list);
+    }
+
+    /// As [`Peer::first_message_to`], sealed for the queue that `class` names.
+    pub(super) async fn first_message_for(
+        &self,
+        to: &mut Self,
+        text: &[u8],
+        class: SdkSizeClass,
+    ) -> Vec<u8> {
+        self.holds_the_contact(to);
         let handle = self.profile.device_account().unwrap();
         let (peer, device_id) = (to.id(), to.account.device_id());
         self.profile
@@ -335,8 +460,8 @@ impl Peer {
                 SdkDeviceId::from_crypto(device_id),
                 text,
                 crate::test_network::SENT_MS,
-                &SdkNetworkId::from_proto(public()),
-                SdkSizeClass::IntroQueue,
+                &self.profile.use_for_tests(b"public"),
+                class,
                 clock(),
                 None,
             )
@@ -355,7 +480,7 @@ fn list_of(of: &Peer, version: u64, devices: &DeviceSet) -> Vec<u8> {
     let identity = of.account.identity().unwrap();
     let identity_pq = of.account.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    test_signing::device_list(&signer, version, devices).unwrap()
+    signing::device_list(&signer, version, devices).unwrap()
 }
 
 /// The list of `of`'s account that revokes the key of `of`'s device and lists
@@ -403,6 +528,8 @@ fn conflicting_doc(of: &Peer) -> Vec<u8> {
 struct Sent {
     puts: usize,
     intros: usize,
+    /// The node refuses every intro send, as one that does not hold the device does.
+    refuses_intros: bool,
 }
 
 /// The class N connection of Bob's receiver: it takes every `Put` and every
@@ -437,8 +564,13 @@ impl IntroNode for Outbound {
         _blob: Vec<u8>,
         _permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<(), IntroSendError>> + Send {
-        self.sent.lock().unwrap().intros += 1;
-        ready(Ok(()))
+        let mut sent = self.sent.lock().unwrap();
+        sent.intros += 1;
+        ready(if sent.refuses_intros {
+            Err(IntroSendError::TicketRefused)
+        } else {
+            Ok(())
+        })
     }
 
     fn read_own_intro(
@@ -537,6 +669,7 @@ impl Scene {
         bob.profile
             .create(&SdkNetworkId::from_proto(public()), &SystemClock)
             .unwrap();
+        crate::profile::test_mailboxes::register_at_the_test_node(&bob.profile, &public());
         bob.profile
             .keep_created_records(
                 &bob.id(),
@@ -580,7 +713,12 @@ impl Scene {
             }
         });
         let opens = Handing {
-            inner: ProfileOpens::new(self.bob.profile.inbox(clock())),
+            inner: ProfileOpens::new(
+                self.bob
+                    .profile
+                    .inbox(clock())
+                    .reading(&self.bob.profile.use_for_tests(b"public")),
+            ),
             answers: alice,
             opened_from_intro: false,
             before: Rc::new(RefCell::new(before)),
@@ -665,6 +803,7 @@ async fn sibling_blob(sibling: &Peer, to: &mut Peer) -> Vec<u8> {
         MailboxId::new([7; 32]),
         &MailboxWriteKey::generate_for_tests().unwrap(),
         2,
+        crate::grant_node::node_for_tests(1),
     );
     let entries = [OutgoingOwnGrant::new(&sibling.id(), &sibling.key(), &grant)];
     conversation
@@ -707,7 +846,13 @@ async fn only_a_message_of_an_accepted_correspondent_from_the_intro_queue_hands_
     let from_stranger = carol
         .first_message_to(&mut scene.bob, b"hello from carol")
         .await;
-    let mut opens = ProfileOpens::new(scene.bob.profile.inbox(clock()));
+    let mut opens = ProfileOpens::new(
+        scene
+            .bob
+            .profile
+            .inbox(clock())
+            .reading(&scene.bob.profile.use_for_tests(b"public")),
+    );
     let account = &scene.bob.account;
 
     let opened = opens.open(account, &scene.first, BlobSource::IntroQueue);
@@ -746,7 +891,13 @@ async fn only_a_message_of_an_accepted_correspondent_from_the_intro_queue_hands_
 #[tokio::test]
 async fn a_message_of_an_accepted_correspondent_from_the_own_mailbox_hands_no_answer() {
     let mut scene = Scene::new().await;
-    let mut opens = ProfileOpens::new(scene.bob.profile.inbox(clock()));
+    let mut opens = ProfileOpens::new(
+        scene
+            .bob
+            .profile
+            .inbox(clock())
+            .reading(&scene.bob.profile.use_for_tests(b"public")),
+    );
     let account = &scene.bob.account;
     opens
         .open(account, &scene.first, BlobSource::IntroQueue)
@@ -765,7 +916,7 @@ async fn a_message_of_an_accepted_correspondent_from_the_own_mailbox_hands_no_an
                 SdkDeviceId::from_crypto(device_id),
                 b"a later message",
                 crate::test_network::SENT_MS,
-                &SdkNetworkId::from_proto(public()),
+                &scene.alice.profile.use_for_tests(b"public"),
                 SdkSizeClass::MailboxPut,
                 clock(),
                 None,
@@ -989,6 +1140,7 @@ async fn the_receiver_queues_the_acknowledgement_of_an_accepted_correspondents_t
         .profile
         .create(&SdkNetworkId::from_proto(public()), &SystemClock)
         .unwrap();
+    crate::profile::test_mailboxes::register_at_the_test_node(&scene.alice.profile, &public());
     scene
         .alice
         .profile
@@ -1006,7 +1158,7 @@ async fn the_receiver_queues_the_acknowledgement_of_an_accepted_correspondents_t
             SdkDeviceId::from_crypto(device_id),
             b"hello bob, with my grant",
             crate::test_network::SENT_MS,
-            &SdkNetworkId::from_proto(public()),
+            &scene.alice.profile.use_for_tests(b"public"),
             SdkSizeClass::MailboxPut,
             clock(),
             None,
@@ -1033,7 +1185,13 @@ async fn the_receiver_queues_the_acknowledgement_of_an_accepted_correspondents_t
             named: NamedConnection(node.clone()),
             sent: Arc::clone(&scene.sent),
         },
-        Box::new(ProfileOpens::new(scene.bob.profile.inbox(clock()))),
+        Box::new(ProfileOpens::new(
+            scene
+                .bob
+                .profile
+                .inbox(clock())
+                .reading(&scene.bob.profile.use_for_tests(b"public")),
+        )),
         mailbox,
         scene.bob.profile.linking().clone(),
     )
@@ -1055,7 +1213,7 @@ async fn the_receiver_queues_the_acknowledgement_of_an_accepted_correspondents_t
     let copy = scene
         .bob
         .profile
-        .queue_head(&address)
+        .queue_head(&address, &OwnMailboxes::unread(b"public"))
         .unwrap()
         .expect("the acknowledgement is queued for Alice's device");
     assert_eq!(
@@ -1105,8 +1263,8 @@ impl crate::profile::AckQueuer for CountedAcks {
         _profile: &'call Profile,
         _account: &'call crate::device_account::DeviceAccount,
         _clock: &'call Arc<dyn Clock>,
-        due: crate::profile::AckDue,
-        _network: &'call NetworkId,
+        due: &'call crate::profile::AckDue,
+        _used: &'call crate::profile::UseOfNetwork,
     ) -> std::pin::Pin<
         Box<
             dyn Future<Output = Option<pigeon_crypto::session::record::SessionRecordAddress>>
@@ -1138,7 +1296,11 @@ fn bobs_receiver<'p>(
             named: NamedConnection(node.clone()),
             sent: Arc::clone(sent),
         },
-        Box::new(ProfileOpens::new(profile.inbox(clock()))),
+        Box::new(ProfileOpens::new(
+            profile
+                .inbox(clock())
+                .reading(&profile.use_for_tests(b"public")),
+        )),
         mailbox,
         profile.linking().clone(),
     )
@@ -1164,7 +1326,7 @@ async fn alice_seals(
             SdkDeviceId::from_crypto(device_id),
             text,
             crate::test_network::SENT_MS,
-            &SdkNetworkId::from_proto(public()),
+            &alice.profile.use_for_tests(b"public"),
             SdkSizeClass::MailboxPut,
             clock(),
             None,
@@ -1209,6 +1371,7 @@ async fn the_grant_a_text_carries_settles_the_acknowledgement_owed_for_an_earlie
         .profile
         .create(&SdkNetworkId::from_proto(public()), &SystemClock)
         .unwrap();
+    crate::profile::test_mailboxes::register_at_the_test_node(&scene.alice.profile, &public());
     scene
         .alice
         .profile
@@ -1315,6 +1478,7 @@ impl crate::port::NodeConnector for Unreachable {
 
     fn connect_own(
         &self,
+        _network: &crate::NetworkId,
         _address: &str,
     ) -> impl Future<Output = Result<OwnConnection, TransportError>> + Send {
         ready(Err(TransportError::TimedOut))
@@ -1322,6 +1486,7 @@ impl crate::port::NodeConnector for Unreachable {
 
     fn connect_outbound(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         _address: &str,
     ) -> impl Future<Output = Result<Outbound, TransportError>> + Send {
         ready(Err(TransportError::TimedOut))

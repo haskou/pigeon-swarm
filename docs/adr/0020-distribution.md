@@ -14,6 +14,8 @@
 Amended 2026-11-16: open point O1.
 Amended 2026-11-22: section 3.1: the third-party notices file of each Linux binary is part of the release contents.
 Amended 2026-12-05: section 1 states the repository as of 2026-12-05; the person who decides and signs a release is called the release owner; open point O1 closed (section 1 updated); no value changed.
+Amended 2026-12-22: section 4.1: the macOS bundle is made without `dx`; the local bundle without an Apple signature.
+Amended 2026-12-22: section 3.1: the client has a third-party notices file.
 
 ## 1. Context
 
@@ -69,9 +71,9 @@ third-party notices file of that binary, listed next to the artifact, its SHA-25
 and `notices/pigeon-cli.txt`, which hold the licence texts that the MIT, BSD and Apache-2.0 dependencies require to be
 reproduced with a binary (for `pigeon-cli` also the Zetetic text of SQLCipher and the OpenSSL text). They are generated
 by cargo-about (`about.toml`, `about.hbs`) with `just notices`, offline and locked, for the normal and build dependency
-closure of the two Linux triples of section 3.2, and regenerated after every change of `Cargo.lock`; `just notices-check`
+closure of the two Linux triples of section 3.2, and regenerated after every change of `Cargo.lock` or of the dependencies or features of a product; `just notices-check`
 (stage `product`) fails when a file is stale. The Linux images copy them to
-`/usr/share/doc/<package>/third-party-notices.txt`. The Windows and macOS bundles add the `pigeon-cli` file with their packaging work, and the client has none before it ships an artifact. `docs/dev.md`, "Third-party notices", is the
+`/usr/share/doc/<package>/third-party-notices.txt`. The client has `notices/pigeon-client.txt`, made the same way for the Linux and macOS triples of section 3.2; it travels beside the macOS app. The Windows bundle adds its file with its packaging work. `docs/dev.md`, "Third-party notices", is the
 operating description.
 
 ### 3.2 Toolchains
@@ -150,9 +152,20 @@ Rules:
 
 ### 4.1 macOS
 
-- **Packaging.** `.app` bundle built by `dx bundle`, signed with the Developer ID Application certificate with the
+- **Packaging.** `.app` bundle made as the next bullet says, signed with the Developer ID Application certificate with the
   **hardened runtime** on, notarised with `notarytool`, stapled, shipped in a `.dmg`. Gatekeeper accepts only notarised
   Developer ID software (source 3; author knowledge, unverified).
+- **No `dx` for the bundle.** A release build of the client compiles through `clippy-driver`, so that the shipped program is
+  the linted program, and stops without it (`docs/dev.md`, "Product builds through clippy-driver"). `dx` 0.7.10 sets
+  `RUSTC_WORKSPACE_WRAPPER` to itself, the place of that wrapper, so it cannot build the client, and the lint gate
+  stays. `tools/dev/product-artifact-check.sh` builds the program; the committed `apps/client/macos/Info.plist`,
+  `sips`, `iconutil`, `plutil` and `codesign` make the bundle. All four tools ship with macOS, so nothing is downloaded and there is
+  no `dx` version to pin.
+- **Local bundle without an Apple signature.** `docs/dev.md`, "macOS app", makes a bundle with an ad-hoc signature, the
+  hardened runtime and no entitlement. It is a development build for the Mac that built it, not a release artifact of section 3.1,
+  and it is not passed on. Its identifier `io.github.haskou.pigeonswarm.dev` belongs to this build only: the release gets its own,
+  so the two share no stored defaults and no permission that a user gave. It stores no key in the Keychain
+  (ADR 0008 section 2.3 rule 3).
 - **Entitlements.** The minimum, listed in the packaging work and reviewed for security: the hardened runtime
   with no `allow-unsigned-executable-memory`, no `disable-library-validation`, no `get-task-allow` in release (that is
   also the macOS anti-attach of `harden_process`). Network client, and the `keychain-access-groups` entitlement for ADR 0008 **on route B only** (next bullet).
@@ -161,7 +174,8 @@ Rules:
   blob to the device and not to the application (K2, K3), and so does not need a Developer ID. Route B
   (`security-framework` persistent keys, K4) needs an app signed with a Developer ID, a provisioning profile and the
   `keychain-access-groups` entitlement, so on route B the T0 tier exists only in builds signed with our identity and
-  development and CI builds (ad-hoc signed) fall to T1 or T2. Which route is used is ADR 0008 D1 and stays open; this
+  development and CI builds (ad-hoc signed) fall to T2, because the macOS T1 store is also only for a build with an
+  Apple-issued signature (ADR 0008 section 2.3 rule 3). Which route is used is ADR 0008 D1 and stays open; this
   ADR assumes neither. For either route the packaging work must test, on Apple hardware, which tier a **downloaded,
   notarised, hardened-runtime build** reaches (the hardened runtime and the entitlement list of the previous bullet
   can change what the shim may do; the Rust binding was not run in S6).
@@ -172,8 +186,9 @@ Rules:
   Xcode build; if the Apple linker is not deterministic enough, the spike (F1) records what differs and the claim
   is limited to the Rust object files (`cargo` output hash).
 - **Update.** No self-updater in v1 (D6). Homebrew cask is a user-run third-party channel and out of our hands.
-- **Screen capture** (not built yet): window sharing type none must be verified in the packaged app, not only in
-  `cargo run`.
+- **Screen capture** (built, [desktop client, rule 36](../security/desktop-client.md#212-no-switch-weakens-protection)):
+  window sharing type none must be verified again in the release package, because the measurement of rule 36
+  comes from another test bundle.
 
 ### 4.2 Windows
 

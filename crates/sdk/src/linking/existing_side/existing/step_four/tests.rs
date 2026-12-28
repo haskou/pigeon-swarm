@@ -4,8 +4,8 @@
 //! is scripted. Each test names the rule it holds.
 
 use crate::identifiers::{DeviceAuthPublicKey as SdkDeviceAuthPublicKey, DeviceId as SdkDeviceId};
-use crate::test_seed::device_id as device;
-use crate::test_signing::listing_grant;
+use crate::test_support::seed::device_id as device;
+use crate::test_support::signing::listing_grant;
 use crate::verified_own_list::VerifiedOwnList as SdkVerifiedOwnList;
 use std::time::Duration;
 

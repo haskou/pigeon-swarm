@@ -23,9 +23,15 @@ pub(crate) enum OpenMode {
     CreateNew,
     /// Open the profile that is there and never create one.
     OpenExisting,
+    /// As `OpenExisting`, with the root-key derivation of this one open under
+    /// `RamPolicy::Proceed`: the user chose Try anyway on a refusal for memory
+    /// (ADR 0002 section 2.4.1 rules a to d). Made only by spending a
+    /// [`TryAnyway`](super::TryAnyway).
+    OpenExistingTryingAnyway,
     /// As `OpenExisting`, and also a profile whose listing is unconfirmed (the
-    /// mark of `own_records::listing`). Only the recovery that made such a
-    /// profile uses it, to finish or give it up; every other mode refuses
-    /// it ([`ProfileError::ListingUnconfirmed`](super::ProfileError::ListingUnconfirmed)).
+    /// mark of `own_records::listing`) and one that a recovery made and that
+    /// kept no list. Only the recovery that made such a profile uses it, to
+    /// finish, give up or resume it; every other mode that opens an existing
+    /// profile refuses it ([`ProfileError::ListingUnconfirmed`](super::ProfileError::ListingUnconfirmed)).
     OpenUnconfirmed,
 }

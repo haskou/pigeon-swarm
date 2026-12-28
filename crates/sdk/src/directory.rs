@@ -11,22 +11,35 @@
 //!
 //! A refusal of the node (`ErrorResponse`) becomes
 //! [`TransportError::DirectoryRefused`]; an answer of the wrong kind becomes
-//! [`TransportError::UnexpectedResponse`]. Nothing here reads a key or checks
-//! a signature: the records are signed by `pigeon-core` before they get here,
-//! and the node verifies them (ADR 0014 section 2.5).
+//! [`TransportError::UnexpectedResponse`]. The client reads no key and checks
+//! no signature: the records are signed by `pigeon-core` before they get here,
+//! and the node verifies them (ADR 0014 section 2.5). [`account_at_node`] is
+//! no call of the client: it opens a connection of its own, asks one node for
+//! the `IdentityDoc` of an account and verifies what it is served.
 
 use std::marker::PhantomData;
 
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey, PrekeyBatch};
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
+use pigeon_proto::identity_records::NetworkId;
 
 use crate::identifiers::RecordKind as SdkRecordKind;
-use crate::{error::TransportError, mailbox_vault::SendPermit, port::DirectoryNode};
+use crate::{
+    error::TransportError,
+    mailbox_vault::SendPermit,
+    port::{DirectoryConnector, DirectoryNode},
+    profile::capability::NetworkEntry,
+};
 
+mod account_at_node;
+pub(crate) mod claim;
 mod handles;
+pub(crate) mod if_held;
 mod own_account;
 mod served_list;
 
+pub use account_at_node::{AccountAtNode, account_at_node};
+pub use handles::NetworkDirectory;
 pub use own_account::OwnAccount;
 pub use served_list::{ObservedOwnList, ServedDeviceList};
 
@@ -97,12 +110,72 @@ pub(crate) struct FetchedBundle {
 /// The directory of one node, reached through `N`.
 pub struct DirectoryClient<N: DirectoryNode> {
     node: N,
+    asking: Asking,
+    /// The network of the connection, when the code that opened it named one: the own list that
+    /// the node takes or serves says what that network knows (ADR 0025 section 10).
+    network: Option<NetworkId>,
+}
+
+/// What a call does with the request that a dropped call left out.
+#[derive(Clone, Copy)]
+enum Asking {
+    /// Nothing is left out: every call asks anew.
+    Anew,
+    /// A call with an equal request goes on with it.
+    GoesOn,
 }
 
 impl<N: DirectoryNode> DirectoryClient<N> {
-    /// Wraps an open connection.
+    /// Wraps an open connection whose network is not told: what its node takes or serves ends no
+    /// wait of a network for a revocation ([`DirectoryClient::connect`] tells it).
     pub const fn new(node: N) -> Self {
-        Self { node }
+        Self {
+            node,
+            asking: Asking::Anew,
+            network: None,
+        }
+    }
+
+    /// Connects to the directory of the node at `address` in the network of `entry`, and tells the
+    /// client that network.
+    ///
+    /// # Errors
+    /// [`TransportError`] when the connection cannot be opened there.
+    pub async fn connect<C: DirectoryConnector<Node = N>>(
+        connector: &C,
+        entry: NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<Self, TransportError> {
+        let network = entry.network().as_proto().clone();
+        let node = connector.connect_directory(entry, address).await?;
+        Ok(Self {
+            node,
+            asking: Asking::Anew,
+            network: Some(network),
+        })
+    }
+
+    /// The client of a receiver, whose calls are dropped at the end of each window of the
+    /// program: an equal request goes on with the one that was left out
+    /// ([`DirectoryNode::request_on`]).
+    pub(crate) fn for_receiver(mut self) -> Self {
+        self.asking = Asking::GoesOn;
+        self
+    }
+
+    /// The network of the connection, when the code that opened it told it.
+    pub(crate) const fn network(&self) -> Option<&NetworkId> {
+        self.network.as_ref()
+    }
+
+    /// Whether the connection is over for good ([`DirectoryNode::is_spent`]).
+    pub(crate) fn connection_is_spent(&self) -> bool {
+        self.node.is_spent()
+    }
+
+    /// Forgets the request that a dropped call left out.
+    pub(crate) fn forget_left_out(&mut self) {
+        self.node.forget_request();
     }
 
     /// The connection, for a test that inspects what it received.
@@ -140,7 +213,11 @@ impl<N: DirectoryNode> DirectoryClient<N> {
         let via = ViaClient {
             client: PhantomData,
         };
-        match self.node.request(request, &via).await? {
+        let answered = match self.asking {
+            Asking::Anew => self.node.request(request, &via).await?,
+            Asking::GoesOn => self.node.request_on(request, &via).await?,
+        };
+        match answered {
             DirectoryResponse::Error { code, current } => {
                 Err(TransportError::DirectoryRefused { code, current })
             }
@@ -213,7 +290,11 @@ impl<N: DirectoryNode> DirectoryClient<N> {
         let bytes = self
             .fetch_stored(RecordKind::DeviceList, account_id)
             .await?;
-        Ok(ServedDeviceList::served(account_id, bytes))
+        Ok(ServedDeviceList::served(
+            account_id,
+            bytes,
+            self.network.clone(),
+        ))
     }
 
     /// The stored bytes of the record of `kind` of `account_id`.

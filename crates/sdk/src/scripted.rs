@@ -8,7 +8,7 @@ use std::{
     collections::{HashMap, VecDeque},
     future::Future,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -27,11 +27,15 @@ use pigeon_proto::{
 use crate::{
     directory::DirectoryClient,
     error::{IntroSendError, TransportError},
+    linking_code::check_node_address,
     port::{
         DirectoryConnector, DirectoryNode, IntroNode, IntroSigner, OutboundNode, OwnIntroQueue,
         OwnMailboxNode, PutPermit, SendPermit, ViaClient,
     },
+    test_support::mesh::kind_key,
 };
+
+pub(crate) use crate::test_support::mesh::peer_id_at;
 
 /// A connection that answers from a script and remembers the requests.
 pub(crate) struct ScriptedNode {
@@ -108,6 +112,7 @@ impl DirectoryConnector for OneNode {
 
     fn connect_directory(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         _address: &str,
     ) -> impl Future<Output = Result<ScriptedNode, TransportError>> + Send {
         self.connections.fetch_add(1, Ordering::SeqCst);
@@ -129,14 +134,6 @@ pub(crate) struct MemoryDirectory {
     one_time_prekeys: VecDeque<OneTimePrekey>,
     /// Serve a different record than the one stored (a broken node).
     pub(crate) serve_altered_records: bool,
-}
-
-pub(crate) const fn kind_key(kind: RecordKind) -> u8 {
-    match kind {
-        RecordKind::IdentityDoc => 0,
-        RecordKind::DeviceList => 1,
-        RecordKind::Profile => 2,
-    }
 }
 
 impl DirectoryNode for MemoryDirectory {
@@ -194,6 +191,9 @@ impl MemoryDirectory {
             DirectoryRequest::PublishHandle { .. }
             | DirectoryRequest::LookupHandle { .. }
             | DirectoryRequest::SearchHandles { .. }
+            | DirectoryRequest::ProveAccess(_)
+            | DirectoryRequest::OpenNetwork { .. }
+            | DirectoryRequest::UnreadableOpenNetwork(_)
             | DirectoryRequest::Unreadable(_) => DirectoryResponse::error(ErrorCode::Invalid),
         }
     }
@@ -244,9 +244,156 @@ impl DirectoryConnector for ServesRecordNodes {
 
     fn connect_directory(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         _address: &str,
     ) -> impl Future<Output = Result<ServesRecord, TransportError>> + Send {
         std::future::ready(Ok(ServesRecord(self.0.clone())))
+    }
+}
+
+/// What one connection of [`ScriptedDirectories`] does.
+#[derive(Clone, Copy)]
+pub(crate) enum Dial {
+    /// A fresh in-memory directory that proves the peer id of the address.
+    Proves,
+    /// A fresh in-memory directory that proves another peer id than the
+    /// address names.
+    ProvesAnother,
+    /// No node answers: the connection times out.
+    TimesOut,
+}
+
+/// The peer id that [`Dial::ProvesAnother`] proves.
+const ANOTHER_PEER_ID: &[u8] = b"another node";
+
+/// A fresh in-memory directory that proves `peer_id`, counts its requests in a
+/// counter that its connector shares and counts itself out of the connections
+/// that are open when it is dropped.
+pub(crate) struct ProvingDirectory {
+    pub(crate) inner: MemoryDirectory,
+    peer_id: Vec<u8>,
+    requests: Arc<AtomicUsize>,
+    open: Arc<AtomicUsize>,
+}
+
+impl ProvingDirectory {
+    /// A directory that proves `peer_id`, with counters of its own.
+    pub(crate) fn proving(peer_id: Vec<u8>) -> Self {
+        Self::counted(peer_id, Arc::default(), Arc::default())
+    }
+
+    fn counted(peer_id: Vec<u8>, requests: Arc<AtomicUsize>, open: Arc<AtomicUsize>) -> Self {
+        open.fetch_add(1, Ordering::SeqCst);
+        Self {
+            inner: MemoryDirectory::default(),
+            peer_id,
+            requests,
+            open,
+        }
+    }
+}
+
+impl Drop for ProvingDirectory {
+    fn drop(&mut self) {
+        self.open.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl DirectoryNode for ProvingDirectory {
+    fn node_peer_id(&self) -> Vec<u8> {
+        self.peer_id.clone()
+    }
+
+    fn request(
+        &mut self,
+        request: DirectoryRequest,
+        via: &ViaClient,
+    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        self.inner.request(request, via)
+    }
+}
+
+/// A directory connector whose connections follow a script of [`Dial`]s: the
+/// n-th connection does the n-th entry and every later one the last.
+///
+/// It counts the connections made, the requests its nodes were asked and the
+/// nodes still open, and may report to an observer at each connection.
+pub(crate) struct ScriptedDirectories {
+    script: &'static [Dial],
+    connections: AtomicUsize,
+    requests: Arc<AtomicUsize>,
+    open: Arc<AtomicUsize>,
+    observer: Option<Box<dyn Fn(usize) + Send + Sync>>,
+}
+
+impl ScriptedDirectories {
+    /// A connector that follows `script`, which holds at least one entry.
+    pub(crate) fn new(script: &'static [Dial]) -> Self {
+        assert!(!script.is_empty(), "a script needs an entry");
+        Self {
+            script,
+            connections: AtomicUsize::new(0),
+            requests: Arc::default(),
+            open: Arc::default(),
+            observer: None,
+        }
+    }
+
+    /// A connector whose every connection proves the peer id of its address.
+    pub(crate) fn honest() -> Self {
+        Self::new(&[Dial::Proves])
+    }
+
+    /// The same connector that calls `observer` with the number of nodes still
+    /// open at every connection, before the connection is made.
+    pub(crate) fn observed_by(mut self, observer: impl Fn(usize) + Send + Sync + 'static) -> Self {
+        self.observer = Some(Box::new(observer));
+        self
+    }
+
+    /// How many connections were tried.
+    pub(crate) fn connections(&self) -> usize {
+        self.connections.load(Ordering::SeqCst)
+    }
+
+    /// How many requests the nodes of this connector were asked.
+    pub(crate) fn requests(&self) -> usize {
+        self.requests.load(Ordering::SeqCst)
+    }
+
+    /// How many nodes of this connector are not dropped yet.
+    pub(crate) fn open_connections(&self) -> usize {
+        self.open.load(Ordering::SeqCst)
+    }
+}
+
+impl DirectoryConnector for ScriptedDirectories {
+    type Node = ProvingDirectory;
+
+    fn connect_directory(
+        &self,
+        _entry: crate::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> impl Future<Output = Result<ProvingDirectory, TransportError>> + Send {
+        if let Some(observer) = &self.observer {
+            observer(self.open_connections());
+        }
+        let attempt = self.connections.fetch_add(1, Ordering::SeqCst);
+        let dial = self.script[attempt.min(self.script.len() - 1)];
+        let peer_id = match dial {
+            Dial::TimesOut => return std::future::ready(Err(TransportError::TimedOut)),
+            Dial::ProvesAnother => ANOTHER_PEER_ID.to_vec(),
+            Dial::Proves => {
+                let (_, peer_id) = check_node_address(address).expect("a node address");
+                peer_id.to_bytes()
+            }
+        };
+        std::future::ready(Ok(ProvingDirectory::counted(
+            peer_id,
+            Arc::clone(&self.requests),
+            Arc::clone(&self.open),
+        )))
     }
 }
 
@@ -276,6 +423,7 @@ macro_rules! impl_no_directory {
 
             fn connect_directory(
                 &self,
+                _entry: crate::port::NetworkEntry<'_>,
                 _address: &str,
             ) -> impl std::future::Future<
                 Output = Result<$crate::scripted::NoDirectoryNode, $crate::error::TransportError>,
@@ -403,6 +551,10 @@ impl OwnMailboxNode for NoOwn {
         _permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         std::future::ready(Err(TransportError::TimedOut))
+    }
+
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        None
     }
 
     fn fetch(

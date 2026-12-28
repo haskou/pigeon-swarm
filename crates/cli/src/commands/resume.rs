@@ -13,6 +13,7 @@
 //! reads a seed.
 
 use pigeon_platform::clock::SystemClock;
+use pigeon_sdk::RecoveryError;
 use zeroize::Zeroizing;
 
 use super::{CommandError, find_account, recovery_connector, settle::write_finished};
@@ -31,6 +32,8 @@ use crate::args::RecoverArgs;
 ///
 /// # Errors
 /// [`CommandError::SeedNotText`], and the errors of `find_account`;
+/// [`CommandError::RecoveredDeviceRemoved`] when the node's list shows that this
+/// device was removed from the account, with nothing sent;
 /// [`CommandError::Recovery`] when the profile cannot be opened with the password
 /// and the seed, was not made by a recovery, is not listed by the list the node
 /// serves, holds a publication signed for another node less than 24 hours after
@@ -53,7 +56,8 @@ pub async fn resume(
             args.one_time_prekeys,
             &SystemClock,
         )
-        .await?;
+        .await
+        .map_err(resume_refused)?;
     tracing::info!(
         device_list_version = recovered.device_list_version,
         one_time_prekeys = recovered.published.one_time_prekeys_stored,
@@ -71,9 +75,18 @@ pub async fn resume(
     .map_err(CommandError::Output)
 }
 
+/// What a refused `--resume` is to the user: a removed device is told about
+/// `recover --give-up`; any other error is passed on as it is.
+fn resume_refused(error: RecoveryError) -> CommandError {
+    match error {
+        RecoveryError::DeviceRemoved => CommandError::RecoveredDeviceRemoved,
+        other => other.into(),
+    }
+}
+
 /// The note line of a publication that replaced a batch: the node it now
-/// stands at and the Unix second from which the old batch's private keys are
-/// wiped (at the first open of the profile at or after it).
+/// stands at and the Unix second from which the old batch's private keys may be
+/// wiped (ADR 0014 section 2.6.1).
 fn write_retired_note(
     notes: &mut impl std::io::Write,
     node: &str,
@@ -82,7 +95,8 @@ fn write_retired_note(
     writeln!(
         notes,
         "the keys are published at {node}; the private keys of the batch they replace \
-         are kept until {wipe_at} (Unix seconds) and wiped at the first open after that"
+         are kept until {wipe_at} (Unix seconds) and wiped after that, once the waiting \
+         messages were read, or about 30 days later"
     )
 }
 
@@ -110,8 +124,8 @@ mod tests {
         assert_eq!(
             String::from_utf8(notes).unwrap(),
             "the keys are published at /ip4/127.0.0.1/tcp/4001/p2p/node; the private keys of \
-             the batch they replace are kept until 1792592000 (Unix seconds) and wiped at the \
-             first open after that\n"
+             the batch they replace are kept until 1792592000 (Unix seconds) and wiped after \
+             that, once the waiting messages were read, or about 30 days later\n"
         );
     }
 

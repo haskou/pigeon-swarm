@@ -45,8 +45,8 @@ impl AcceptedDoc {
 /// # Errors
 ///
 /// [`SdkError::PeerRecord`] when the document does not verify, is older than the
-/// held one (not for [`Source::Attached`], where the held document stands in once
-/// the received one verified), or carries another post-quantum key than the
+/// held one (not for [`Source::Attached`] and [`Source::Resolved`], where the held document stands
+/// in once the received one verified), or carries another post-quantum key than the
 /// pinned one; [`SdkError::PeerEquivocation`] when another document is signed for
 /// the held version.
 pub(super) fn route_doc(
@@ -72,12 +72,14 @@ pub(super) fn route_doc(
             bytes: bytes.to_vec(),
             replaces_held: true,
         }),
-        Err(SdkError::PeerRecord(RecordCause(RecordError::NotNewer { received, known })))
-            if source == Source::Attached && received < known =>
+        // Always an older one: at the held version the same bytes returned above, and other bytes
+        // are an equivocation.
+        Err(SdkError::PeerRecord(RecordCause(RecordError::NotNewer { .. })))
+            if matches!(source, Source::Attached | Source::Resolved) =>
         {
-            // The version check runs before the signatures, so the attached
-            // record has not been verified yet; every record of the frame runs
-            // the full order (ADR 0011 section 2.6).
+            // The version check runs before the signatures, so the older document has not been
+            // verified yet: both signatures and the pinned key are checked before the held one
+            // stands in for it (ADR 0011 sections 2.6 and 2.8).
             VerifiedIdentityDoc::verify(bytes, account_id, Some(&held.identity_pq), None)?;
             Ok(AcceptedDoc::held(held))
         }

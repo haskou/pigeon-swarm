@@ -54,8 +54,11 @@ pub struct GateConfig {
     pub configured_peers: HashSet<PeerId>,
 }
 
-/// Refuses connections beyond [`GateLimits`]. Compose it first in a swarm's
-/// behaviour so that nothing else sees a refused connection.
+/// Refuses connections beyond [`GateLimits`]. Compose it first in the behaviour
+/// of the public instance, so that nothing else sees a refused connection. In
+/// the behaviour of a private network it is second, after
+/// [`DenyGate`](crate::private_network::DenyGate): a connection of a form that
+/// the network does not allow takes no slot.
 pub struct ConnectionGate {
     ledger: ConnectionLedger,
 }

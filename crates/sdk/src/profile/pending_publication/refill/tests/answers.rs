@@ -352,6 +352,25 @@ async fn stale_to_the_batch_sent_again_retires_it_and_signs_a_new_one_above_the_
     assert_eq!(device.listed(), None);
 }
 
+#[tokio::test]
+async fn stale_to_the_batch_sent_again_and_to_the_new_one_is_a_node_fault_and_signs_no_third() {
+    let device = Device::published(60);
+    let (_, lost) = refill(&device.profile, PoolNode::answering(60, Answer::TimedOut)).await;
+
+    let node = PoolNode::scripted(60, &[Answer::Stale(5), Answer::Stale(9)]);
+    let (outcome, node) = refill(&device.profile, node).await;
+
+    assert!(
+        matches!(
+            outcome,
+            Err(RefillError::NodeFault(NodeFaultCause::StaleAfterResign))
+        ),
+        "{outcome:?}"
+    );
+    let sequences: Vec<_> = node.batches.iter().map(|batch| batch.sequence).collect();
+    assert_eq!(sequences, [lost.batches[0].sequence, 6]);
+}
+
 // ---- the keys that left the pool of the node -----------------------------------------
 
 #[tokio::test]

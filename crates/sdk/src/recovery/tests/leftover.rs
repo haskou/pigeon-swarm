@@ -27,7 +27,7 @@ pub(super) fn list_with(version: u64, entries: &[(u8, DeviceAuthPublicKey)]) -> 
         devices.add(id(*device_id), *key).unwrap();
     }
     let account = account_of(SEED);
-    crate::test_signing::device_list(
+    crate::test_support::signing::device_list(
         &RecordSigner::new(
             &account.identity().unwrap(),
             &account.identity_pq().unwrap(),
@@ -46,7 +46,7 @@ pub(super) fn other_key() -> DeviceAuthPublicKey {
 /// The profile a recovery creates for device 2 (`activate` does the same).
 pub(super) fn recovery_profile(directory: &tempfile::TempDir) -> (std::path::PathBuf, Profile) {
     let path = directory.path().join("profile.db");
-    let seed = crate::test_seed::from_provisioning(SEED.as_bytes()).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(SEED.as_bytes()).unwrap();
     let profile = Profile::create_with_seed_as_device(
         &path,
         PASSWORD,
@@ -158,7 +158,7 @@ async fn a_recovery_leftover_whose_key_the_node_lists_revoked_is_kept() {
     devices.revoke(&own_key(&profile)).unwrap();
     drop(profile);
     let account = account_of(SEED);
-    let revoked = crate::test_signing::device_list(
+    let revoked = crate::test_support::signing::device_list(
         &RecordSigner::new(
             &account.identity().unwrap(),
             &account.identity_pq().unwrap(),

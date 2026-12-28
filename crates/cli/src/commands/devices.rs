@@ -6,14 +6,16 @@
 //! [`pigeon_sdk::DeviceFingerprint`] (spec section 3.13.8). After the rows, one
 //! line per network whose mailbox rotation is not finished, from the one
 //! read-only read of the SDK ([`Profile::rotations_not_finished`]): it names the
-//! network and nothing else. Standard output only; no node is contacted and
-//! nothing is signed or written.
+//! network and nothing else; then one line per network that does not know a
+//! revocation yet, from [`Profile::networks_without_revocation`], with what goes
+//! on there. Standard output only; no node is contacted and nothing is signed or
+//! written.
 
 use std::io::{self, Write};
 
 use pigeon_sdk::{NetworkId, OwnDeviceRow, Profile};
 
-use super::CommandError;
+use super::{CommandError, unreached::write_waiting};
 
 /// Decides whether the password of `devices` and `revoke-device` can be typed:
 /// a terminal needs a platform that reads a terminal without echo
@@ -36,19 +38,25 @@ pub fn check_password_can_be_hidden(
 }
 
 /// `devices`: prints one line per device key of the account on standard
-/// output, then one line per network whose mailbox rotation is not finished.
-/// Both reads happen before the first line is written, so a failed read leaves
-/// standard output empty.
+/// output, then one line per network whose mailbox rotation is not finished and
+/// one per network that does not know a revocation yet. Every read happens before
+/// the first line is written, so a failed read leaves standard output empty.
 ///
 /// # Errors
-/// [`CommandError::Sdk`] when the rows or the rotations cannot be read;
+/// [`CommandError::Sdk`] when the rows, the rotations or the networks cannot be read;
 /// [`CommandError::Output`] when standard output cannot be written.
 pub fn list_devices(profile: &Profile) -> Result<(), CommandError> {
+    list_devices_to(profile, &mut io::stdout().lock())
+}
+
+/// [`list_devices`] with `out` as the standard output.
+pub(super) fn list_devices_to(profile: &Profile, out: &mut impl Write) -> Result<(), CommandError> {
     let rows = profile.own_device_rows()?;
     let unfinished = profile.rotations_not_finished()?;
-    let mut out = io::stdout().lock();
-    write_rows(&mut out, &rows)
-        .and_then(|()| write_unfinished_rotations(&mut out, &unfinished))
+    let unreached = profile.networks_without_revocation()?;
+    write_rows(out, &rows)
+        .and_then(|()| write_unfinished_rotations(out, &unfinished))
+        .and_then(|()| write_waiting(out, &unreached))
         .map_err(CommandError::Output)
 }
 

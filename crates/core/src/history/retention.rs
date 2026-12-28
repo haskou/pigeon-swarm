@@ -6,7 +6,7 @@
 //! (ADR 0028 section 2.10) with the due rule of [`crate::schedule::period_elapsed`].
 //!
 //! The verdict checks, in this order, the cheapest and most general first:
-//! 1. a queued or pending copy of the account is open: [`SkipReason::UnfinishedCopy`];
+//! 1. a copy of the account may still go out: [`SkipReason::UnfinishedCopy`];
 //! 2. the conversation holds no more rows than the setting keeps: [`SkipReason::WithinSetting`];
 //! 3. the lowest live row is at or above the lowest row an awaiting copy reads back, so the range
 //!    would be empty: [`SkipReason::AtFloor`].
@@ -78,14 +78,14 @@ pub struct PruneFacts {
     /// The lowest history index that a copy awaiting its acknowledgement reads back, `None` when
     /// no copy awaits one.
     pub floor: Option<u64>,
-    /// Whether the account has a queued or a pending outbox row.
+    /// Whether the account has a pending outbox row, or a queued one that may still go out.
     pub unfinished_copy: bool,
 }
 
 /// Why a chunk deletes nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkipReason {
-    /// A queued or pending copy of the account may still read a row back.
+    /// A copy of the account may still go out and read a row back.
     UnfinishedCopy,
     /// The conversation holds no more rows than the setting keeps.
     WithinSetting,

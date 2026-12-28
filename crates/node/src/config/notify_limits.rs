@@ -105,7 +105,8 @@ impl NotifyLimits {
 #[derive(Clone, Debug)]
 pub struct NotifyArgs {
     /// Most accepted notify streams the node holds over all connections (ADR
-    /// 0036 rule 5). 1 to `--max-incoming-connections`; unset, half of it.
+    /// 0036 rule 5). 1 to the connections of the public instance; unset, half of
+    /// them.
     pub max_notify_streams: Option<u32>,
 }
 
@@ -118,8 +119,9 @@ impl NotifyArgs {
             "MAX_NOTIFY_STREAMS",
             "PIGEON_MAX_NOTIFY_STREAMS",
             "Most accepted new-message notice streams the node holds over all connections (ADR \
-             0036 rule 5). 1 to `--max-incoming-connections`; unset, half of it (59 at the \
-             default). A client refused with no capacity polls as before",
+             0036 rule 5). 1 to `--max-incoming-connections` less the share of the private \
+             networks; unset, half of it (59 at the default). A client refused with no capacity \
+             polls as before",
         )
         .value_parser(value_parser!(u32))]
     }
@@ -141,7 +143,7 @@ impl Config {
     pub fn notify_limits(&self) -> Result<NotifyLimits, NotifyLimitsError> {
         NotifyLimits::new(
             self.notify.max_notify_streams,
-            self.max_incoming_connections,
+            self.public_incoming_connections(),
             self.max_incoming_per_prefix,
         )
     }

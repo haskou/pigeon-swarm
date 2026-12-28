@@ -7,8 +7,10 @@
 //!
 //! The modules: `flood` (the cap and the eviction), `bounds` (the bytes and the base keys one
 //! request may hold), `established` (the byte bound on a ratchet message), `replay` (a message
-//! that arrives again after its request was evicted) and `user` (the user's own delete and
-//! accept).
+//! that arrives again after its request was evicted), `user` (the user's own delete and accept),
+//! `delete` (the delete of a request the user chose, and what it leaves for a copy that arrives
+//! later), `plants` (rows for the measurements), `revoked_keys` (the rows of the keys the list of a
+//! stranger revokes) and `strangers` (the setting that refuses first messages of strangers).
 
 use std::cell::Cell;
 
@@ -23,9 +25,13 @@ use pigeon_store::{
 use super::*;
 
 mod bounds;
+mod delete;
 mod established;
 mod flood;
+mod plants;
 mod replay;
+mod revoked_keys;
+mod strangers;
 mod user;
 
 /// The first second of the clock of the tests.
@@ -59,7 +65,7 @@ fn bob(batch_size: usize) -> Bob {
 }
 
 /// `message` opened by `bob` when his clock shows `seconds` after the first second.
-fn open_at(bob: &Bob, message: &[u8], seconds: u64) -> Result<Received, ReceiveError> {
+fn open_at(bob: &Bob, message: &[u8], seconds: u64) -> Result<Read, ReceiveError> {
     let moved = seconds
         .checked_sub(bob.elapsed.get())
         .expect("the clock only moves forward");
@@ -67,7 +73,7 @@ fn open_at(bob: &Bob, message: &[u8], seconds: u64) -> Result<Received, ReceiveE
     bob.elapsed.set(seconds);
     bob.profile
         .inbox(clock())
-        .open(&bob.device.account, message)
+        .read(&bob.device.account, message)
 }
 
 /// The unix seconds `seconds` after the first second.
@@ -167,16 +173,7 @@ fn head_of(bob: &Receiver, from: &Sender) -> Option<RequestHead> {
 /// Every row of the database, name and value: compared whole to prove that a refusal stored
 /// nothing.
 fn every_row(bob: &Receiver) -> Vec<(String, Vec<u8>)> {
-    let database = &bob.profile.database;
-    database
-        .names_with_prefix("")
-        .unwrap()
-        .into_iter()
-        .map(|name| {
-            let value = database.get(&name).unwrap().unwrap().to_vec();
-            (name, value)
-        })
-        .collect()
+    bob.profile.rows_for_a_test()
 }
 
 /// A profile that was not given a lowered cap holds the full one: the override is the only way

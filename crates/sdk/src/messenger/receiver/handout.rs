@@ -44,7 +44,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     pub(crate) async fn poll_handing(
         &mut self,
     ) -> Result<Option<(InboxOutcome, Handout)>, SdkError> {
-        let taken = self.poll_taking(Take::Everything).await?;
+        let taken = self.poll_once(Take::Everything).await?;
         Ok(taken.map(|opened| self.hand_out(opened)))
     }
 

@@ -169,7 +169,7 @@ async fn list_the_new_device(existing: &ExistingDevice<'_>, mailbox: &OwnMailbox
     let (identity_doc, _) = records.records_to_hand_out().unwrap();
     let mut directory = DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
             .await
             .unwrap(),
     );

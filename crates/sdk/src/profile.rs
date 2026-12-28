@@ -39,24 +39,40 @@ pub use self::activation_records::GrantsPending;
 pub(crate) use self::authorization::SpentAuthorization;
 pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAuthorization};
 pub(crate) use self::devices::grants::send::ContentKind;
+pub use self::devices::recovery_mark::RestoreStanding;
 pub use self::devices::removal_preview::RemovalPreview;
+#[cfg(test)]
+pub(crate) use self::devices::revocation_reach;
 pub(crate) use self::devices::rotation_schedule::ROTATION_DELAY_USE;
 pub use self::devices::{
     own_exit, own_observation, own_records,
+    revocation_reach::{UnreachedNetwork, UnreachedReason},
     rotation_schedule::{RotationDelay, RotationDelayError},
 };
 pub use self::directory::contact_device_notices;
+pub(crate) use self::directory::stored_contacts::ReadContact;
 pub use self::directory::trust::ContactTrust;
-pub use self::error::{NodeFaultCause, ProfileError, StoredRecord};
-pub(crate) use self::history::RetentionSchedule;
+pub use self::error::{
+    NodeFaultCause, PasswordRefusal, PasswordRefusalKind, ProfileError, StoredRecord,
+};
+pub(crate) use self::history::{HistoryPrune, RetentionSchedule};
 pub use self::history::{HistoryUsage, HistoryWriteError};
 pub use self::key_protection::{
     ClaimedProtection, FirstRunChoice, ForgetError, ForgetOutcome, ForgetReport, KeyStoreClass,
-    PasswordRule, Protection, ProtectionLevel, ProtectionOffer, SetUpRefusal, TierOffer,
-    UnlockHint, UnlockMode, forget_key_store_attempts,
+    MemoryShortfall, PasswordRule, Protection, ProtectionLevel, ProtectionOffer, SetUpRefusal,
+    TierOffer, TryAnyway, UnlockHint, UnlockMode, UnlockRefusal, forget_key_store_attempts,
 };
 pub use self::linking_route::InboxError;
+use self::network_use::NewUses;
+pub(crate) use self::network_use::UseOfNetwork;
+pub use self::network_use::{NetworkUse, NetworkUseEnded};
+pub use self::node_address::StoredNode;
 pub(crate) use self::open_mode::{OpenMode, OpenRequest};
+use self::own_mailbox_reads::EmptyReads;
+use self::own_node::ReadingNodes;
+pub use self::password_change::PasswordChanged;
+use self::prekeys::BundleOnItsWay;
+pub(crate) use self::prekeys::PrekeyStep;
 pub(crate) use self::sessions::delivery_ack::{AckDue, AckQueuer};
 pub use self::sessions::device_send::VerifiedListFetch;
 #[cfg(test)]
@@ -65,25 +81,35 @@ pub(crate) use self::sessions::device_send::{
     CopyRoute, Keep, KeptCopy, QueueCopy, Recipients, SentRow, SpentListFetch,
 };
 pub(crate) use self::sessions::first_message::{
-    ContactListLearner, Received, ReceiverDirectory, Replies,
+    ContactListFetch, ContactListLearner, Received, ReceiverDirectory, Replies,
 };
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
 pub(crate) use self::sessions::seen_sweep::{SeenSweep, SweepSeat};
-pub use self::sibling_grant_send::SiblingReport;
+pub(crate) use self::sibling_grant_send::SiblingAnswer;
+pub use self::stored_profile::StoredProfile;
+#[cfg(test)]
+pub(crate) use self::vault::fault_hook as rotation_fault;
 pub(crate) use self::wall_clock::{duration_ms, unix_millis};
 use self::{
     capability::{DeviceSigner, Vault},
     claims::PrekeyIdClaims,
-    devices::{own_observation::EventHub, rotation_schedule::CoreRotationDelay},
-    directory::contact_device_notices::ContactEventHub,
-    environment::Environment,
+    devices::{
+        own_observation::EventHub, revocation_reach::RefusedLists,
+        rotation_schedule::CoreRotationDelay,
+    },
+    directory::{
+        contact_device_notices::ContactDeviceNotices, contact_sweep::ContactSweep,
+        name_changes::NameChanges,
+    },
+    environment::{Environment, KeyStoreOf},
 };
 pub use crate::linking::{InboxOutcome, MessageSender};
 use crate::{error::SdkError, identifiers::DeviceAuthPublicKey, linking::OwnLinking};
 pub use pigeon_core::history::retention::{
     MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, RetentionError, RetentionSetting,
 };
-use pigeon_key_protection::held_lock::FileLock;
+use pigeon_key_protection::{held_lock::FileLock, t1_store::T1Store};
+pub use pigeon_store::key_files::ProfileRemoved;
 
 /// The value in `cell`, a `Copy` setting that is written in one assignment: a poisoned lock holds
 /// a whole value, so it is read through.
@@ -93,13 +119,21 @@ fn read_setting<T: Copy>(cell: &Mutex<T>) -> T {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Replaces the value in `cell` with `value`, as [`read_setting`] reads it.
-#[cfg(test)]
-fn write_setting<T: Copy>(cell: &Mutex<T>, value: T) {
-    *cell
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = value;
+/// The writers of the settings that only tests change, in a module the product-artifact check
+/// knows by name, so a build without the `test-support` feature carries none of them.
+#[cfg(any(test, feature = "test-support"))]
+mod test_support {
+    use std::sync::Mutex;
+
+    /// Replaces the value in `cell` with `value`, as [`read_setting`](super::read_setting) reads it.
+    pub(crate) fn write_setting<T: Copy>(cell: &Mutex<T>, value: T) {
+        *cell
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = value;
+    }
 }
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use self::test_support::write_setting;
 
 /// A device's profile, open: what the device keeps between runs.
 ///
@@ -111,7 +145,7 @@ pub struct Profile {
     /// `IntroSigner` it gives, each made for one use (ADR 0028 section 2.5.2).
     signer: DeviceSigner,
     /// The one linking state of this profile file (rule A1 of ADR 0025 section
-    /// 2.8.4), made at open and handed out only as clones; `_lock` keeps every
+    /// 2.8.4), made at open and handed out only as clones; `lock` keeps every
     /// other open of the file out.
     linking: OwnLinking,
     /// The id of this device in its account, fixed when the profile was made.
@@ -125,6 +159,9 @@ pub struct Profile {
     /// The Argon2id cost of the environment this profile was opened or created in
     /// (ADR 0002 section 2.3): every later key-file read and write runs under it.
     kdf_cost: KdfCost,
+    /// The key store of the environment this profile was opened or created in
+    /// (ADR 0008 section 2.13 rule (a)): its deletion asks this store.
+    key_store: KeyStoreOf,
     /// How the root key is protected: from the token of the unlock that opened
     /// the profile, or from the wrap its creation sealed and opened again;
     /// never from a re-read of the key file (ADR 0008 section 2.3).
@@ -155,6 +192,24 @@ pub struct Profile {
     /// When the expired seen message ids are swept (`sessions/owed_acks.rs`): in memory, one
     /// state for every receiver of this open.
     seen_sweep: SeenSweep,
+    /// The contacts whose left-over rows of revoked keys this open has swept
+    /// (`directory/contact_sweep.rs`): in memory, so every open sweeps each once.
+    contact_sweep: ContactSweep,
+    /// The node that reads each own mailbox in this open (`own_node.rs`): in memory, so a
+    /// grant names the node of this run and never a node an earlier run registered at.
+    reading_nodes: ReadingNodes,
+    /// When each own mailbox was last read to empty in this open (`own_mailbox_reads.rs`): in
+    /// memory, so a new open has no proof that no acknowledgement waits.
+    empty_reads: EmptyReads,
+    /// How many new uses of each network began in this open (`network_use.rs`): in memory, because
+    /// no work that a new use must not cover outlives the open.
+    new_uses: NewUses,
+    /// The kept bundle of a rotation that no node answered for yet
+    /// (`prekeys/rotation/on_its_way.rs`): in memory, one for every receiver of this open.
+    bundle_on_its_way: BundleOnItsWay,
+    /// The kept own list that a node of a network refused as old (`devices/revocation_reach.rs`):
+    /// in memory, a reason that a front end shows beside the stored networks.
+    refused_lists: RefusedLists,
     /// When the history retention prune last ran (`history/retention.rs`): in memory, so every
     /// open runs it once after its first receive round.
     history_retention_schedule: RetentionSchedule,
@@ -163,17 +218,20 @@ pub struct Profile {
     admission_in_flight: Arc<tokio::sync::Mutex<()>>,
     /// The events of the own-device notice (ADR 0027 section 2.5).
     events: EventHub,
-    /// The events of the notice of a removed contact device (ADR 0011 section
+    /// The number and the wake of the notices about the devices of the contacts (ADR 0011 section
     /// 2.6, point 6.6).
-    contact_events: ContactEventHub,
+    contact_device_notices: ContactDeviceNotices,
+    /// Tells the owned handle which contact may have another name to show.
+    name_changes: NameChanges,
     /// The root key and the operations that use it (spec section 3.13.10,
     /// "Records sealed under the root key"; ADR 0028 section 2.5.2). Declared
     /// after the database and before the lock, so the key drops after the
     /// database closes and before the lock is released. Zeroizes on drop.
     vault: Vault,
     /// The single-open lock of the profile file, declared last so it is released
-    /// after the database is closed (`held_lock`).
-    _lock: Box<dyn FileLock>,
+    /// after the database is closed (`held_lock`). The `Mutex` only lends it through a shared
+    /// reference, to one change of the password at a time ([`Profile::change_password`]).
+    lock: Mutex<Box<dyn FileLock>>,
 }
 
 impl Profile {
@@ -181,6 +239,26 @@ impl Profile {
     /// wait that is not a deadline.
     pub(crate) fn timer(&self) -> &dyn Timer {
         self.timer.as_ref()
+    }
+
+    /// The key store of the environment this profile was opened or created in.
+    pub(crate) fn key_store(&self) -> T1Store {
+        self.key_store.make()
+    }
+
+    /// The environment of a confirmation by password on this open profile: no
+    /// raise, at the Argon2id cost and with the key store of the profile.
+    fn confirmation_environment(&self) -> Environment {
+        Environment::without_raise()
+            .with_kdf_cost(self.kdf_cost)
+            .with_key_store(self.key_store)
+    }
+
+    /// This profile with `timer` for its pauses, so a test holds one of them.
+    #[cfg(test)]
+    pub(crate) fn with_timer(mut self, timer: Arc<dyn Timer>) -> Self {
+        self.timer = timer;
+        self
     }
 
     /// The one-time prekey ids this device has used (ADR 0014 section 2.6 rule
@@ -239,7 +317,9 @@ mod admission;
 mod authorization;
 pub(crate) mod capability;
 mod claims;
+mod closed_removal;
 mod contact_deletion;
+mod contact_local_name;
 pub(crate) mod devices;
 pub(crate) mod directory;
 pub(crate) mod environment;
@@ -250,18 +330,26 @@ pub(crate) mod kept_public_profiles;
 pub(crate) mod key_protection;
 mod linking_route;
 mod linking_send;
+mod network_nodes;
+mod network_use;
+mod node_address;
 mod open;
 mod open_mode;
+mod own_mailbox_reads;
+mod own_node;
 pub mod own_recheck;
-mod password_change;
+pub(crate) mod password_change;
 pub(crate) mod pending_publication;
 pub(crate) mod prekeys;
 mod removal;
+mod request_deletion;
 mod sessions;
 #[cfg(test)]
 mod sharing;
 mod sibling_grant_send;
+mod stored_profile;
 pub(crate) mod stored_seed;
+mod stranger_setting;
 #[cfg(test)]
 pub(crate) mod test_environment;
 #[cfg(test)]
@@ -269,6 +357,7 @@ pub(crate) mod test_mailboxes;
 #[cfg(test)]
 pub(crate) mod tests;
 mod transaction;
+mod unsent;
 pub mod username;
 mod vault;
 mod wall_clock;

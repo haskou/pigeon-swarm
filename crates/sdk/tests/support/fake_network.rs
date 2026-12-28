@@ -22,6 +22,8 @@ use std::{
     },
 };
 
+use super::read_limit::ReadLimit;
+use libp2p_identity::PeerId;
 use pigeon_crypto::{
     identity_records::device_list::RemoteDevice,
     mailbox_confirm_proof::MailboxConfirmProof,
@@ -84,6 +86,8 @@ struct Node {
 
 #[derive(Default)]
 struct State {
+    /// Ends the test when a poll never answers.
+    limit: ReadLimit,
     nodes: HashMap<String, Node>,
     served: Vec<Served>,
     connections: usize,
@@ -208,6 +212,7 @@ pub struct Link {
 impl Link {
     fn with_node<T>(&self, request: &'static str, work: impl FnOnce(&mut Node) -> T) -> T {
         let mut state = self.network.0.lock().unwrap();
+        state.limit.restart();
         state.served.push(Served {
             address: self.address.clone(),
             connection: self.connection,
@@ -217,9 +222,16 @@ impl Link {
         work(state.nodes.entry(self.address.clone()).or_default())
     }
 
-    /// The peer id this fake node proves, bound into read proofs.
+    /// The peer id this fake node proves, bound into read proofs: the one its
+    /// address names, else a text of its own.
     fn node_peer_id(&self) -> Vec<u8> {
-        format!("fake-node-peer-{}", self.address).into_bytes()
+        let named = self.address.rsplit_once("/p2p/");
+        named
+            .and_then(|(_, peer_id)| peer_id.parse::<PeerId>().ok())
+            .map_or_else(
+                || format!("fake-node-peer-{}", self.address).into_bytes(),
+                PeerId::to_bytes,
+            )
     }
 }
 
@@ -231,11 +243,19 @@ impl NodeConnector for FakeNetwork {
     type Own = Link;
     type Outbound = Link;
 
-    async fn connect_own(&self, address: &str) -> Result<Link, TransportError> {
+    async fn connect_own(
+        &self,
+        _network: &pigeon_sdk::NetworkId,
+        address: &str,
+    ) -> Result<Link, TransportError> {
         Ok(self.open(address, Class::Own))
     }
 
-    async fn connect_outbound(&self, address: &str) -> Result<Link, TransportError> {
+    async fn connect_outbound(
+        &self,
+        _entry: pigeon_sdk::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<Link, TransportError> {
         Ok(self.open(address, Class::Outbound))
     }
 }
@@ -263,6 +283,10 @@ impl OwnMailboxNode for Link {
             node.registered.insert(id, *record);
             Ok(())
         })
+    }
+
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        Some(Self::node_peer_id(self))
     }
 
     async fn fetch(&mut self, mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {
@@ -428,7 +452,11 @@ impl DirectoryNode for NoDirectory {
 impl DirectoryConnector for FakeNetwork {
     type Node = NoDirectory;
 
-    async fn connect_directory(&self, _address: &str) -> Result<NoDirectory, TransportError> {
+    async fn connect_directory(
+        &self,
+        _entry: pigeon_sdk::port::NetworkEntry<'_>,
+        _address: &str,
+    ) -> Result<NoDirectory, TransportError> {
         Ok(NoDirectory)
     }
 }

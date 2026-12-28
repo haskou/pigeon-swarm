@@ -5,6 +5,13 @@
 points `[patch.crates-io]` at this folder, so `libp2p-yamux` and every transport of the node
 and the client use this copy and no other.
 
+The folder was read for security at commit `94289df713bbb81096d344caab0cc116b87f2791`: every
+line that differs from the release, as text; nothing was run in that reading. Its content then had the git
+tree hash `6c4bd83b1d936918a0571725e14050ee1a5c5f0b` (`git rev-parse <commit>:vendor/yamux`
+prints it). Changed after that reading: this file, and `SHA256SUMS`, which was added and holds the
+sha256 of every other file as it is now. `tools/guards/metadata_check.py` holds the reviewed sha256 of
+`SHA256SUMS`; a changed file fails `just guards-scan`.
+
 ## Pristine source
 
 - Pristine file: `yamux-0.14.1.crate` from crates.io, unpacked byte for byte before any change.
@@ -14,7 +21,8 @@ and the client use this copy and no other.
   folder in `REUSE.toml`; the patched files keep the crate's own licence.
 - To read only the changed lines, unpack the `.crate` beside this folder and run
   `diff -ru yamux-0.14.1/src vendor/yamux/src`. Every changed line carries a comment
-  `pigeon: Y-C|Y-W, <reason>`; `PIGEON-PATCH.md` itself is the only added file.
+  `pigeon: Y-C|Y-W, <reason>`; `PIGEON-PATCH.md` and `SHA256SUMS` are the
+  only added files.
 
 ## Why: two findings of the security review of the stream limit (F1, F2)
 
@@ -107,8 +115,9 @@ What replaces them:
   never passes `n * 256 KiB`. The hand mutants Y1 (no coalescing), Y2 (merge test on the unread
   length) and Y3 (no window cap) each fail exactly their named test.
 - The local-package rule of `tools/guards` (`VENDORED_PACKAGES` in `tools/guards/metadata_check.py`)
-  pins the sha256 of every file of this folder, this file and `Cargo.lock` included, so an edit
-  that the review did not see fails the guards until the row is updated in a reviewed change. It
+  pins the sha256 of `SHA256SUMS`, which pins every other file of this folder, this file and
+  `Cargo.lock` included, so an edit that the review did not see fails the guards until the row is
+  updated in a reviewed change. It
   is the vendored equivalent of a lock checksum.
 
 `vendor/yamux/Cargo.lock` is a file of the `.crate`; it stays, is on that list, and the root

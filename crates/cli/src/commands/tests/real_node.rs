@@ -4,7 +4,8 @@
 //! profiles (Argon2id at the test cost of the commands, `profile_environment`).
 //! The giving up of a leftover and of a stuck profile is in `settle_exits`,
 //! `send` in `send_to_a_card`, `resend` in `resend_queued`, the warning of
-//! `create-identity` about rejected prekeys in `prekey_warning`, the re-check of
+//! `create-identity` about rejected prekeys in `prekey_warning`, its failed first send in
+//! `first_send_failure`, the re-check of
 //! the own device list that `receive` drives in `receive_recheck`, the read of a
 //! message at its notice in `receive_notice`, and the rotation of the own
 //! mailbox that it drives in `receive_rotation`. The fixture is
@@ -52,7 +53,13 @@ async fn resend_typing_every_started_node(
     args: &crate::args::ResendArgs,
     profile: &pigeon_sdk::Profile,
 ) -> Result<(), CommandError> {
-    super::messaging::resend_through(crate::notice_support::connector(), args, profile).await
+    super::messaging::resend_through(
+        crate::notice_support::connector(),
+        args,
+        profile,
+        &mut std::io::stderr(),
+    )
+    .await
 }
 
 /// The password of the profiles these tests make. Distinct from the fixture's
@@ -378,15 +385,21 @@ fn a_wrong_password_signs_nothing_for_finish_or_give_up() {
     crate::notice_support::reopen(&profile, NEW_PASSWORD);
 }
 
+mod first_send_failure;
 mod handoff;
+mod join_network;
 mod linking;
 mod linking_cancel;
 mod linking_wait;
 mod prekey_warning;
 mod receive_notice;
 mod receive_recheck;
+mod request_texts;
+mod resend_first_publication;
 mod resend_queued;
+mod revoke_networks;
 mod seam;
+mod send_result;
 mod send_to_a_card;
 mod settle_exits;
 
@@ -411,10 +424,7 @@ mod receive_rotation {
     };
 
     use pigeon_platform::clock::{ManualClock, SystemClock};
-    use pigeon_sdk::{
-        Messenger, NetworkId, NodeRoles, Profile, directory::DirectoryClient,
-        port::DirectoryConnector,
-    };
+    use pigeon_sdk::{Messenger, NetworkId, NetworkNodes, NodeRoles, Profile};
 
     use super::super::receive;
     use super::*;
@@ -476,13 +486,14 @@ mod receive_rotation {
         observe_served_list(&first, &fixture.seed, &fixture.address);
         let second = reopen(&fixture.second_profile, PASSWORD.as_bytes());
         block_on(async {
-            let node = crate::notice_support::connector()
-                .connect_directory(&fixture.address)
-                .await
-                .unwrap();
+            let connector = crate::notice_support::connector();
+            let nodes = [NetworkNodes::new(
+                NetworkId::public(),
+                vec![fixture.address.clone()],
+            )];
             let authorization = second.authorize(PASSWORD.as_bytes()).unwrap();
             second
-                .publish_own_key_revocation(authorization, &mut DirectoryClient::new(node))
+                .revoke_own_key_in_networks(authorization, &connector, &nodes)
                 .await
                 .unwrap();
         });
@@ -527,7 +538,7 @@ mod receive_rotation {
     /// Runs `receive` on `profile` to its end, beside `beside`, under the
     /// deadline of a command.
     fn receive_beside(args: &ReceiveArgs, profile: &Profile, beside: impl Future<Output = ()>) {
-        let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
+        let mut notices = NoticeReporter::new(profile.own_device_events().unwrap().unwrap());
         let input = read_input(&b""[..], false).unwrap();
         let ended = block_on(async {
             tokio::time::timeout(COMMAND_DEADLINE, async {
@@ -549,7 +560,7 @@ mod receive_rotation {
     /// `receive` ending first is a failure: no message was sent, and its window
     /// outlives the bound of `observed`.
     fn receive_until(args: &ReceiveArgs, profile: &Profile, observed: impl Future<Output = ()>) {
-        let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
+        let mut notices = NoticeReporter::new(profile.own_device_events().unwrap().unwrap());
         let input = read_input(&b""[..], false).unwrap();
         block_on(async {
             tokio::select! {

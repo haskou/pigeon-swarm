@@ -4,7 +4,7 @@
 //! in `pigeon-proto` (`confirm_statement` tests).
 
 use pigeon_proto::mailbox_v1::{
-    IntroBlobName, IntroQueueKey, LINKING_CLOSE_DOMAIN, linking_confirm_signed_bytes,
+    IntroBlobName, IntroQueueKey, LINKING_CLOSE_DOMAIN, LINKING_CONFIRM_DOMAIN,
 };
 
 use super::*;
@@ -12,7 +12,7 @@ use crate::account::IdentityPqKeyHash;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
 use crate::intro_read_proof::IntroReadProof;
-use crate::mailbox_proof::node_bound_message;
+use crate::mailbox_proof::node_bound_fields;
 use crate::random::AbortingRng;
 
 const PEER: &[u8] = &[0x00, 0x24, 0x08, 0x01, 0x12, 0x20, 0xaa, 0xbb];
@@ -127,11 +127,14 @@ fn an_intro_confirm_fails_under_the_identity_key() {
         refused
     );
     // The identity key's signature over the confirm bytes is no device proof.
-    let signed = IntroConfirmProof::signed_bytes(PEER, &account, device(1), &nonce(1), &list)
+    let signed = IntroConfirmProof::signed_fields(PEER, &account, device(1), &nonce(1), &list)
         .expect("bytes");
     let by_identity = identity
         .curve_key()
-        .sign(&signed, &mut AbortingRng)
+        .sign(
+            &[INTRO_CONFIRM_DOMAIN.as_bytes(), &signed].concat(),
+            &mut AbortingRng,
+        )
         .expect("sign");
     let forged = IntroConfirmProof::from_bytes(&by_identity).expect("64 bytes");
     assert_eq!(
@@ -141,7 +144,7 @@ fn an_intro_confirm_fails_under_the_identity_key() {
 }
 
 /// The queue in the signed bytes is the one of (account, device) given, not of
-/// device 1: device 2 signs, and the raw bytes rebuilt in `pigeon-proto` over
+/// device 1: device 2 signs, and the fields rebuilt in `pigeon-proto` over
 /// the queue of device 2 verify the signature.
 #[test]
 fn the_signed_queue_is_the_intro_queue_of_the_account_and_device() {
@@ -151,17 +154,17 @@ fn the_signed_queue_is_the_intro_queue_of_the_account_and_device() {
     let proof =
         IntroConfirmProof::sign(&key, PEER, &account, device(2), &nonce(1), &list).expect("sign");
     let expected =
-        intro_confirm_signed_bytes(PEER, &queue_of(&account, 2), &nonce(1), &list).expect("bytes");
+        node_bound_confirm_fields(PEER, &queue_of(&account, 2), &nonce(1), &list).expect("bytes");
     assert_ne!(queue_of(&account, 2), queue_of(&account, 1));
     assert_eq!(
-        public(&key).verify(&expected, &signature_of(&proof)),
+        public(&key).verify(INTRO_CONFIRM_DOMAIN, &expected, &signature_of(&proof)),
         Ok(())
     );
     let of_device_1 =
-        intro_confirm_signed_bytes(PEER, &queue_of(&account, 1), &nonce(1), &list).expect("bytes");
+        node_bound_confirm_fields(PEER, &queue_of(&account, 1), &nonce(1), &list).expect("bytes");
     assert!(
         public(&key)
-            .verify(&of_device_1, &signature_of(&proof))
+            .verify(INTRO_CONFIRM_DOMAIN, &of_device_1, &signature_of(&proof))
             .is_err()
     );
 }
@@ -223,21 +226,24 @@ fn an_intro_confirm_fails_for_another_node_nonce_or_names() {
 }
 
 #[test]
-fn any_flipped_byte_of_the_intro_confirm_statement_fails() {
+fn any_flipped_byte_of_the_intro_confirm_fields_fails() {
     let key = device_key();
     let account = new_account();
     let list = names(2);
     let proof =
         IntroConfirmProof::sign(&key, PEER, &account, device(1), &nonce(1), &list).expect("sign");
-    let signed = IntroConfirmProof::signed_bytes(PEER, &account, device(1), &nonce(1), &list)
+    let signed = IntroConfirmProof::signed_fields(PEER, &account, device(1), &nonce(1), &list)
         .expect("bytes");
-    assert_eq!(public(&key).verify(&signed, &signature_of(&proof)), Ok(()));
+    assert_eq!(
+        public(&key).verify(INTRO_CONFIRM_DOMAIN, &signed, &signature_of(&proof)),
+        Ok(())
+    );
     for index in 0..signed.len() {
         let mut changed = signed.clone();
         changed[index] ^= 0x01;
         assert!(
             public(&key)
-                .verify(&changed, &signature_of(&proof))
+                .verify(INTRO_CONFIRM_DOMAIN, &changed, &signature_of(&proof))
                 .is_err(),
             "byte {index}"
         );
@@ -251,12 +257,16 @@ fn a_truncated_or_extended_intro_statement_fails() {
     let list = names(2);
     let proof =
         IntroConfirmProof::sign(&key, PEER, &account, device(1), &nonce(1), &list).expect("sign");
-    let signed = IntroConfirmProof::signed_bytes(PEER, &account, device(1), &nonce(1), &list)
+    let signed = IntroConfirmProof::signed_fields(PEER, &account, device(1), &nonce(1), &list)
         .expect("bytes");
     let mut extended = signed.clone();
     extended.push(0);
     for changed in [&signed[..signed.len() - 1], &extended[..]] {
-        assert!(public(&key).verify(changed, &signature_of(&proof)).is_err());
+        assert!(
+            public(&key)
+                .verify(INTRO_CONFIRM_DOMAIN, changed, &signature_of(&proof))
+                .is_err()
+        );
     }
 }
 
@@ -300,10 +310,10 @@ fn an_intro_confirm_is_not_a_linking_confirm_intro_read_or_close_and_back() {
         IntroConfirmProof::sign(&key, PEER, &account, device(1), &nonce(1), &list).expect("sign");
 
     // The intro confirm under the other statements.
-    let linking = linking_confirm_signed_bytes(PEER, &queue, &nonce(1), &list).expect("bytes");
+    let linking = node_bound_confirm_fields(PEER, &queue, &nonce(1), &list).expect("bytes");
     assert!(
         public(&key)
-            .verify(&linking, &signature_of(&confirm))
+            .verify(LINKING_CONFIRM_DOMAIN, &linking, &signature_of(&confirm))
             .is_err()
     );
     let as_read = IntroReadProof::from_bytes(confirm.as_bytes()).expect("64 bytes");
@@ -311,24 +321,23 @@ fn an_intro_confirm_is_not_a_linking_confirm_intro_read_or_close_and_back() {
         as_read.verify(&public(&key), PEER, &account, device(1), &nonce(1)),
         refused
     );
-    let close = node_bound_message(
-        LINKING_CLOSE_DOMAIN,
-        PEER,
-        &[account.as_bytes(), nonce(1).as_bytes()],
-    )
-    .expect("bytes");
+    let close = node_bound_fields(PEER, &[account.as_bytes(), nonce(1).as_bytes()]).expect("bytes");
     assert!(
         public(&key)
-            .verify(&close, &signature_of(&confirm))
+            .verify(LINKING_CLOSE_DOMAIN, &close, &signature_of(&confirm))
             .is_err()
     );
 
     // The other statements, signed by the same key, as an intro confirm.
     let read = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
     let by_same_key = [
-        *key.sign(&linking).expect("sign").as_bytes(),
+        *key.sign(LINKING_CONFIRM_DOMAIN, &linking)
+            .expect("sign")
+            .as_bytes(),
         *read.as_bytes(),
-        *key.sign(&close).expect("sign").as_bytes(),
+        *key.sign(LINKING_CLOSE_DOMAIN, &close)
+            .expect("sign")
+            .as_bytes(),
     ];
     for signature in by_same_key {
         let forged = IntroConfirmProof::from_bytes(&signature).expect("64 bytes");

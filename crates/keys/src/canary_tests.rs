@@ -108,7 +108,7 @@ use crate::kem_acvp_vectors::{ACVP_DECAP, ACVP_DK_CHECK, ACVP_EK_CHECK, ACVP_ENC
 /// depend on the constant under test.
 const MLKEM1024_TYPE: u8 = 0x0A;
 
-fn unhex(text: &str) -> Vec<u8> {
+pub(crate) fn unhex(text: &str) -> Vec<u8> {
     assert!(text.len().is_multiple_of(2), "odd hex length");
     (0..text.len())
         .step_by(2)
@@ -117,7 +117,7 @@ fn unhex(text: &str) -> Vec<u8> {
 }
 
 /// The rows of a vector file, each with exactly `fields` fields.
-fn acvp_rows(file: &str, fields: usize, cases: usize) -> Vec<Vec<&str>> {
+pub(crate) fn acvp_rows(file: &str, fields: usize, cases: usize) -> Vec<Vec<&str>> {
     let rows: Vec<Vec<&str>> = file.lines().map(|line| line.split(' ').collect()).collect();
     assert_eq!(rows.len(), cases, "case count");
     for row in &rows {

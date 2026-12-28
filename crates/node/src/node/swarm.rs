@@ -18,9 +18,9 @@
 use std::{sync::Arc, time::Duration};
 
 use libp2p::{
-    Multiaddr, Swarm, SwarmBuilder, identify, noise,
+    Multiaddr, Swarm, SwarmBuilder, identify,
     request_response::{self, ProtocolSupport},
-    tcp,
+    tcp, tls,
 };
 use pigeon_crypto::node_pow::NodeProof;
 use pigeon_net::{
@@ -40,7 +40,12 @@ use crate::{
 };
 
 /// Protocol version announced by `identify`.
-const IDENTIFY_PROTOCOL_VERSION: &str = "/pigeon/0";
+pub(crate) const IDENTIFY_PROTOCOL_VERSION: &str = "/pigeon/0";
+
+/// The name and version of the program that `identify` announces.
+pub(crate) fn agent_version() -> String {
+    format!("pigeon-node/{}", env!("CARGO_PKG_VERSION"))
+}
 
 /// Failure to build or start the node.
 #[derive(Debug, thiserror::Error)]
@@ -210,7 +215,7 @@ pub fn build_swarm_with_identity(
     let handshake_timeout = gate.limits.handshake_timeout;
     let swarm = SwarmBuilder::with_existing_identity(identity.for_swarm())
         .with_tokio()
-        .with_tcp(tcp::Config::default(), noise::Config::new, move || {
+        .with_tcp(tcp::Config::default(), tls::Config::new, move || {
             windows.yamux()
         })
         .map_err(NodeError::build)?
@@ -247,7 +252,7 @@ pub fn build_swarm_with_identity(
                             IDENTIFY_PROTOCOL_VERSION.to_owned(),
                             key,
                         )
-                        .with_agent_version(format!("pigeon-node/{}", env!("CARGO_PKG_VERSION"))),
+                        .with_agent_version(agent_version()),
                     ),
                 },
                 proof.policy,

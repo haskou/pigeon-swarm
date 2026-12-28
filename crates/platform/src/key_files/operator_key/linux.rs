@@ -10,7 +10,7 @@ use pigeon_fsio::key_file::{OpenedKeyFile, open_no_follow};
 use pigeon_fsio::owner_only;
 
 use super::{OPERATOR_KEY_LEN, OperatorKeyFileError};
-use crate::key_files::descriptor::{OpenFailure, classify_open_error, judge_descriptor};
+use crate::key_files::descriptor::{self, OpenFailure, classify_open_error};
 use crate::key_files::refusal_error::refusal_error;
 use crate::locked_memory::LockedBytes;
 use crate::place_check::{
@@ -103,7 +103,8 @@ fn open_error(resolved: &Path, error: io::Error) -> OperatorKeyFileError {
     }
 }
 
-/// Judges the open descriptor: the shared judge, then the exact length.
+/// Judges the open descriptor: the shared judge (on macOS with the extended
+/// ACL of the descriptor), then the exact length.
 fn judge_opened(
     resolved: &Path,
     opened: &OpenedKeyFile,
@@ -115,7 +116,8 @@ fn judge_opened(
             path: resolved.to_owned(),
             source,
         })?;
-    judge_descriptor(&facts, user).map_err(|refusal| refusal_error(resolved, user, refusal))?;
+    descriptor::judge_opened(opened, &facts, user)
+        .map_err(|refusal| refusal_error(resolved, user, refusal))?;
     if facts.len != OPERATOR_KEY_LEN as u64 {
         return Err(OperatorKeyFileError::WrongLength {
             path: resolved.to_owned(),

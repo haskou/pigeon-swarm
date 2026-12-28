@@ -28,7 +28,7 @@ use pigeon_directory::{RotationSource, fetch_every_answer};
 use crate::{
     directory::DirectoryClient,
     linking::{AcceptedProvisioning, PreActivationPermit},
-    port::{DirectoryConnector, NodeConnector, OutboundNode},
+    port::{DirectoryConnector, NetworkEntry, NodeConnector, OutboundNode},
 };
 
 /// Opens the class N connection the reply is put on.
@@ -57,8 +57,10 @@ impl<'c, K: NodeConnector> ReplyConnector<AcceptedProvisioning> for SdkReply<'c,
         &self,
         address: &str,
     ) -> Result<SdkReplyNode<K::Outbound>, TransportError> {
+        // No list names this device yet: the reply goes through the public network, to the
+        // mailbox the initiator has there (`initiator_grant`).
         self.connector
-            .connect_outbound(address)
+            .connect_outbound(NetworkEntry::public(), address)
             .await
             .map(SdkReplyNode)
     }
@@ -122,7 +124,8 @@ impl<D: DirectoryConnector> SdkDirectory<'_, D> {
     ) -> Result<Vec<u8>, PortError> {
         let account_id = *provisioning.account_id_crypto().as_bytes();
         let attempt = async {
-            let node = self.directory.connect_directory(address).await?;
+            let entry = NetworkEntry::public();
+            let node = self.directory.connect_directory(entry, address).await?;
             DirectoryClient::new(node)
                 .fetch_device_list(account_id)
                 .await

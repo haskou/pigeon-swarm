@@ -6,14 +6,18 @@
 //! or truncated: at most 1024 input bytes and 1 to 1024 normalized bytes, else
 //! [`PasswordError::TooLong`] or [`PasswordError::Empty`].
 //! [`Password::for_set`] also refuses an unassigned, noncharacter or
-//! private-use code point ([`PasswordError::UnassignedCodePoint`]);
-//! [`Password::for_unlock`] never does. No error carries a character, a
-//! position or a length of the input.
+//! private-use code point ([`PasswordError::UnassignedCodePoint`], found by
+//! [`first_unassigned_position`]) and a result of fewer than
+//! [`NEW_PASSWORD_MIN_SCALAR_VALUES`] Unicode scalar values
+//! ([`PasswordError::TooShort`]); [`Password::for_unlock`] does neither. No
+//! error carries a character, a position or a length of the input.
 //!
 //! Residues we cannot wipe (ADR 0002 section 2.10, R1 items 3 and 4): the
 //! normalizer's inline stack buffer and a heap spill for a long segment. The
 //! allow list of `deny.toml` refuses any other normalizer version. Notes: ADR
 //! 0002 section 2.12.2, `password.rs`.
+
+use std::num::NonZeroUsize;
 
 use crate::kdf::derivation::PasswordRead;
 use unicode_normalization::UnicodeNormalization as _;
@@ -26,6 +30,24 @@ use crate::secret::Secret;
 /// Maximum size of the input and of the normalized password in bytes (ADR
 /// 0002 section 2.2).
 pub(crate) const PASSWORD_MAX_BYTES: usize = 1024;
+
+/// The fewest Unicode scalar values (`str::chars`, never graphemes) a new
+/// password has after NFKC (ADR 0002 section 2.2.1). Source: NIST SP 800-63B-4
+/// section 3.1.1.2, the floor of a password used as a single factor; one
+/// floor for every tier, because a profile can move to the password-only tier
+/// with the same password.
+pub const NEW_PASSWORD_MIN_SCALAR_VALUES: usize = 15;
+
+/// The 1-based position, among the code points of `typed` as typed (before
+/// NFKC), of the first one a new password cannot hold: unassigned, a
+/// noncharacter or private-use in Unicode 17.0.0 (ADR 0002 section 2.2.1).
+/// `None` when every code point can be held. The one scan of this rule:
+/// [`Password::for_set`] refuses exactly when it finds one.
+#[must_use]
+pub fn first_unassigned_position(typed: &str) -> Option<NonZeroUsize> {
+    let index = typed.chars().position(|c| !is_public_assigned(c))?;
+    index.checked_add(1).and_then(NonZeroUsize::new)
+}
 
 /// The write would go past `PASSWORD_MAX_BYTES`; nothing was written.
 ///
@@ -76,14 +98,16 @@ impl Password {
     ///
     /// [`PasswordError::TooLong`] (input or normalized result over 1024
     /// bytes), [`PasswordError::UnassignedCodePoint`] (an input code point
-    /// unassigned, noncharacter or private-use in Unicode 17.0.0), or
-    /// [`PasswordError::Empty`].
+    /// unassigned, noncharacter or private-use in Unicode 17.0.0),
+    /// [`PasswordError::Empty`], or [`PasswordError::TooShort`] (fewer than
+    /// [`NEW_PASSWORD_MIN_SCALAR_VALUES`] scalar values after NFKC).
     pub fn for_set(typed: &str) -> Result<Self, PasswordError> {
         Self::normalized(typed, Purpose::Set)
     }
 
     /// A password typed to unlock. Never refuses a code point for being
-    /// unassigned: NFKC leaves it unchanged and a mismatch is a wrong password.
+    /// unassigned, nor a short password: NFKC leaves such a code point
+    /// unchanged and a mismatch is a wrong password.
     ///
     /// # Errors
     ///
@@ -92,22 +116,29 @@ impl Password {
         Self::normalized(typed, Purpose::Unlock)
     }
 
-    /// The shared normalizer: length, assignment (set only), NFKC in place.
+    /// The shared normalizer: length, assignment (set only), NFKC in place,
+    /// then the floor of a new password (set only).
     fn normalized(typed: &str, purpose: Purpose) -> Result<Self, PasswordError> {
         if typed.len() > PASSWORD_MAX_BYTES {
             return Err(PasswordError::TooLong);
         }
-        if purpose == Purpose::Set && !typed.chars().all(is_public_assigned) {
+        if purpose == Purpose::Set && first_unassigned_position(typed).is_some() {
             return Err(PasswordError::UnassignedCodePoint);
         }
         let mut password = Self::empty_for(purpose);
+        // The count is a fact about the secret, like `len`: wiped on drop.
+        let mut scalar_values = Zeroizing::new(0_usize);
         for normalized in typed.nfkc() {
             password
                 .push_char(normalized)
                 .map_err(|CapacityExceeded| PasswordError::TooLong)?;
+            *scalar_values += 1;
         }
         if password.len() == 0 {
             return Err(PasswordError::Empty);
+        }
+        if purpose == Purpose::Set && *scalar_values < NEW_PASSWORD_MIN_SCALAR_VALUES {
+            return Err(PasswordError::TooShort);
         }
         Ok(password)
     }
@@ -190,6 +221,9 @@ impl Password {
             .ok_or(CapacityExceeded)
     }
 }
+
+#[cfg(test)]
+mod floor_tests;
 
 #[cfg(test)]
 mod tests {
@@ -395,7 +429,11 @@ mod tests {
             !text.chars().any(|c| c.is_ascii_digit()),
             "no length: {text}"
         );
-        for error in [PasswordError::Empty, PasswordError::UnassignedCodePoint] {
+        for error in [
+            PasswordError::Empty,
+            PasswordError::UnassignedCodePoint,
+            PasswordError::TooShort,
+        ] {
             assert!(!error.to_string().chars().any(|c| c.is_ascii_digit()));
         }
     }
@@ -410,7 +448,11 @@ mod tests {
 
     #[test]
     fn only_for_set_marks_a_password_as_checked_for_a_new_wrap() {
-        assert!(Password::for_set("typed").expect("valid").is_for_set());
+        assert!(
+            Password::for_set("a typed new password")
+                .expect("valid")
+                .is_for_set()
+        );
         assert!(!Password::for_unlock("typed").expect("valid").is_for_set());
     }
 }

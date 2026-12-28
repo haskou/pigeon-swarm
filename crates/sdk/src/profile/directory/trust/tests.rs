@@ -13,13 +13,13 @@ use pigeon_crypto::{
     device_auth::DeviceAuthKey, identity_records::RecordSigner, mothers,
     registration_id::RegistrationId, safety_number::SafetyNumber,
 };
-use pigeon_store::correspondents::trust::{PqKeyBytes, encode_state};
+use pigeon_store::correspondents::trust::{PqKeyBytes, encode_state, plant_row_for_a_test};
 
 use crate::hook_slot::{self, Armed, Hook, HookSlot};
 use crate::test_profile_net::Peer;
 
 use super::*;
-use crate::test_seed::pq_key_of;
+use crate::test_support::seed::pq_key_of;
 use pigeon_store::error::ContactError;
 
 use crate::error::StoreCause;
@@ -153,11 +153,19 @@ impl Profile {
         acknowledged: Option<&PqKeyBytes>,
     ) {
         let new = TrustState::new(verified, conflict, acknowledged).unwrap();
-        self.database
-            .put(&trust_name(peer), &encode_state(&new))
-            .unwrap();
+        plant_row_for_a_test(&self.database, peer, &encode_state(&new)).unwrap();
+    }
+
+    /// Test only: replaces the trust record of `peer` by bytes the store never
+    /// writes, as damage on disk would.
+    pub(crate) fn damage_trust_record_for_tests(&self, peer: &AccountId) {
+        plant_row_for_a_test(&self.database, peer, &DAMAGED_TRUST_RECORD).unwrap();
     }
 }
+
+/// A trust record that is not canonical: a format byte and a state the encoder
+/// never writes.
+const DAMAGED_TRUST_RECORD: [u8; 5] = [1, 1, 0, 0, 0];
 
 fn trust_name(account: &AccountId) -> String {
     let digits = account
@@ -257,12 +265,10 @@ fn an_absent_record_reads_unverified() {
 fn a_malformed_trust_record_is_a_typed_error_and_never_unverified() {
     let scene = Scene::new();
     let alice = scene.contact(ALICE_SEED);
-    let damaged = [1_u8, 1, 0, 0, 0];
+    let damaged = DAMAGED_TRUST_RECORD;
     scene
         .profile
-        .database
-        .put(&trust_name(&alice.account_id()), &damaged)
-        .unwrap();
+        .damage_trust_record_for_tests(&alice.account_id());
     let malformed = SdkError::Store(StoreCause(StoreError::Contact(
         ContactError::TrustMalformed,
     )));
@@ -534,6 +540,26 @@ fn a_card_of_an_account_the_profile_does_not_hold_finds_nothing_and_writes_nothi
     assert_eq!(found, None);
     assert_eq!(snapshot(&scene), before);
     assert!(before[0].1.is_some(), "the held contact is stored");
+}
+
+#[test]
+fn a_claim_of_a_held_account_gives_that_account_and_an_unknown_claim_gives_none() {
+    let scene = Scene::new();
+    scene.contact(ALICE_SEED);
+    let bob = scene.contact(BOB_SEED);
+    let stranger = Peer::new(CAROL_SEED);
+    let claimed = |peer: &Peer| {
+        scene
+            .profile
+            .held_account_of_claim(peer.account_id().as_bytes())
+            .unwrap()
+    };
+
+    assert_eq!(
+        claimed(&bob),
+        Some(SdkAccountId::from_crypto(bob.account_id()))
+    );
+    assert_eq!(claimed(&stranger), None);
 }
 
 #[test]

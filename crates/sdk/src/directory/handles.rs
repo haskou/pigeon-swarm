@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The handle calls of a [`DirectoryClient`]: publish an entry under a key, look
+//! The handle calls of a [`NetworkDirectory`]: publish an entry under a key, look
 //! up a full-handle key and read a page of a name key (spec 3.6.4). A descendant of
 //! `directory`, so it reaches the one `send` that makes a `ViaClient`.
+//!
+//! The requests name no network: the connection does (ADR 0038 section 2.1). A call
+//! for another network than the one the connection is in is refused here, before a
+//! byte leaves, so no key of a private network reaches the directory of another one.
 
 use pigeon_crypto::handle::index_key::IndexKind;
 use pigeon_proto::directory::handle_limits::HANDLE_INDEX_KEY_BYTES;
@@ -10,24 +14,62 @@ use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
 
 use super::DirectoryClient;
 use crate::error::TransportError;
-use crate::port::DirectoryNode;
+use crate::port::{DirectoryConnector, DirectoryNode, NetworkEntry, SendPermit};
 use crate::profile::username::{HandlesPage, UsernameNode};
 
-impl<N: DirectoryNode> UsernameNode for DirectoryClient<N> {
+/// A call names another network than the one its connection is in.
+#[derive(Debug, thiserror::Error)]
+#[error("the connection is in another network than the one of the call")]
+struct AnotherNetwork;
+
+/// The directory of one node in one network, on the connection that was opened for it.
+pub struct NetworkDirectory<N: DirectoryNode> {
+    directory: DirectoryClient<N>,
+    network: NetworkId,
+}
+
+impl<N: DirectoryNode> NetworkDirectory<N> {
+    /// Opens a connection of class N to the node at `address` in the network of `entry`.
+    ///
+    /// # Errors
+    /// The errors of the connector.
+    pub async fn open<C: DirectoryConnector<Node = N>>(
+        connector: &C,
+        entry: NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<Self, TransportError> {
+        let network = entry.network().as_proto().clone();
+        let node = connector.connect_directory(entry, address).await?;
+        Ok(Self {
+            directory: DirectoryClient::new(node),
+            network,
+        })
+    }
+
+    /// The directory, when it is the one of `network`.
+    fn of(&mut self, network: &NetworkId) -> Result<&mut DirectoryClient<N>, TransportError> {
+        if self.network != *network {
+            return Err(TransportError::request(AnotherNetwork));
+        }
+        Ok(&mut self.directory)
+    }
+}
+
+impl<N: DirectoryNode> UsernameNode for NetworkDirectory<N> {
     async fn publish_handle(
         &mut self,
         kind: IndexKind,
         network: &NetworkId,
         index_key: [u8; HANDLE_INDEX_KEY_BYTES],
         record: &[u8],
+        _permit: SendPermit<'_>,
     ) -> Result<HandlePublishOutcome, TransportError> {
         let request = DirectoryRequest::PublishHandle {
             index_kind: kind.into(),
-            network_id: network.clone(),
             index_key,
             record: record.to_vec(),
         };
-        match self.send(request).await? {
+        match self.of(network)?.send(request).await? {
             DirectoryResponse::PublishHandle(outcome) => Ok(outcome),
             _ => Err(TransportError::UnexpectedResponse),
         }
@@ -38,11 +80,8 @@ impl<N: DirectoryNode> UsernameNode for DirectoryClient<N> {
         network: &NetworkId,
         index_key: [u8; HANDLE_INDEX_KEY_BYTES],
     ) -> Result<Vec<Vec<u8>>, TransportError> {
-        let request = DirectoryRequest::LookupHandle {
-            network_id: network.clone(),
-            index_key,
-        };
-        match self.send(request).await? {
+        let request = DirectoryRequest::LookupHandle { index_key };
+        match self.of(network)?.send(request).await? {
             DirectoryResponse::FetchHandles { records, .. } => Ok(records),
             _ => Err(TransportError::UnexpectedResponse),
         }
@@ -55,11 +94,10 @@ impl<N: DirectoryNode> UsernameNode for DirectoryClient<N> {
         after: Option<[u8; ACCOUNT_ID_BYTES]>,
     ) -> Result<HandlesPage, TransportError> {
         let request = DirectoryRequest::SearchHandles {
-            network_id: network.clone(),
             name_key,
             after_account_id: after,
         };
-        match self.send(request).await? {
+        match self.of(network)?.send(request).await? {
             DirectoryResponse::FetchHandles {
                 records,
                 next_after,
@@ -104,8 +142,11 @@ mod tests {
         }
     }
 
-    fn client(answer: DirectoryResponse) -> DirectoryClient<Answering> {
-        DirectoryClient::new(Answering { answer, last: None })
+    fn client(answer: DirectoryResponse) -> NetworkDirectory<Answering> {
+        NetworkDirectory {
+            directory: DirectoryClient::new(Answering { answer, last: None }),
+            network: network(),
+        }
     }
 
     fn network() -> NetworkId {
@@ -127,11 +168,16 @@ mod tests {
             HandlePublishOutcome::Refused(HandleRefusedStep::Signature),
         ] {
             let mut directory = client(DirectoryResponse::PublishHandle(outcome));
-            let answer =
-                block_on(directory.publish_handle(IndexKind::Name, &network(), [7; 32], b"record"));
+            let answer = block_on(directory.publish_handle(
+                IndexKind::Name,
+                &network(),
+                [7; 32],
+                b"record",
+                SendPermit::for_test(),
+            ));
             assert_eq!(answer.unwrap(), outcome);
             assert!(matches!(
-                directory.node().last.as_ref(),
+                directory.directory.node().last.as_ref(),
                 Some(DirectoryRequest::PublishHandle {
                     index_kind: HandleIndexKind::Name,
                     index_key,
@@ -152,7 +198,7 @@ mod tests {
         let records = block_on(directory.lookup_handle(&network(), [9; 32])).unwrap();
         assert_eq!(records, [b"one".to_vec(), b"two".to_vec()]);
         assert!(matches!(
-            directory.node().last.as_ref(),
+            directory.directory.node().last.as_ref(),
             Some(DirectoryRequest::LookupHandle { index_key, .. }) if *index_key == [9; 32]
         ));
     }
@@ -169,7 +215,7 @@ mod tests {
         assert_eq!(page.next_after, Some([4; 32]));
         assert_eq!(page.key_capacity, 16);
         assert!(matches!(
-            directory.node().last.as_ref(),
+            directory.directory.node().last.as_ref(),
             Some(DirectoryRequest::SearchHandles { name_key, after_account_id, .. })
                 if *name_key == [3; 32] && *after_account_id == Some([2; 32])
         ));
@@ -179,7 +225,13 @@ mod tests {
     fn an_answer_of_another_kind_is_an_unexpected_response() {
         let mut directory = client(DirectoryResponse::PublishRecord { version: 1 });
         assert!(matches!(
-            block_on(directory.publish_handle(IndexKind::FullHandle, &network(), [1; 32], b"r")),
+            block_on(directory.publish_handle(
+                IndexKind::FullHandle,
+                &network(),
+                [1; 32],
+                b"r",
+                SendPermit::for_test()
+            )),
             Err(TransportError::UnexpectedResponse)
         ));
         assert!(matches!(
@@ -190,5 +242,32 @@ mod tests {
             block_on(directory.search_handles(&network(), [1; 32], None)),
             Err(TransportError::UnexpectedResponse)
         ));
+    }
+
+    #[test]
+    fn a_call_for_another_network_is_refused_and_nothing_is_sent() {
+        let mut directory = client(DirectoryResponse::FetchHandles {
+            records: Vec::new(),
+            next_after: None,
+            key_capacity: 8,
+        });
+        for other in [
+            NetworkId::public(),
+            NetworkId::new(b"net2".to_vec()).unwrap(),
+        ] {
+            let published = block_on(directory.publish_handle(
+                IndexKind::Name,
+                &other,
+                [1; 32],
+                b"r",
+                SendPermit::for_test(),
+            ));
+            assert!(matches!(published, Err(TransportError::Request(_))));
+            let found = block_on(directory.lookup_handle(&other, [1; 32]));
+            assert!(matches!(found, Err(TransportError::Request(_))));
+            let page = block_on(directory.search_handles(&other, [1; 32], None));
+            assert!(matches!(page, Err(TransportError::Request(_))));
+        }
+        assert!(directory.directory.node().last.is_none());
     }
 }

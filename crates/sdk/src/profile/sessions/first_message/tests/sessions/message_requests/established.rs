@@ -5,23 +5,8 @@
 //! by `bob`.
 
 use pigeon_core::message_requests::SESSION_BYTES_BOUND;
-use pigeon_store::correspondents;
 
 use super::*;
-
-/// Every row of the database of `party`, name and value.
-fn every_row_of(party: &Party) -> Vec<(String, Vec<u8>)> {
-    let database = &party.profile.database;
-    database
-        .names_with_prefix("")
-        .unwrap()
-        .into_iter()
-        .map(|name| {
-            let value = database.get(&name).unwrap().unwrap().to_vec();
-            (name, value)
-        })
-        .collect()
-}
 
 /// Bob holds the request of alice, and alice's next message is a ratchet message of the session
 /// the first message started. Another device of alice's account then holds a session row of
@@ -60,7 +45,7 @@ async fn a_ratchet_message_of_a_request_over_the_byte_bound_is_refused_for_good_
 #[tokio::test]
 async fn the_same_ratchet_message_of_an_accepted_correspondent_is_not_checked() {
     let (alice, bob, established) = bob_holds_a_request_with_a_full_account().await;
-    correspondents::add(&bob.profile.database, &alice.account_id()).unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
 
     let opened = open(&bob, &established);
 

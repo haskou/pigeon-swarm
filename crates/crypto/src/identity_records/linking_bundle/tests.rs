@@ -47,7 +47,7 @@ pub(super) fn fields_of(identity: &TemporaryIdentity) -> Fields {
 /// The message `signer` signs for `fields` when the verifier derives `account`
 /// from the bundle's identity key (ADR 0025 §2.3).
 pub(super) fn message(account: &[u8; 32], fields: &Fields) -> Vec<u8> {
-    let mut message = LINKING_BUNDLE_DOMAIN.to_vec();
+    let mut message = LINKING_BUNDLE_DOMAIN.as_bytes().to_vec();
     message.extend_from_slice(account);
     message.extend_from_slice(&fields.signed_part());
     message

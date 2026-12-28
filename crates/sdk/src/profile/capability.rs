@@ -10,8 +10,10 @@
 //! 0028 section 2.5.5).
 
 mod device_signer;
+mod network_entry;
 mod vault;
 
-pub use self::device_signer::IntroSigner;
+pub use self::device_signer::{AccessSigner, IntroSigner};
 pub(crate) use self::device_signer::{BatchOrder, DeviceSigner, PermittedSigner};
+pub use self::network_entry::NetworkEntry;
 pub(in crate::profile) use self::vault::Vault;

@@ -22,12 +22,22 @@ const FSIO_CRATE: &str = "pigeon-fsio";
 /// The Secret Service bus leaf of [`PLATFORM_CRATE`] (ADR 0004 section 3).
 const SECRET_BUS_CRATE: &str = "pigeon-secret-bus";
 
+/// The one crate that holds every macOS `unsafe` call (ADR 0004 section 15).
+const MACOS_CRATE: &str = "pigeon-macos";
+
 /// Whether `name` may contain platform `cfg` (sources and build script): [`PLATFORM_CRATE`] and
-/// its three leaves [`WIN32_CRATE`], [`FSIO_CRATE`] and [`SECRET_BUS_CRATE`]. Every other member is
-/// scanned (spec §2.2; ADR 0004 section 3).
+/// its leaves [`WIN32_CRATE`], [`MACOS_CRATE`], [`FSIO_CRATE`] and [`SECRET_BUS_CRATE`]. Every
+/// other member is scanned (spec §2.2; ADR 0004 section 3).
 #[must_use]
 pub fn may_have_platform_cfg(name: &str) -> bool {
-    [PLATFORM_CRATE, WIN32_CRATE, FSIO_CRATE, SECRET_BUS_CRATE].contains(&name)
+    [
+        PLATFORM_CRATE,
+        WIN32_CRATE,
+        MACOS_CRATE,
+        FSIO_CRATE,
+        SECRET_BUS_CRATE,
+    ]
+    .contains(&name)
 }
 
 /// The feature of every crate that exposes test-only items (`testsupport`); only
@@ -81,16 +91,15 @@ pub fn is_guarded_group(name: &str) -> bool {
 
 /// The cargo feature that compiles the negative-control examples of the `clippy.toml` of a
 /// crate in [`NEGATIVE_CONTROL_CRATES`]. They must not compile, so no manifest, script or
-/// config outside those crates' own definition may enable it; only the crate's control test
-/// (`tests/clippy_disallowed.rs` of `pigeon-crypto`, `tests/support/key_call_bans.rs` of `pigeon-node`) does.
+/// config outside those crates' own definition may enable it; only the crate's control test does (in the order of
+/// the list: `tests/clippy_disallowed.rs`, `tests/client_key_bans.rs` and `tests/support/key_call_bans.rs`).
 pub const NEGATIVE_CONTROL_FEATURE: &str = "lint-negative-controls";
 
 /// The crates whose manifest may define [`NEGATIVE_CONTROL_FEATURE`] and name it in the
-/// `required-features` of an `[[example]]`: `pigeon-crypto` and `pigeon-node` (the libp2p
-/// key calls). A closed list: a third crate is a reviewed change here. In every crate but
-/// `pigeon-crypto` the definition must be exactly `lint-negative-controls = []`, so it pulls no
-/// dependency or feature along.
-pub const NEGATIVE_CONTROL_CRATES: &[&str] = &[CRYPTO_CRATE, "pigeon-node"];
+/// `required-features` of an `[[example]]`: `pigeon-crypto`, and `pigeon-libp2p-client` and `pigeon-node` (the libp2p
+/// key calls). A closed list: a fourth crate is a reviewed change here. In every crate but `pigeon-crypto` the
+/// definition must be exactly `lint-negative-controls = []`, so it pulls no dependency or feature along.
+pub const NEGATIVE_CONTROL_CRATES: &[&str] = &[CRYPTO_CRATE, "pigeon-libp2p-client", "pigeon-node"];
 
 /// Clippy lint groups that contain a [`GUARDED_LINTS`] lint (both are in
 /// `clippy::style`, and `clippy::all` contains `style`). Suppressing a group
@@ -229,6 +238,7 @@ mod tests {
     fn only_platform_and_its_leaves_may_have_platform_cfg() {
         assert!(may_have_platform_cfg(PLATFORM_CRATE) && may_have_platform_cfg(WIN32_CRATE));
         assert!(may_have_platform_cfg("pigeon-fsio") && may_have_platform_cfg("pigeon-secret-bus"));
+        assert!(may_have_platform_cfg("pigeon-macos"));
         for name in ["pigeon-core", "pigeon-crypto", "pigeon-node", "pigeon-sdk"] {
             assert!(!may_have_platform_cfg(name), "{name}");
         }

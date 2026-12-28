@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sibling step inside the run of the rotation, against the real
+//! How a run of the rotation tells the other devices of the account, against the real
 //! `pigeon-node` binary over TCP on the loopback address (spec section 4.5.7,
 //! "The account's own remaining devices", Q13; rows W5 and W9 of section 3.2.1;
 //! ADR 0021 section 2.6). Two devices of one account made the way F06 makes
@@ -30,7 +30,7 @@ use std::{
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     InboxOutcome, Messenger, NodeRoles, Profile,
-    messenger::{MIN_RECEIVE_POLL_INTERVAL, RotationGrantDelivery, RoundOutcome, RoundReport},
+    messenger::{MIN_RECEIVE_POLL_INTERVAL, RoundOutcome, RoundReport},
 };
 
 use crate::linking_support::{self, ExistingDevice, blobs_of};
@@ -97,14 +97,7 @@ async fn a_due_rotation_leaves_the_grant_of_the_next_version_in_the_intro_queue_
     )
     .unwrap();
 
-    let report = own
-        .run_due_rotations(
-            &network(),
-            &roles,
-            &RotationGrantDelivery::new(&own, &roles),
-        )
-        .await
-        .unwrap();
+    let report = own.run_due_rotations(&network(), &roles).await.unwrap();
 
     let outcomes: Vec<RoundOutcome> = report.rounds().iter().map(RoundReport::outcome).collect();
     assert_eq!(outcomes, vec![RoundOutcome::Completed]);

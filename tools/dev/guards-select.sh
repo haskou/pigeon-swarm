@@ -36,12 +36,6 @@
 # Output: base sha, changed count, one RAN or SKIP line per family (paths only, never git
 # configuration, remote URLs or git's own messages), then the seconds per family.
 #
-# The cross-namespace reminder: the test of the Secret Service adapter against a bus in another pid namespace
-# (`tools/dev/secret-service/cross-ns.sh`, ADR 0008 section 2.7) is a host step that no recipe runs. The selector prints a
-# REMIND line (at the start and at the end of a green run) when a changed path is on `gs_cross_ns_for_path`, or when the
-# changed set cannot be trusted. It never changes the selection, a recipe or the exit code. The gate has no selector and
-# prints no reminder: docs/dev.md lists the host step there.
-#
 # Use (from the repository root, through ./dev in the toolchain container): bash tools/dev/guards-select.sh
 # Exit codes: 0 every selected family passed, 1 one failed (later families do not run), 2 usage error.
 # Docker-free self-test: bash tools/dev/guards-select-selftest.sh (first step of `just guards-card`).
@@ -49,10 +43,10 @@
 # Crates whose source can invalidate the ban rows that member clippy.toml files name
 # the owner of every `pigeon_<x>::` path in a member clippy.toml. A self-test
 # compares this list with the files in both directions (`gs_check_owner_list`).
-GS_OWNER_CRATES="crypto keys platform store"
+GS_OWNER_CRATES="crypto keys platform sdk store"
 
 # Closed list of workspace members, compared with the root Cargo.toml by `gs_check_member_list`.
-GS_MEMBER_DIRS="crates/proto crates/crypto crates/crypto-base crates/crypto-primitives crates/keys crates/key-protection crates/store crates/net crates/core crates/new-device crates/platform crates/win32 crates/fsio crates/secret-bus crates/sqlcipher crates/image crates/sdk crates/sdk-node crates/libp2p-client crates/cli crates/node crates/node-charter crates/store-charter crates/key-protection-charter crates/directory-charter crates/directory crates/test-support apps/client"
+GS_MEMBER_DIRS="crates/proto crates/crypto crates/crypto-base crates/crypto-primitives crates/keys crates/key-protection crates/store crates/net crates/core crates/new-device crates/platform crates/win32 crates/macos crates/fsio crates/secret-bus crates/sqlcipher crates/image crates/sdk crates/sdk-node crates/libp2p-client crates/cli crates/node crates/node-charter crates/store-charter crates/key-protection-charter crates/directory-charter crates/directory crates/test-support apps/client"
 
 # The git location variables that could point the selector at another repository or index.
 GS_LOCATION_VARIABLES="GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR"
@@ -153,12 +147,9 @@ gs_main() {
     cd "$GS_ROOT" || return 1
     if gs_card_base; then gs_changed_paths "$GS_CARD_BASE"; fi
     gs_select
-    gs_cross_ns_select
     gs_report
-    gs_cross_ns_report
     [[ $GS_RUN_self_tests -eq 0 ]] || gs_run_family self-tests guards-self-tests || return 1
     [[ $GS_RUN_scan -eq 0 ]] || gs_run_family scan guards-scan || return 1
-    gs_cross_ns_report
 }
 
 # Executed directly (not sourced): select and run.

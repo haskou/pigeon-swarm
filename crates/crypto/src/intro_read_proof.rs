@@ -13,6 +13,7 @@
 
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::INTRO_READ_DOMAIN;
+use pigeon_proto::signing_domain::{DeviceAuth, SigningDomain};
 
 use crate::account::{ACCOUNT_ID_LEN, AccountId};
 use crate::device::DeviceId;
@@ -22,9 +23,9 @@ use crate::identity_records::linking_bundle::temporary_device_key::TemporaryDevi
 use crate::identity_records::linking_bundle::temporary_id::{
     LINKING_TEMPORARY_ID_LEN, LinkingTemporaryId,
 };
-use crate::mailbox_proof::{MailboxProofError, node_bound_message};
+use crate::mailbox_proof::{MailboxProofError, node_bound_fields};
 
-const _: () = assert!(INTRO_READ_DOMAIN.len() == 20);
+const _: () = assert!(INTRO_READ_DOMAIN.as_bytes().len() == 20);
 const _: () = assert!(ACCOUNT_ID_LEN == 32);
 // A temporary id fills the same 32-byte slot of the signed bytes.
 const _: () = assert!(LINKING_TEMPORARY_ID_LEN == ACCOUNT_ID_LEN);
@@ -59,7 +60,7 @@ impl IntroReadProof {
             .map_err(|_| MailboxProofError::Internal)?;
         Self::sign_with(
             &device_public_key,
-            |signed| device_key.sign(signed),
+            |domain, signed| device_key.sign(domain, signed),
             node_peer_id,
             account_id.as_bytes(),
             device_id,
@@ -87,7 +88,7 @@ impl IntroReadProof {
             .map_err(|_| MailboxProofError::Internal)?;
         Self::sign_with(
             &device_public_key,
-            |signed| device_key.sign(signed),
+            |domain, signed| device_key.sign(domain, signed),
             node_peer_id,
             temporary_id.as_bytes(),
             device_id,
@@ -95,21 +96,22 @@ impl IntroReadProof {
         )
     }
 
-    /// The body of both signers: builds the signed bytes, signs them with
+    /// The body of both signers: builds the signed fields, signs them with
     /// `sign`, and checks the fresh signature under `device_public_key`
     /// before it is returned. `account_id` is the 32 bytes of an `AccountId` or
     /// of a linking temporary id, the same layout (spec section 3.13.7).
     fn sign_with(
         device_public_key: &DeviceAuthPublicKey,
-        sign: impl FnOnce(&[u8]) -> Result<DeviceAuthSignature, CryptoError>,
+        sign: impl FnOnce(SigningDomain<DeviceAuth>, &[u8]) -> Result<DeviceAuthSignature, CryptoError>,
         node_peer_id: &[u8],
         account_id: &[u8; ACCOUNT_ID_LEN],
         device_id: DeviceId,
         nonce: &ChallengeNonce,
     ) -> Result<Self, MailboxProofError> {
         let signed =
-            Self::signed_bytes_for_account_bytes(node_peer_id, account_id, device_id, nonce)?;
-        let signature = sign(&signed).map_err(|_| MailboxProofError::Internal)?;
+            Self::signed_fields_for_account_bytes(node_peer_id, account_id, device_id, nonce)?;
+        let signature =
+            sign(INTRO_READ_DOMAIN, &signed).map_err(|_| MailboxProofError::Internal)?;
         let proof = Self(signature);
         proof
             .verify_for_account_bytes(
@@ -192,30 +194,30 @@ impl IntroReadProof {
         nonce: &ChallengeNonce,
     ) -> Result<(), MailboxProofError> {
         let signed =
-            Self::signed_bytes_for_account_bytes(node_peer_id, account_id, device_id, nonce)?;
+            Self::signed_fields_for_account_bytes(node_peer_id, account_id, device_id, nonce)?;
         device_public_key
-            .verify(&signed, &self.0)
+            .verify(INTRO_READ_DOMAIN, &signed, &self.0)
             .map_err(|_| MailboxProofError::InvalidSignature)
     }
 
-    /// The bytes that the device key signs, rebuilt from the values the
-    /// verifier holds.
+    /// The bytes that the device key signs after `INTRO_READ_DOMAIN`, rebuilt
+    /// from the values the verifier holds.
     ///
     /// # Errors
     ///
     /// [`MailboxProofError::NodePeerId`] for an empty or over-long peer id.
-    pub fn signed_bytes(
+    pub fn signed_fields(
         node_peer_id: &[u8],
         account_id: &AccountId,
         device_id: DeviceId,
         nonce: &ChallengeNonce,
     ) -> Result<Vec<u8>, MailboxProofError> {
-        Self::signed_bytes_for_account_bytes(node_peer_id, account_id.as_bytes(), device_id, nonce)
+        Self::signed_fields_for_account_bytes(node_peer_id, account_id.as_bytes(), device_id, nonce)
     }
 
-    /// [`Self::signed_bytes`] over raw account bytes; refuses any length but 32
+    /// [`Self::signed_fields`] over raw account bytes; refuses any length but 32
     /// so the layout stays fixed.
-    fn signed_bytes_for_account_bytes(
+    fn signed_fields_for_account_bytes(
         node_peer_id: &[u8],
         account_id: &[u8],
         device_id: DeviceId,
@@ -224,8 +226,7 @@ impl IntroReadProof {
         if account_id.len() != ACCOUNT_ID_LEN {
             return Err(MailboxProofError::InvalidSignature);
         }
-        node_bound_message(
-            INTRO_READ_DOMAIN,
+        node_bound_fields(
             node_peer_id,
             &[account_id, &[device_id.get()], nonce.as_bytes()],
         )

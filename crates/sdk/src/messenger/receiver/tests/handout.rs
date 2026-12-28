@@ -74,14 +74,14 @@ async fn a_poll_cut_while_it_confirms_returns_the_message_it_opened_on_the_next_
     let mut receiver = fixture.receiver_opening(&node, Box::new(opens.clone()));
     assert_eq!(text_of(receiver.poll().await.unwrap()), first);
 
-    node.hold_confirms(true);
+    node.hold_confirms(BlobSource::Mailbox, true);
     assert!(
         timeout(&TokioTimer, PATIENCE, receiver.poll())
             .await
             .is_err(),
         "the confirm of the first waits for ever"
     );
-    node.hold_confirms(false);
+    node.hold_confirms(BlobSource::Mailbox, false);
 
     assert_eq!(text_of(receiver.poll().await.unwrap()), second);
     assert_eq!(opens.times_given(&second), 1, "opened once, not again");
@@ -108,12 +108,12 @@ async fn a_receive_cut_by_its_timeout_while_it_confirms_returns_the_message_on_t
         first
     );
 
-    node.hold_confirms(true);
+    node.hold_confirms(BlobSource::Mailbox, true);
     assert!(
         receiver.receive(wait.0, wait.1).await.is_err(),
         "the timeout ends the wait"
     );
-    node.hold_confirms(false);
+    node.hold_confirms(BlobSource::Mailbox, false);
 
     assert_eq!(text_of(receiver.poll().await.unwrap()), second);
     assert_eq!(opens.times_given(&second), 1);
@@ -157,13 +157,13 @@ async fn what_a_cut_read_parked_is_handed_out_to_a_waiting_caller_and_not_confir
     node.put(BlobSource::Mailbox, second.clone());
     let mut receiver = fixture.receiver_opening(&node, Box::new(ScriptedOpens::default()));
     assert_eq!(text_of(receiver.poll().await.unwrap()), first);
-    node.hold_confirms(true);
+    node.hold_confirms(BlobSource::Mailbox, true);
     assert!(
         timeout(&TokioTimer, PATIENCE, receiver.poll_handing())
             .await
             .is_err()
     );
-    node.hold_confirms(false);
+    node.hold_confirms(BlobSource::Mailbox, false);
 
     let (outcome, handout) = receiver
         .take_parked_handing()

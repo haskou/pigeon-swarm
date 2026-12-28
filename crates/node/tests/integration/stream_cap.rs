@@ -20,10 +20,9 @@ use std::{io, time::Duration};
 use libp2p::{
     PeerId, StreamProtocol, Swarm, SwarmBuilder,
     futures::{AsyncRead, AsyncWrite, AsyncWriteExt as _, StreamExt as _},
-    noise,
     request_response::{self, ProtocolSupport},
     swarm::{NetworkBehaviour, SwarmEvent},
-    tcp, yamux,
+    tcp, tls, yamux,
 };
 use pigeon_net::{directory::codec::protocol as directory_protocol, mailbox_v1::protocol};
 use pigeon_proto::directory::request_cap;
@@ -128,7 +127,7 @@ fn stalling_client() -> Swarm<Stalling> {
         .with_tokio()
         .with_tcp(
             tcp::Config::default(),
-            noise::Config::new,
+            tls::Config::new,
             yamux::Config::default,
         )
         .unwrap()

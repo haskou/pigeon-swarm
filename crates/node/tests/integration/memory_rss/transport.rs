@@ -26,7 +26,7 @@ use tokio::{sync::mpsc, task::JoinSet};
 /// behind (`vendor/yamux/PIGEON-PATCH.md`, `H <= 3W + 14 880 B`).
 const HELD_PER_STREAM_AT_MOST: usize = 3 * STREAM_CREDIT + 14_880;
 /// What the one-byte-frames test may add to the transport term: the memory of
-/// the connection that is not receive window (the noise buffers, the tasks).
+/// the connection that is not receive window (the TLS buffers, the tasks).
 const TRANSPORT_MARGIN: usize = 16 << 20;
 /// A protocol the node does not serve: the one-byte-frames test asks for it on
 /// one more stream once the others have spent their credit, and the refusal
@@ -51,7 +51,11 @@ async fn rss_of_one_byte_frames_at_the_stream_limit_stays_under_the_transport_te
     // connection is not closed for having more.
     let streams = transport_stream_limit(STREAMS_PER_CONNECTION) - 4;
     let dir = private_tempdir().unwrap();
-    let node = spawn_stressed(dir.path(), &[]);
+    // The streams only negotiate, so the connection never gets a class, and the
+    // node closes such a connection after 5 s by default (ADR 0034 section 2.4).
+    // A client that opens one request stream first keeps its connection; the
+    // longer deadline stands for it and leaves every stream to the flood.
+    let node = spawn_stressed(dir.path(), &["--proof-deadline-secs", "30"]);
     let address = node.listen_addr("/tcp/");
     let before = peak_resident_bytes(node.pid());
 

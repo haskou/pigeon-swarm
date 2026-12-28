@@ -11,12 +11,16 @@ use std::path::PathBuf;
 use clap::{CommandFactory as _, Parser as _, error::ErrorKind};
 use pigeon_sdk::node_address::ThirdPartyAddresses;
 use pigeon_sdk::profile::FirstRunChoice;
-use pigeon_sdk::{MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, NoticeAnswer, RetentionSetting};
+use pigeon_sdk::{
+    ContactDeviceChangeKind, MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, NoticeAnswer, RetentionSetting,
+};
 
 use super::{
-    AcceptInvitationArgs, AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs,
-    Cli, Command, CreateIdentityArgs, DeleteHistoryArgs, HistoryRetentionArgs, LinkDeviceArgs,
-    NodeIdArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs, SendArgs, TrustArgs, UnlockArgs,
+    AcceptInvitationArgs, AccountIdBytes, AddContactArgs, AnswerChangeArgs, ApproveLinkArgs,
+    ChangePasswordArgs, Cli, Command, ContactDevicesArgs, CreateIdentityArgs, DeleteHistoryArgs,
+    HistoryRetentionArgs, JoinNetworkArgs, LinkDeviceArgs, ListNetworksArgs, NodeIdArgs,
+    ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs, ResendFirstPublicationArgs, SeenChange,
+    SendArgs, TrustArgs, UnlockArgs,
 };
 
 const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -99,6 +103,20 @@ fn node_id(arguments: &[&str]) -> NodeIdArgs {
     }
 }
 
+fn list_networks(arguments: &[&str]) -> ListNetworksArgs {
+    match parse(arguments).expect("a valid `list-networks`").command {
+        Command::ListNetworks(args) => args,
+        other => panic!("not a `list-networks`: {other:?}"),
+    }
+}
+
+fn join_network(arguments: &[&str]) -> JoinNetworkArgs {
+    match parse(arguments).expect("a valid `join-network`").command {
+        Command::JoinNetwork(args) => args,
+        other => panic!("not a `join-network`: {other:?}"),
+    }
+}
+
 fn change_arguments(arguments: &[&str]) -> ChangePasswordArgs {
     match parse(arguments).expect("a valid `change-password`").command {
         Command::ChangePassword(args) => args,
@@ -120,7 +138,7 @@ fn the_program_is_named_pigeon_cli_and_carries_the_package_version() {
 }
 
 #[test]
-fn the_program_has_exactly_the_twenty_one_commands() {
+fn the_program_has_exactly_the_twenty_seven_commands() {
     let command = Cli::command();
     let mut names: Vec<&str> = command
         .get_subcommands()
@@ -135,21 +153,27 @@ fn the_program_has_exactly_the_twenty_one_commands() {
             "answer-change",
             "approve-link",
             "change-password",
+            "contact-devices",
             "create-identity",
             "delete-history",
             "devices",
+            "end-network",
             "forget-key-store-attempts",
             "history-retention",
+            "join-network",
             "link-device",
+            "list-networks",
             "node-id",
             "publish-device-list",
             "receive",
             "reconfirm",
             "recover",
             "resend",
+            "resend-first-publication",
             "revoke-device",
             "send",
             "unlock",
+            "use-network",
             "verify"
         ]
     );
@@ -509,6 +533,25 @@ fn add_contact_reads_the_profile_the_password_file_and_the_card() {
     assert_eq!(args.profile.profile, path("p"));
     assert_eq!(args.profile.password_file, Some(path("pass")));
     assert_eq!(args.card, path("bob.card"));
+    assert_eq!(args.network.0, b"public");
+}
+
+#[test]
+fn add_contact_takes_one_network_and_refuses_text_that_is_not_hexadecimal() {
+    let command = |network| {
+        [
+            "add-contact",
+            "--profile",
+            "p",
+            "--card",
+            "c",
+            "--network",
+            network,
+        ]
+    };
+
+    assert_eq!(add_contact(&command("6e31")).network.0, b"n1");
+    assert_eq!(refusal(&command("n1")).kind(), ErrorKind::ValueValidation);
 }
 
 #[test]
@@ -526,11 +569,17 @@ fn add_contact_requires_a_profile_and_a_card() {
 }
 
 #[test]
-fn add_contact_takes_no_node_and_no_network() {
-    for flag in ["--node", "--network"] {
-        let error = refusal(&["add-contact", "--profile", "p", "--card", "c", flag, "x"]);
-        assert_eq!(error.kind(), ErrorKind::UnknownArgument, "{flag}");
-    }
+fn add_contact_takes_no_node() {
+    let error = refusal(&[
+        "add-contact",
+        "--profile",
+        "p",
+        "--card",
+        "c",
+        "--node",
+        "x",
+    ]);
+    assert_eq!(error.kind(), ErrorKind::UnknownArgument);
 }
 
 // ---- accept-invitation ------------------------------------------------------
@@ -591,6 +640,67 @@ fn accept_invitation_takes_no_node() {
         "-",
     ]);
     assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+}
+
+// ---- end-network and use-network ---------------------------------------------
+
+#[test]
+fn end_network_reads_the_profile_the_network_and_the_switch() {
+    let line = [
+        "end-network",
+        "--profile",
+        "p",
+        "--password-file",
+        "pass",
+        "--network",
+        "66616D",
+    ];
+    for (more, goes_on) in [(&[][..], false), (&["--even-if-revocation-waits"], true)] {
+        let Command::EndNetwork(args) = parse(&[&line, more].concat()).unwrap().command else {
+            panic!("not an `end-network`");
+        };
+        assert_eq!(args.profile.profile, path("p"));
+        assert_eq!(args.profile.password_file, Some(path("pass")));
+        assert_eq!(args.network.0, b"fam");
+        assert_eq!(args.even_if_revocation_waits, goes_on);
+    }
+}
+
+#[test]
+fn use_network_reads_the_profile_and_the_network() {
+    let line = ["use-network", "--profile", "p", "--network", "70"];
+    let Command::UseNetwork(args) = parse(&line).unwrap().command else {
+        panic!("not a `use-network`");
+    };
+    assert_eq!(args.profile.profile, path("p"));
+    assert_eq!(args.profile.password_file, None);
+    assert_eq!(args.network.0, b"p");
+}
+
+#[test]
+fn both_need_a_profile_and_one_network_and_take_no_node() {
+    for command in ["end-network", "use-network"] {
+        for missing in [&["--network", "70"][..], &["--profile", "p"]] {
+            let error = refusal(&[&[command], missing].concat());
+            assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
+        }
+        let line = [command, "--profile", "p", "--network", "70"];
+        let node = refusal(&[&line[..], &["--node", NODE]].concat());
+        assert_eq!(node.kind(), ErrorKind::UnknownArgument, "{command}");
+        let twice = refusal(&[&line[..], &["--network", "71"]].concat());
+        assert_eq!(twice.kind(), ErrorKind::ArgumentConflict, "{command}");
+        let text = refusal(&[command, "--profile", "p", "--network", "family"]);
+        assert_eq!(text.kind(), ErrorKind::ValueValidation, "{command}");
+    }
+    let switch = refusal(&[
+        "use-network",
+        "--profile",
+        "p",
+        "--network",
+        "70",
+        "--even-if-revocation-waits",
+    ]);
+    assert_eq!(switch.kind(), ErrorKind::UnknownArgument);
 }
 
 // ---- verify and reconfirm -------------------------------------------------
@@ -660,6 +770,50 @@ fn verify_and_reconfirm_take_no_number_and_no_node() {
         }
         let error = refusal(&[command, "--profile", "p", "--card", "c", number]);
         assert_eq!(error.kind(), ErrorKind::UnknownArgument, "{command}");
+    }
+}
+
+// ---- contact-devices ----------------------------------------------------------
+
+const ACCOUNT: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+
+fn contact_devices(more: &[&str]) -> ContactDevicesArgs {
+    let mut arguments = vec!["contact-devices", "--profile", "p", "--account", ACCOUNT];
+    arguments.extend(more);
+    match parse(&arguments)
+        .expect("a valid `contact-devices`")
+        .command
+    {
+        Command::ContactDevices(args) => args,
+        other => panic!("not a `contact-devices`: {other:?}"),
+    }
+}
+
+#[test]
+fn contact_devices_reads_the_account_and_the_line_to_end() {
+    let shown = contact_devices(&[]);
+    assert_eq!(shown.account, AccountIdBytes([0xa1; 32]));
+    assert_eq!(shown.got_it, None);
+    assert_eq!(shown.profile.profile, PathBuf::from("p"));
+
+    for (word, kind) in [
+        ("removed", ContactDeviceChangeKind::Removed),
+        ("added", ContactDeviceChangeKind::Added),
+    ] {
+        let seen = contact_devices(&["--got-it", word, "--count", "3"]);
+        assert_eq!(seen.got_it, Some(SeenChange { kind, count: 3 }), "{word}");
+    }
+}
+
+#[test]
+fn contact_devices_refuses_an_account_of_another_length_and_one_that_is_not_hexadecimal() {
+    for (account, reason) in [
+        ("a1a1", "an account id has 64 hexadecimal digits"),
+        ("zz", "expected hexadecimal digits only"),
+    ] {
+        let error = refusal(&["contact-devices", "--profile", "p", "--account", account]);
+        assert_eq!(error.kind(), ErrorKind::ValueValidation);
+        assert!(error.to_string().contains(reason), "{error}");
     }
 }
 
@@ -1702,10 +1856,58 @@ fn node_id_takes_no_profile_password_file_or_node_flag() {
     }
 }
 
+// ---- resend-first-publication -----------------------------------------------
+
+fn resend_first_publication(arguments: &[&str]) -> ResendFirstPublicationArgs {
+    match parse(arguments)
+        .expect("a valid `resend-first-publication`")
+        .command
+    {
+        Command::ResendFirstPublication(args) => args,
+        other => panic!("not a `resend-first-publication`: {other:?}"),
+    }
+}
+
+#[test]
+fn resend_first_publication_takes_the_profile_and_no_node_by_default() {
+    let args = resend_first_publication(&["resend-first-publication", "--profile", "p.db"]);
+
+    assert_eq!(args.profile.profile, std::path::PathBuf::from("p.db"));
+    assert_eq!(args.node, None);
+}
+
+#[test]
+fn resend_first_publication_takes_another_address_of_the_node_with_node() {
+    let args = resend_first_publication(&[
+        "resend-first-publication",
+        "--profile",
+        "p.db",
+        "--node",
+        NODE,
+    ]);
+
+    assert_eq!(args.node.as_deref(), Some(NODE));
+}
+
+#[test]
+fn resend_first_publication_refuses_a_missing_profile_and_a_seed_or_device_flag() {
+    assert_eq!(
+        refusal(&["resend-first-publication"]).kind(),
+        ErrorKind::MissingRequiredArgument
+    );
+    for flag in ["--seed", "--device", "--accept-data-loss"] {
+        assert_eq!(
+            refusal(&["resend-first-publication", "--profile", "p.db", flag, "x"]).kind(),
+            ErrorKind::UnknownArgument,
+            "{flag}"
+        );
+    }
+}
+
 // ---- --allow-internal-addresses ---------------------------------------------
 
 /// A valid command line of each command that dials, without the switch.
-const DIALING_COMMANDS: [&[&str]; 10] = [
+const DIALING_COMMANDS: [&[&str]; 11] = [
     &[
         "send",
         "--profile",
@@ -1759,7 +1961,16 @@ const DIALING_COMMANDS: [&[&str]; 10] = [
         "--device",
         "42",
     ],
-    &["publish-device-list", "--profile", "p.db", "--node", NODE],
+    &[
+        "publish-device-list",
+        "--profile",
+        "p.db",
+        "--node",
+        NODE,
+        "--network",
+        "70",
+    ],
+    &["resend-first-publication", "--profile", "p.db"],
     &["link-device", "--profile", "p.db", "--node", NODE],
     &[
         "approve-link",
@@ -1783,6 +1994,7 @@ fn third_party_of(command: &Command) -> ThirdPartyAddresses {
         Command::Recover(args) => args.dial.third_party,
         Command::RevokeDevice(args) => args.dial.third_party,
         Command::PublishDeviceList(args) => args.dial.third_party,
+        Command::ResendFirstPublication(args) => args.dial.third_party,
         Command::LinkDevice(args) => args.dial.third_party,
         Command::ApproveLink(args) => args.dial.third_party,
         other => panic!("`{other:?}` does not dial an address someone else wrote"),
@@ -1882,4 +2094,61 @@ fn a_variable_that_is_not_a_truth_value_is_refused_for_every_command() {
         lines.iter().all(|line| line == "refused=InvalidValue"),
         "{lines:?}"
     );
+}
+
+/// The help of the argument `id` of the command `name`.
+fn help_of(name: &str, id: &str) -> String {
+    let cli = Cli::command();
+    let command = cli.find_subcommand(name).expect("the command is there");
+    let argument = command
+        .get_arguments()
+        .find(|argument| argument.get_id() == id)
+        .expect("the argument is there");
+    argument.get_help().expect("it has a help").to_string()
+}
+
+#[test]
+fn the_linking_commands_say_which_access_lists_are_refused_and_where_to_put_the_file() {
+    for name in ["link-device", "approve-link"] {
+        let help = help_of(name, "password_file");
+        for part in [
+            "on macOS a file whose access list (extended ACL) may give access to others, or cannot \
+             be read, is refused",
+            "a private folder of your own",
+            "the administrator of this computer",
+        ] {
+            assert!(help.contains(part), "{name}: {help}");
+        }
+        assert!(!help.contains("chmod"), "{name}: {help}");
+    }
+}
+
+#[test]
+fn the_commands_about_networks_take_one_node_and_require_each_of_their_flags() {
+    let listed = list_networks(&["list-networks", "--profile", "p", "--node", NODE]);
+    assert_eq!(listed.profile.profile, path("p"));
+    assert_eq!(listed.node, NODE);
+
+    let whole = [
+        "join-network",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--network",
+        "6e31",
+        "--member-file",
+        "m",
+    ];
+    let joined = join_network(&whole);
+    assert_eq!(joined.node, NODE);
+    assert_eq!(joined.network.0, b"n1");
+    assert_eq!(joined.member_file, path("m"));
+    for flag in (1..whole.len()).step_by(2) {
+        let left = [&whole[..flag], &whole[flag + 2..]].concat();
+        let error = refusal(&left);
+        assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument, "{left:?}");
+        let twice = [&whole[..], &whole[flag..flag + 2]].concat();
+        assert_eq!(refusal(&twice).kind(), ErrorKind::ArgumentConflict);
+    }
 }

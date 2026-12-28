@@ -225,7 +225,7 @@ fn the_pending_notices_of_a_reopened_profile_are_reported_at_unlock() {
     drop(events);
     drop(profile);
     let reopened = crate::notice_support::reopen(&fixture.first_profile, PASSWORD.as_bytes());
-    let mut reporter = NoticeReporter::new(reopened.own_device_events().unwrap());
+    let mut reporter = NoticeReporter::new(reopened.own_device_events().unwrap().unwrap());
     let mut out = Vec::new();
 
     reporter.report_to(&mut out).unwrap();
@@ -239,7 +239,7 @@ fn the_pending_notices_of_a_reopened_profile_are_reported_at_unlock() {
 fn a_profile_with_nothing_to_report_prints_nothing() {
     let fixture = account_with_a_second_device();
     let profile = crate::notice_support::reopen(&fixture.first_profile, PASSWORD.as_bytes());
-    let mut reporter = NoticeReporter::new(profile.own_device_events().unwrap());
+    let mut reporter = NoticeReporter::new(profile.own_device_events().unwrap().unwrap());
     let mut out = Vec::new();
 
     reporter.report_to(&mut out).unwrap();
@@ -274,4 +274,17 @@ fn nothing_is_printed_by_the_command_around_when_nothing_was_raised() {
     reporter.around_to(&mut out, |_| ());
 
     assert_eq!(out, b"");
+}
+
+#[test]
+fn the_reporter_of_a_profile_is_made_once_and_a_second_ask_says_so() {
+    let fixture = account_with_a_second_device();
+    let profile = crate::notice_support::reopen(&fixture.first_profile, PASSWORD.as_bytes());
+
+    assert!(crate::profile::notice_reporter(&profile).is_ok());
+
+    assert!(matches!(
+        crate::profile::notice_reporter(&profile).err(),
+        Some(crate::commands::CommandError::NoticeStreamTaken)
+    ));
 }

@@ -6,7 +6,8 @@
 //! Like `cross_protocol`, this file holds no string literal that starts with
 //! `pigeon.`: its fixtures build those strings from `PIGEON_PREFIX`.
 
-use super::{IDENTITY_KEY_SIGNING_DOMAINS, PIGEON_PREFIX};
+use super::registry::{IDENTITY_KEY_SIGNING_DOMAINS, PIGEON_PREFIX};
+use crate::signing_domain::{Identity, SigningDomain};
 
 /// Where the table sits (ADR 0011 §2.2), relative to the workspace root.
 const TABLE_PATH: &str = "docs/adr/0011-identity-signing-domains.md";
@@ -94,14 +95,14 @@ fn parse_row(line: &str) -> Result<RecordDomain, String> {
 /// Compares the domains of the table in `markdown` with `code`, in both
 /// directions: every table domain is in `code` and every `code` domain has a
 /// row. The error names the domains that only one side has.
-fn table_matches(markdown: &str, code: &[&[u8]]) -> Result<(), String> {
+fn table_matches(markdown: &str, code: &[SigningDomain<Identity>]) -> Result<(), String> {
     let mut in_table: Vec<String> = parse_record_domain_table(markdown)?
         .into_iter()
         .map(|row| row.domain)
         .collect();
     let mut in_code: Vec<String> = code
         .iter()
-        .map(|domain| String::from_utf8_lossy(domain).into_owned())
+        .map(|domain| String::from_utf8_lossy(domain.as_bytes()).into_owned())
         .collect();
     in_table.sort();
     in_code.sort();
@@ -126,7 +127,7 @@ fn table_matches(markdown: &str, code: &[&[u8]]) -> Result<(), String> {
 mod tests {
     use std::fs;
 
-    use super::super::workspace_root;
+    use super::super::scan::workspace_root;
     use super::*;
 
     fn adr() -> String {

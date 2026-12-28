@@ -12,8 +12,9 @@
 //! request, and asserts the gap between the dial of the connection that sends and its first
 //! request. The first of the two dials is the probe that proves the node before anything is
 //! signed (the test `nothing_is_drawn_signed_or_kept_while_a_connection_is_open` of
-//! `pigeon-sdk` (`identity::tests::publish_order`) holds that order): it is closed unused, and the
-//! records are built while no connection is open.
+//! `pigeon-sdk` (`identity::tests::publish_order`) holds that order, and
+//! `crates/libp2p-client/tests/it/publish_order.rs` the slow-build case): it is closed unused,
+//! and the records are built while no connection is open.
 
 use std::{
     sync::{Arc, Mutex},

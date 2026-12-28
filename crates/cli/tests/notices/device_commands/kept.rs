@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `pigeon-cli publish-device-list --profile P --node N [--password-file F]`
+//! `pigeon-cli publish-device-list --profile P --node N --network H [--password-file F]`
 //! through the real binary and a real `pigeon-node` (spec section 3.2, "A
 //! revocation that no node confirmed").
 //!
@@ -33,6 +33,7 @@ use super::{
 };
 use crate::notice_support::lower_key;
 use crate::{
+    NETWORK_HEX,
     kdf_slots::exclusive_memory_lock,
     notice_support::{
         new_identity,
@@ -64,7 +65,7 @@ const NOTICE: &str = "This publishes the device list kept on this device: it rev
                       learn every revocation made here.";
 
 /// The log directive of the two success runs: every target at trace, libp2p's
-/// transport and noise handshake included (the libsignal cap still holds). A
+/// transport and TLS handshake included (the libsignal cap still holds). A
 /// log write that waits for a lock the command holds hangs the binary here.
 const LOG: &str = "trace";
 
@@ -73,8 +74,20 @@ const LOG: &str = "trace";
 const PIGEON_EVENT: &str = "pigeon_cli::profile: profile opened";
 
 /// `publish-device-list` on the profile at `profile` against the node at
-/// `address`, with `stdin` and `input`, at the log level `log`.
+/// `address` in the public network, with `stdin` and `input`, at the log level `log`.
 fn publish_list(profile: &Path, address: &str, stdin: &str, input: Input, log: &str) -> super::Run {
+    publish_list_in(NETWORK_HEX, profile, address, stdin, input, log)
+}
+
+/// As [`publish_list`], in the network whose id is `network` in hexadecimal.
+fn publish_list_in(
+    network: &str,
+    profile: &Path,
+    address: &str,
+    stdin: &str,
+    input: Input,
+    log: &str,
+) -> super::Run {
     run(
         &[
             "publish-device-list",
@@ -82,6 +95,8 @@ fn publish_list(profile: &Path, address: &str, stdin: &str, input: Input, log: &
             &profile.to_string_lossy(),
             "--node",
             address,
+            "--network",
+            network,
         ],
         stdin,
         input,
@@ -127,6 +142,34 @@ fn a_node_that_serves_what_is_kept_is_told_so_and_nothing_is_signed() {
     assert!(run.stderr.contains(NOTICE), "stderr: {}", run.stderr);
     assert_served(&fixture, version, &[]);
     assert_eq!(kept_version(&fixture.first_profile, &fixture), kept);
+}
+
+/// KC5. The node does not serve the private network of the command, though it serves the account in
+/// the public one: the connection enters that network with the proof of the account, the command
+/// says that no node confirmed the list, and the public copy is not asked for or changed. Kills: a
+/// command that drops its network, a fallback to the public one (which would exit 0 here).
+#[test]
+fn a_private_network_that_the_node_does_not_serve_gets_no_list_and_the_public_copy_stays() {
+    let fixture = linked_account();
+    let version = served_list(&fixture).version();
+
+    let run = publish_list_in(
+        "6e31",
+        &fixture.first_profile,
+        &fixture.address,
+        &format!("{PASSWORD}\n{PASSWORD}\n"),
+        Input::Closed,
+        "warn",
+    );
+
+    run.expect_code(1).expect_no_secret(&fixture);
+    assert!(
+        run.stderr.contains("run publish-device-list again"),
+        "stderr: {}",
+        run.stderr
+    );
+    assert_eq!(run.stdout, "");
+    assert_served(&fixture, version, &[]);
 }
 
 /// KC3. A wrong password at the gate signs nothing: exit 1, the one refusal
@@ -212,10 +255,8 @@ fn publish_device_list_signs_nothing_for_a_wrong_password_or_a_removed_device() 
     a_removed_device_is_refused_before_any_password_is_read(&fixture, &known);
 }
 
-/// The network the nodes serve, as the text of the request and as the hex the
-/// node flag takes.
+/// The network the nodes serve.
 const NETWORK: &[u8] = b"public";
-const NETWORK_HEX: &str = "7075626c6963";
 
 /// A real `pigeon-node` on a data directory that the test owns, so the
 /// directory can be copied while no node runs on it. Killed when dropped.
@@ -237,7 +278,6 @@ impl OwnedNode {
             .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
             .args(["--mailbox-admission", "open", "--max-mailboxes", "16"])
             .args(["--allow-new-identities", "--max-identities", "10"])
-            .args(["--served-network", NETWORK_HEX])
             .arg("--data-dir")
             .arg(data.path())
             .arg("--operator-key-file")
@@ -394,7 +434,7 @@ impl TwoNodes {
         runtime().block_on(async {
             let mut directory = DirectoryClient::new(
                 crate::notice_support::connector()
-                    .connect_directory(address)
+                    .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
                     .await
                     .unwrap(),
             );

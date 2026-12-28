@@ -165,6 +165,16 @@ pub fn grant_record_of(
     bytes.extend_from_slice(grant.mailbox_id().as_bytes());
     bytes.extend_from_slice(key);
     bytes.extend_from_slice(&grant.registration_version().to_be_bytes());
+    let node = grant.node().as_bytes();
+    let Ok(node_len) = u8::try_from(node.len()) else {
+        breach(
+            "C1",
+            decoder,
+            "a parsed node is longer than its length byte holds",
+        );
+    };
+    bytes.push(node_len);
+    bytes.extend_from_slice(node);
     if grant.encoded_len() != bytes.len() {
         breach(
             "C1",
@@ -220,8 +230,8 @@ fn two_records(decoder: &'static str, input: &[u8]) -> bool {
 }
 
 /// A write-grant record of version 1 for `network_id` (at most 255 bytes), in the layout of
-/// `pigeon-crypto`: mailbox id `0x31` x 32, private key `0x32` x 32, registration version 7. The
-/// seed record of this family and of [`super::opened_payload`].
+/// `pigeon-crypto`: mailbox id `0x31` x 32, private key `0x32` x 32, registration version 7, node
+/// `node-a`. The seed record of this family and of [`super::opened_payload`].
 #[must_use]
 pub fn grant_record(network_id: &[u8]) -> Vec<u8> {
     let mut record = vec![WRITE_GRANT_VERSION];
@@ -230,6 +240,8 @@ pub fn grant_record(network_id: &[u8]) -> Vec<u8> {
     record.extend_from_slice(&[0x31; MAILBOX_ID_BYTES]);
     record.extend_from_slice(&[0x32; PRIVATE_KEY_BYTES]);
     record.extend_from_slice(&7_u64.to_be_bytes());
+    record.push(6);
+    record.extend_from_slice(b"node-a");
     record
 }
 

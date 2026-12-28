@@ -11,9 +11,10 @@ fn without_charter(
     wrapped: &WrappedRootKey,
     password: &Password,
     ram: RamPolicy,
+    raise_starts: &dyn Fn(),
     environment: &UnlockEnvironment<'_>,
 ) {
-    let _ = unlock_password_only(wrapped, password, ram, environment);
+    let _ = unlock_password_only(wrapped, password, ram, raise_starts, environment);
 }
 
 fn main() {

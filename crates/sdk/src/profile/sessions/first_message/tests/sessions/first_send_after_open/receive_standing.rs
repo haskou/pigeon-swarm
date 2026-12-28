@@ -28,6 +28,8 @@ pub(super) async fn restored_with_a_thief(
 ) -> (Party, Party, Vec<Vec<u8>>, Vec<u8>) {
     let (mut alice, mut bob) = (party("alice", 3).await, party("bob", 3).await);
     let first = send(&alice, &mut bob, b"first").await.unwrap();
+    // Alice wrote first, so Bob is her accepted correspondent.
+    alice.profile.accept_request_for_a_test(&bob.account_id());
     open(&bob, &first).unwrap();
     let reply = send(&bob, &mut alice, b"reply").await.unwrap();
     open(&alice, &reply).unwrap();
@@ -50,8 +52,8 @@ pub(super) async fn restored_with_a_thief(
 }
 
 /// Whether `received` is a message with `text` and no sender.
-pub(super) fn is_unconfirmed_with(received: &Received, text: &[u8]) -> bool {
-    matches!(received, Received::Unconfirmed(shown) if shown.as_slice() == text)
+pub(super) fn is_unconfirmed_with(received: &Read, text: &[u8]) -> bool {
+    matches!(&**received, Received::Unconfirmed(shown) if shown.as_slice() == text)
 }
 
 /// Alice sent to Bob and Bob opened it, so both hold a session and Alice's

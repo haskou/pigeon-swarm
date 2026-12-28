@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The proof of a `ConfirmMailbox` (ADR 0021 sections 2.8 and 2.11): the reader
 //! confirms blobs it has processed, so the nodes of the swarm may delete them.
-//! `MK` signs with `XEdDSA` the bytes of
-//! `pigeon_proto::mailbox_v1::mailbox_confirm_signed_bytes` (domain
-//! `pigeon.mailbox-confirm.v1`).
+//! `MK` signs with `XEdDSA`, under the domain `pigeon.mailbox-confirm.v1`, the
+//! fields of `pigeon_proto::mailbox_v1::mailbox_confirm_signed_fields`.
 //!
 //! The confirm is self-certifying and bound to no node: any node holding the
 //! registration verifies it, and carries no challenge nonce, since a replay
@@ -16,14 +15,14 @@
 
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::{
-    MAILBOX_CONFIRM_DOMAIN, MailboxBlobDigest, MailboxBlobDigests, mailbox_confirm_signed_bytes,
+    MAILBOX_CONFIRM_DOMAIN, MailboxBlobDigest, MailboxBlobDigests, mailbox_confirm_signed_fields,
 };
 
 use crate::mailbox_key::{MAILBOX_SIGNATURE_LEN, MailboxKey, MailboxPublicKey, MailboxSignature};
 use crate::mailbox_proof::MailboxProofError;
 use crate::mailbox_write_proof::BlobDigest;
 
-const _: () = assert!(MAILBOX_CONFIRM_DOMAIN.len() == 25);
+const _: () = assert!(MAILBOX_CONFIRM_DOMAIN.as_bytes().len() == 25);
 
 /// A mailbox confirm proof: the mailbox key's signature over the confirm of a
 /// list of blob digests at one time. Public data.
@@ -50,9 +49,9 @@ impl MailboxConfirmProof {
         let mailbox_public_key = mailbox_key
             .public_key()
             .map_err(|_| MailboxProofError::Internal)?;
-        let signed = Self::signed_bytes(&mailbox_public_key.mailbox_id(), confirm_ts_ms, digests);
+        let fields = Self::signed_fields(&mailbox_public_key.mailbox_id(), confirm_ts_ms, digests);
         let signature = mailbox_key
-            .sign(&signed)
+            .sign(MAILBOX_CONFIRM_DOMAIN, &fields)
             .map_err(|_| MailboxProofError::Internal)?;
         let proof = Self(signature);
         proof
@@ -87,21 +86,21 @@ impl MailboxConfirmProof {
         confirm_ts_ms: u64,
         digests: &MailboxBlobDigests,
     ) -> Result<(), MailboxProofError> {
-        let signed = Self::signed_bytes(&mailbox_public_key.mailbox_id(), confirm_ts_ms, digests);
+        let fields = Self::signed_fields(&mailbox_public_key.mailbox_id(), confirm_ts_ms, digests);
         mailbox_public_key
-            .verify(&signed, &self.0)
+            .verify(MAILBOX_CONFIRM_DOMAIN, &fields, &self.0)
             .map_err(|_| MailboxProofError::InvalidSignature)
     }
 
-    /// The bytes that the mailbox key signs, rebuilt from the values the
-    /// verifier holds (layout in `pigeon-proto`).
+    /// The bytes that the mailbox key signs after the domain, rebuilt from the
+    /// values the verifier holds (layout in `pigeon-proto`).
     #[must_use]
-    pub fn signed_bytes(
+    pub fn signed_fields(
         mailbox_id: &MailboxId,
         confirm_ts_ms: u64,
         digests: &MailboxBlobDigests,
     ) -> Vec<u8> {
-        mailbox_confirm_signed_bytes(mailbox_id, confirm_ts_ms, digests)
+        mailbox_confirm_signed_fields(mailbox_id, confirm_ts_ms, digests)
     }
 
     /// The 64 signature bytes, the `signature` field of the request.

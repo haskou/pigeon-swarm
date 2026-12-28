@@ -231,6 +231,22 @@ pub(super) fn read_tombstone(
         .transpose()
 }
 
+/// Refuses the contact record of `account_id` when a tombstone stands beside it, whatever the
+/// tombstone holds: it is not decoded, so no key of it is checked.
+///
+/// # Errors
+///
+/// [`ContactError::ContactTombstoneMalformed`] for a tombstone; [`StoreError::BackendFault`].
+pub(super) fn refuse_beside_tombstone(
+    reader: &impl RawRecords,
+    account_id: &AccountId,
+) -> Result<(), StoreError> {
+    if reader.get(&tombstone_name(account_id))?.is_some() {
+        return Err(malformed());
+    }
+    Ok(())
+}
+
 /// The check before the first write of the contact record of `account_id` in `transaction`;
 /// whether a tombstone is held, to be removed by [`remove_tombstone`] once the record is written.
 /// An account without a tombstone is admitted as it is.
@@ -266,17 +282,26 @@ pub(super) fn remove_tombstone(
     RawRecords::delete(transaction, &tombstone_name(account_id)).map(drop)
 }
 
-/// Replaces the contact record of `account_id` by its tombstone, in the caller's transaction: the
-/// record is read, its tombstone is written and the record is deleted, so the account holds one of
-/// the two before and after.
+/// Whether [`delete_in`] can write the tombstone of `account_id`: its reads, every device key of
+/// the contact included, and no write. A removal that must refuse a damaged contact before its
+/// first write calls it.
 ///
 /// # Errors
 ///
-/// [`ContactError::ContactUnknown`] when the account has no contact record (a tombstone only is no
-/// contact); [`ContactError::ContactMalformed`] for a record that does not read back;
-/// [`ContactError::ContactTombstoneMalformed`] when a tombstone is held beside the record or the
-/// tombstone to write is not one; [`StoreError::BackendFault`]. Nothing is written then.
-pub fn delete_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(), StoreError> {
+/// As [`delete_in`].
+pub(crate) fn check_deletable_in(
+    transaction: &Transaction<'_>,
+    account_id: &AccountId,
+) -> Result<(), StoreError> {
+    tombstone_to_write_in(transaction, account_id).map(drop)
+}
+
+/// The tombstone of the stored contact of `account_id`, which has none yet: the reads of
+/// [`delete_in`].
+fn tombstone_to_write_in(
+    transaction: &Transaction<'_>,
+    account_id: &AccountId,
+) -> Result<Tombstone, StoreError> {
     let held = transaction
         .get(&record_name(account_id))?
         .map(|record| ContactRecord::decode(&record, account_id))
@@ -288,10 +313,25 @@ pub fn delete_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Resul
     if tombstone.is_some() {
         return Err(malformed());
     }
+    Tombstone::of(&record)
+}
+
+/// Replaces the contact record of `account_id` by its tombstone, in the caller's transaction: the
+/// record is read, its tombstone is written and the record is deleted, so the account holds one of
+/// the two before and after.
+///
+/// # Errors
+///
+/// [`ContactError::ContactUnknown`] when the account has no contact record (a tombstone only is no
+/// contact); [`ContactError::ContactMalformed`] for a record that does not read back;
+/// [`ContactError::ContactTombstoneMalformed`] when a tombstone is held beside the record or the
+/// tombstone to write is not one; [`StoreError::BackendFault`]. Nothing is written then.
+pub fn delete_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(), StoreError> {
+    let tombstone = tombstone_to_write_in(transaction, account_id)?;
     let created = RawRecords::put_if_absent(
         transaction,
         &tombstone_name(account_id),
-        &Tombstone::of(&record)?.encode(),
+        &tombstone.encode(),
     )?;
     if !created {
         return Err(malformed());

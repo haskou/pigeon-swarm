@@ -54,7 +54,7 @@ use super::{
     secrets::Secrets,
 };
 use crate::{
-    error::{PasswordCause, SdkError, StoreCause},
+    error::{SdkError, StoreCause},
     profile::{
         ProfileError, ROTATION_DELAY_USE,
         activation_records::ActivationRecords,
@@ -224,7 +224,9 @@ fn build_on_its_tier(
         .as_ref()
         .ok_or(StoreError::KeyFile(KeyFileError::NoProfile))?;
     let password = Password::for_set(typed).map_err(|error| {
-        BuildFailure::KeyProtection(ProfileError::Password(PasswordCause(error)))
+        BuildFailure::KeyProtection(
+            ProfileError::from(error).naming_the_refused_character(typed.as_bytes()),
+        )
     })?;
     let draft = DraftKeys {
         root_key: &root_key,
@@ -440,12 +442,13 @@ fn record_registrations(
     secrets: &Secrets,
     loaded: &OwnMailbox,
 ) -> Result<(), StoreError> {
-    for ((network, node), record) in &secrets.registrations {
+    for ((network, node_peer_id), record) in &secrets.registrations {
         let names_loaded = network == loaded.network()
             && record.mailbox_id == loaded.mailbox_id()
-            && record.version == loaded.registration_version();
+            && record.accepted.version() == loaded.registration_version();
         if names_loaded {
-            own_mailboxes::mark_registered(database, loaded, node)?;
+            let address = record.accepted.address();
+            own_mailboxes::mark_registered(database, loaded, node_peer_id, address)?;
         }
     }
     Ok(())

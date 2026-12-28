@@ -17,8 +17,8 @@ fn body(version: u8, text: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn the_text_room_is_the_body_room_minus_the_version_byte() {
-    assert_eq!(MAX_TEXT_BYTES, 257_991);
+fn the_limit_of_a_text_is_60_000_bytes_and_its_body_has_the_version_byte_more() {
+    assert_eq!(MAX_TEXT_BYTES, 60_000);
     assert_eq!(MAX_TEXT_BYTES + 1, MAX_TEXT_BODY_BYTES);
     assert_eq!(TEXT_BODY_VERSION, 0x01);
 }

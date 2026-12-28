@@ -71,6 +71,22 @@ async fn without_a_pending_linking_no_blob_is_the_linking_handlers() {
 }
 
 #[tokio::test]
+async fn a_reply_of_a_linking_is_taken_while_the_profile_refuses_strangers() {
+    let mut scene = Scene::linking(Vec::new()).await;
+    let blob = scene.confirmed_blob(&permanent_key(), &[]);
+    scene.share_device();
+    scene.profile.set_refuses_strangers(true).unwrap();
+    let mut inbox = scene.profile.inbox(inbox_clock(&scene));
+
+    let outcome = inbox.open_or_link(&scene.existing.handle, &blob).await;
+
+    assert!(matches!(
+        outcome,
+        Ok(InboxOutcome::Linking(ReplyEvent::Held))
+    ));
+}
+
+#[tokio::test]
 async fn a_dropped_blob_does_not_reach_the_profile_inbox() {
     let mut scene = Scene::linking(Vec::new()).await;
     let mut blob = scene.confirmed_blob(&permanent_key(), &[]);

@@ -101,7 +101,7 @@ fn at_the_cap_the_entries_of_a_wiped_pair_are_dropped_and_the_key_is_listed_afte
  {
     let (database, log) = logged_database();
     let holder = Holder::of(&mothers::seed_a().unwrap());
-    correspondents::add(&database, &holder.account).unwrap();
+    correspondents::add_for_a_test(&database, &holder.account).unwrap();
     plant_listed(&database, &holder, &three_pairs());
     let wiped = database
         .transaction(|transaction| delete_pair_named(transaction, 8, 10))
@@ -139,7 +139,7 @@ fn at_the_cap_the_entries_of_a_wiped_pair_are_dropped_and_the_key_is_listed_afte
 fn below_the_cap_the_list_is_read_once_no_pair_is_probed_and_no_entry_is_dropped() {
     let (database, log) = logged_database();
     let holder = Holder::of(&mothers::seed_a().unwrap());
-    correspondents::add(&database, &holder.account).unwrap();
+    correspondents::add_for_a_test(&database, &holder.account).unwrap();
     let mut planted = entries(PAIR, 1..=5);
     planted.extend(entries((8, 10), 1..=5));
     plant_listed(&database, &holder, &planted);
@@ -177,7 +177,7 @@ fn below_the_cap_the_list_is_read_once_no_pair_is_probed_and_no_entry_is_dropped
 fn a_refusal_at_the_cap_reads_the_list_once_probes_each_pair_once_and_writes_nothing() {
     let (database, log) = logged_database();
     let holder = Holder::of(&mothers::seed_a().unwrap());
-    correspondents::add(&database, &holder.account).unwrap();
+    correspondents::add_for_a_test(&database, &holder.account).unwrap();
     plant_listed(&database, &holder, &three_pairs());
     let key = entry(PAIR, 200);
     clear(&log);

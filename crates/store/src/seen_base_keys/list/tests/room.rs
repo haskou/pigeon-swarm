@@ -4,6 +4,7 @@
 //! is written. The room is a compare-and-swap on the list bytes and the owner state.
 
 use pigeon_core::base_key_list::{BaseKeyOwner, BaseKeysFull};
+use pigeon_crypto::local_protection::seed_wrap::SealedSeed;
 use pigeon_crypto::mothers;
 
 use super::*;
@@ -18,7 +19,7 @@ fn listed(count: u8) -> Vec<BaseKeyEntry> {
 
 fn accepted(database: &Database) -> Holder {
     let holder = Holder::of(&mothers::seed_a().unwrap());
-    correspondents::add(database, &holder.account).unwrap();
+    correspondents::add_for_a_test(database, &holder.account).unwrap();
     holder
 }
 
@@ -113,8 +114,10 @@ fn a_request_at_sixty_four_live_entries_is_refused_and_nothing_is_written() {
 fn the_owner_state_is_read_in_the_transaction_own_before_accepted_before_request() {
     let profile = Profile::new();
     let database = &profile.database;
-    let own = Holder::of(&mothers::seed_c().unwrap());
-    account_binding::bind_or_check(database, &own.account).unwrap();
+    let seed = mothers::seed_c().unwrap();
+    let own = Holder::of(&seed);
+    let sealed = SealedSeed::seal(&seed, &profile.root_key).unwrap();
+    account_binding::bind_with_sealed_seed(database, &own.account, &sealed).unwrap();
     let accepted = accepted(database);
     let request = request();
 
@@ -210,7 +213,7 @@ fn a_room_applied_after_the_owner_state_changed_is_refused_and_writes_nothing() 
     plant_listed(database, &holder, &listed(3));
     let decided = read(database, &holder).unwrap();
     assert_eq!(*decided.owner(), BaseKeyOwner::Request(holder.bytes()));
-    correspondents::add(database, &holder.account).unwrap();
+    correspondents::add_for_a_test(database, &holder.account).unwrap();
     let key = entry(PAIR, 10);
 
     let refused = apply(database, decided, &key);
@@ -228,7 +231,7 @@ fn a_room_for_one_account_writes_that_account_and_leaves_another_with_the_same_b
     let database = &profile.database;
     let first = accepted(database);
     let second = Holder::of(&mothers::seed_d().unwrap());
-    correspondents::add(database, &second.account).unwrap();
+    correspondents::add_for_a_test(database, &second.account).unwrap();
     let same = layout(&listed(3));
     plant_listed(database, &first, &listed(3));
     plant_list(database, &second, &same);

@@ -10,17 +10,20 @@ use pigeon_core::outbox::state::{
 };
 use pigeon_store::error::{OutboxError, StoreError};
 use pigeon_store::outbox::{
-    PendingCopy, QueuedCopy, Route, check_room, delivery_state, drop_address_in,
-    drop_every_copy_in, drop_key_in, drop_outside_in, drop_queued_for_account, finish_in,
-    head_of_line, keep_pending_in, pending_of_address, queued_accounts, state_of_copy,
+    PendingCopy, QueuedCopy, Route, SealedBlob, check_room, delivery_state, drop_address_in,
+    drop_every_copy_in, drop_keys_in, drop_outside_in, drop_queued_for_account, finish_in,
+    head_of_line, keep_pending_in, pending_of_address, queued_accounts, reseal_in, state_of_copy,
+    terminal_record,
 };
 
 use super::support::{
     NOW, SEED_A, SEED_B, SEED_C, account, address, awaiting_first, awaiting_rows, copy,
-    copy_of_len, enqueue, enqueue_admitted, finished_rows, id, keep, key, key_prefix, message_copy,
-    pending_copy, pending_rows, queued_rows, reseal_copy, settings,
+    copy_of_len, enqueue, enqueue_admitted, finished_rows, id, keep, key, message_copy,
+    pending_copy, pending_rows, queued_rows, reseal_copy, settings, take,
 };
 use crate::shared::Profile;
+
+type Address = pigeon_crypto::session::record::SessionRecordAddress;
 
 const PENDING: Option<DeliveryState> = Some(DeliveryState::Pending);
 const QUEUED_FIRST: Option<DeliveryState> =
@@ -45,7 +48,7 @@ fn small() -> OutboxSettings {
 fn seal(
     profile: &Profile,
     settings: &OutboxSettings,
-    address: &pigeon_crypto::session::record::SessionRecordAddress,
+    address: &Address,
     copy: &QueuedCopy,
 ) -> Result<(), StoreError> {
     enqueue_admitted(&profile.database, settings, address, copy, Admission::Kept)
@@ -125,7 +128,7 @@ fn a_pending_text_reads_as_pending_by_address_and_by_id() {
     );
     assert_eq!(state_of_copy(&profile.database, &id(1, 1)).unwrap(), None);
     assert!(
-        head_of_line(&profile.database, &device)
+        head_of_line(&profile.database, &device, |_| false)
             .unwrap()
             .copy
             .is_none()
@@ -155,7 +158,7 @@ fn an_account_with_only_a_pending_text_is_listed_so_the_drain_looks_at_it() {
         (1, 0),
         "the only row of the account is a pending text"
     );
-    assert!(!held.holds_queued(&account(SEED_A)));
+    assert!(!held.kinds_by_part()[0].1.queued);
     assert!(!held.holds_account(&account(SEED_B)));
     assert_eq!((held.len(), held.is_empty()), (1, false));
 }
@@ -342,13 +345,14 @@ fn the_byte_cap_counts_the_stored_length_of_a_pending_row() {
         )
         .unwrap();
     }
-    // 4064 bytes are left; a mailbox value is its blob and 49 bytes, a pending value with a
-    // one-byte network id is 43 bytes: a filler of 3 972 bytes leaves exactly one pending row.
+    // 8688 bytes are left; the value of a control copy is its blob and 49 bytes, a pending value
+    // with a one-byte network id is 43 bytes: a filler of 8 596 bytes leaves exactly one pending
+    // row.
     enqueue(
         &profile.database,
         &sixteen,
         &device,
-        &copy_of_len(id(1, 99), NOW, 3972),
+        &copy_of_len(id(1, 99), NOW, 8596),
     )
     .unwrap();
     let other = address(SEED_A, 2, key());
@@ -434,7 +438,7 @@ fn a_pending_text_becomes_a_queued_copy_under_the_same_id_through_the_kept_admis
         ),
         (0, 2)
     );
-    let head = head_of_line(&profile.database, &device)
+    let head = head_of_line(&profile.database, &device, |_| false)
         .unwrap()
         .copy
         .unwrap();
@@ -520,7 +524,7 @@ fn a_message_copy_whose_id_is_not_pending_at_its_address_is_refused_and_writes_n
 }
 
 #[test]
-fn a_message_copy_carries_the_history_index_and_the_enqueue_time_of_its_pending_row() {
+fn a_message_copy_carries_the_history_index_the_enqueue_time_and_the_network_of_its_pending_row() {
     let profile = Profile::new();
     let device = address(SEED_A, 1, key());
     let all = settings(|_| {});
@@ -540,6 +544,18 @@ fn a_message_copy_carries_the_history_index_and_the_enqueue_time_of_its_pending_
         seal(&profile, &all, &device, &message_copy(id(1, 0), NOW + 1, 4)),
         Err(INVALID),
         "a move never refreshes the age of the text"
+    );
+    let in_another_network = QueuedCopy::new(
+        id(1, 0),
+        NOW,
+        Route::Mailbox { network: vec![2] },
+        Attempt::First { history_index: 4 },
+        SealedBlob::for_tests(&[1, 2, 3]),
+    )
+    .unwrap();
+    assert_eq!(
+        seal(&profile, &all, &device, &in_another_network),
+        Err(INVALID)
     );
     assert_eq!(
         delivery_state(&profile.database, &device, &id(1, 0)).unwrap(),
@@ -707,13 +723,13 @@ fn a_move_refused_by_the_byte_cap_rolls_back_with_the_pending_text_in_place() {
         )
         .unwrap();
     }
-    // 4064 left minus the 43 bytes of the pending row; a filler leaves 8 bytes: the move frees 43
-    // and needs 52 (a mailbox value with a three-byte blob), a net 9.
+    // 8688 left minus the 43 bytes of the pending row; a filler leaves 41 bytes: the move frees 43
+    // and needs 85 (the value of a text with a three-byte blob), a net 42.
     enqueue(
         &profile.database,
         &sixteen,
         &other,
-        &copy_of_len(id(2, 99), NOW, 4064 - 43 - 8 - 49),
+        &copy_of_len(id(2, 99), NOW, 8688 - 43 - 41 - 49),
     )
     .unwrap();
 
@@ -766,7 +782,7 @@ fn a_move_that_fits_by_one_byte_is_stored() {
         &profile.database,
         &sixteen,
         &other,
-        &copy_of_len(id(2, 99), NOW, 4064 - 43 - 9 - 49),
+        &copy_of_len(id(2, 99), NOW, 8688 - 43 - 42 - 49),
     )
     .unwrap();
 
@@ -870,10 +886,11 @@ fn every_range_drop_covers_the_pending_texts_and_writes_the_reason_of_each() {
     profile
         .database
         .transaction(|transaction| {
-            drop_key_in(
+            drop_keys_in(
                 transaction,
                 &all,
-                &key_prefix(SEED_A, &revoked_key),
+                &account(SEED_A),
+                &[revoked_key],
                 DropReason::Revoked,
                 NOW,
             )
@@ -976,37 +993,82 @@ fn a_pending_text_under_an_address_that_is_not_kept_is_dropped_and_the_kept_one_
     }
 }
 
+/// One copy of every kind and round that waits under `device`: its id is `id(1, low)`, by its place
+/// in [`WAITING_ENDS`].
+fn plant_every_waiting_copy(profile: &Profile, all: &OutboxSettings, device: &Address) {
+    let database = &profile.database;
+    let reseal = |message| {
+        database
+            .transaction(|transaction| {
+                reseal_in(transaction, all, device, &reseal_copy(message, NOW, 0))
+            })
+            .unwrap();
+    };
+    keep(database, all, device, pending_copy(id(1, 0), NOW, 0)).unwrap();
+    enqueue(database, all, device, &copy(id(1, 1), NOW)).unwrap();
+    enqueue(database, all, device, &message_copy(id(1, 2), NOW, 0)).unwrap();
+    awaiting_first(database, all, device, id(1, 3), NOW, 0);
+    reseal(id(1, 3));
+    awaiting_first(database, all, device, id(1, 4), NOW, 0);
+    awaiting_first(database, all, device, id(1, 5), NOW, 0);
+    reseal(id(1, 5));
+    take(database, all, device, &id(1, 5), NOW);
+}
+
+/// Each copy of [`plant_every_waiting_copy`] before and after this device is removed.
+const WAITING_ENDS: [(DeliveryState, DeliveryState); 6] = [
+    (
+        DeliveryState::Pending,
+        DeliveryState::Dropped(DropReason::OwnDeviceRemovedUnsent),
+    ),
+    (
+        DeliveryState::Queued(CopyKind::Control),
+        DeliveryState::Dropped(DropReason::OwnDeviceRemovedQueued),
+    ),
+    (
+        DeliveryState::Queued(CopyKind::Message(Round::First)),
+        DeliveryState::Dropped(DropReason::OwnDeviceRemovedQueued),
+    ),
+    (
+        DeliveryState::Queued(CopyKind::Message(Round::Reseal)),
+        DeliveryState::Sent,
+    ),
+    (
+        DeliveryState::AwaitingAck(Round::First),
+        DeliveryState::Sent,
+    ),
+    (
+        DeliveryState::AwaitingAck(Round::Reseal),
+        DeliveryState::Sent,
+    ),
+];
+
+/// The states of the copies of [`plant_every_waiting_copy`] under `device`.
+fn states_of_waiting(profile: &Profile, device: &Address) -> Vec<Option<DeliveryState>> {
+    (0..6)
+        .map(|low| delivery_state(&profile.database, device, &id(1, low)).unwrap())
+        .collect()
+}
+
 #[test]
 fn a_removed_device_of_this_profile_ends_every_pending_queued_and_awaiting_copy_of_every_account() {
     let profile = Profile::new();
     let all = settings(|_| {});
     let (one, two) = (address(SEED_A, 1, key()), address(SEED_B, 1, key()));
     for device in [&one, &two] {
-        keep(
-            &profile.database,
-            &all,
-            device,
-            pending_copy(id(1, 0), NOW, 0),
-        )
-        .unwrap();
-        enqueue(
-            &profile.database,
-            &all,
-            device,
-            &message_copy(id(1, 1), NOW, 0),
-        )
-        .unwrap();
-        awaiting_first(&profile.database, &all, device, id(1, 2), NOW, 0);
+        plant_every_waiting_copy(&profile, &all, device);
+        assert_eq!(
+            states_of_waiting(&profile, device),
+            WAITING_ENDS.map(|(held, _)| Some(held))
+        );
     }
 
     let removed = profile
         .database
-        .transaction(|transaction| {
-            drop_every_copy_in(transaction, &all, DropReason::Revoked, NOW + 1)
-        })
+        .transaction(|transaction| drop_every_copy_in(transaction, &all, NOW + 1))
         .unwrap();
 
-    assert_eq!(removed, 6);
+    assert_eq!(removed, 12);
     assert_eq!(
         (
             pending_rows(&profile.database),
@@ -1015,16 +1077,47 @@ fn a_removed_device_of_this_profile_ends_every_pending_queued_and_awaiting_copy_
         ),
         (0, 0, 0)
     );
-    assert_eq!(finished_rows(&profile.database), 6);
+    assert_eq!(finished_rows(&profile.database), 12);
     for device in [&one, &two] {
-        for low in 0..3 {
-            assert_eq!(
-                delivery_state(&profile.database, device, &id(1, low)).unwrap(),
-                Some(DeliveryState::Dropped(DropReason::Revoked))
-            );
+        assert_eq!(
+            states_of_waiting(&profile, device),
+            WAITING_ENDS.map(|(_, ended)| Some(ended))
+        );
+        for low in 0..6 {
+            let record = terminal_record(&profile.database, device, &id(1, low));
+            assert_eq!(record.unwrap().unwrap().finished_at(), NOW + 1);
         }
     }
     assert!(queued_accounts(&profile.database).unwrap().is_empty());
+}
+
+#[test]
+fn a_range_drop_for_a_reason_of_the_removal_of_this_device_is_refused_and_removes_nothing() {
+    let profile = Profile::new();
+    let all = settings(|_| {});
+    let device = address(SEED_A, 1, key());
+    plant_every_waiting_copy(&profile, &all, &device);
+    let refused = Err(StoreError::Outbox(OutboxError::NotAnEnding));
+
+    for reason in [
+        DropReason::OwnDeviceRemovedUnsent,
+        DropReason::OwnDeviceRemovedQueued,
+    ] {
+        let by_address = profile
+            .database
+            .transaction(|transaction| drop_address_in(transaction, &all, &device, reason, NOW));
+        assert_eq!(by_address, refused, "{reason:?}");
+        let outside = profile.database.transaction(|transaction| {
+            drop_outside_in(transaction, &all, &account(SEED_A), &[], reason, NOW)
+        });
+        assert_eq!(outside, refused, "{reason:?}");
+    }
+
+    assert_eq!(
+        states_of_waiting(&profile, &device),
+        WAITING_ENDS.map(|(held, _)| Some(held))
+    );
+    assert_eq!(finished_rows(&profile.database), 0);
 }
 
 #[test]
@@ -1113,20 +1206,21 @@ fn a_pending_text_is_sealed_over_the_route_the_seal_chose_and_not_one_it_was_kep
         id(1, 0),
         NOW,
         Route::Intro {
+            network: vec![1],
             custodian: vec![7, 7],
         },
         Attempt::First { history_index: 3 },
-        vec![9],
+        SealedBlob::for_tests(&[9]),
     )
     .unwrap();
 
     seal(&profile, &settings(|_| {}), &device, &sealed).unwrap();
 
-    let head = head_of_line(&profile.database, &device)
+    let head = head_of_line(&profile.database, &device, |_| false)
         .unwrap()
         .copy
         .unwrap();
-    assert!(matches!(head.route(), Route::Intro { custodian } if custodian == &[7, 7]));
+    assert!(matches!(head.route(), Route::Intro { custodian, .. } if custodian == &[7, 7]));
 }
 
 #[test]

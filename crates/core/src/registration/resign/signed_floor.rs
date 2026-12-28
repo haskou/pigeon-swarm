@@ -11,26 +11,16 @@
 //! `publication.signed.v1` is `u8 format (1) || u64 BE bundle version || u64 BE
 //! batch sequence`, exactly 17 bytes, both numbers at least 1: the exact length
 //! and the format byte are its canonical gate. [`SignedFloor::raised_to`] takes
-//! the larger of each field. The store and the bootstrap are the caller's.
+//! the larger of each field. The store, and what an absent record means, are
+//! the caller's.
 
-use crate::{
-    record::{LayoutError, RecordReader, RecordWriter},
-    registration::FIRST_VERSION,
-};
+use crate::record::{LayoutError, RecordReader, RecordWriter};
 
 /// The layout version byte.
 const FORMAT: u8 = 1;
 
 /// The exact length of the record: the format byte and two `u64`.
 const RECORD_BYTES: usize = 17;
-
-/// What a profile that holds no signed counter has signed: its first bundle and
-/// batch, at [`FIRST_VERSION`] (the creation of the identity writes no
-/// counter).
-pub const FIRST_SIGNED: SignedFloor = SignedFloor {
-    bundle_version: FIRST_VERSION,
-    batch_sequence: FIRST_VERSION,
-};
 
 /// Why stored bytes are not a signed counter. No variant carries record bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

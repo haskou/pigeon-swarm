@@ -327,6 +327,19 @@ impl Profile {
         identity_doc: &[u8],
         keep: ByteKeep<'_>,
     ) -> Result<(), SdkError> {
+        self.keep_byte_records_with(account_id, identity_doc, keep, |_| Ok(()))
+    }
+
+    /// As [`Self::keep_byte_records`], with `also` run inside the same
+    /// transaction after the records are stored: what must be kept with them or
+    /// not at all. When `also` fails nothing of the keep is written.
+    pub(in crate::profile) fn keep_byte_records_with(
+        &self,
+        account_id: &AccountId,
+        identity_doc: &[u8],
+        keep: ByteKeep<'_>,
+        also: impl FnOnce(&Transaction<'_>) -> Result<(), SdkError>,
+    ) -> Result<(), SdkError> {
         let held = self.load_held(account_id)?;
         let new = Self::verify_kept(account_id, identity_doc, keep.bytes(), &held)?;
         let mark = keep.mark();
@@ -338,6 +351,7 @@ impl Profile {
             let kept =
                 self.observe_bytes_kept(transaction, account_id, new.device_list_crypto(), keep)?;
             self.store_kept(transaction, &held, &new, &kept, mark, None)?;
+            also(transaction)?;
             Ok(kept.change)
         })?;
         self.report(change);
@@ -347,8 +361,9 @@ impl Profile {
     /// As [`Self::keep_byte_records`], for a list a gated operation signed:
     /// the signed list is observed first, with the exemption its signer
     /// recorded, and the bytes that are verified and stored are those of the
-    /// kept list it becomes. Returns that kept list, the only form that is
-    /// published.
+    /// kept list it becomes. A held document that is newer than `identity_doc`
+    /// stays: the caller read it before its requests. Returns that kept list,
+    /// the only form that is published.
     pub(in crate::profile) fn keep_signed_records(
         &self,
         account_id: &AccountId,
@@ -360,7 +375,8 @@ impl Profile {
         let (change, list) = self.transact(|transaction| {
             let (kept, list) =
                 self.observe_kept(transaction, account_id, keep, held.offered.as_ref())?;
-            let new = Self::verify_kept(account_id, identity_doc, list.bytes(), &held)?;
+            let new = Self::verify_kept(account_id, identity_doc, list.bytes(), &held)?
+                .with_no_older_doc(held.pin.as_ref());
             self.store_kept(
                 transaction,
                 &held,

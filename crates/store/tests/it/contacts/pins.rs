@@ -51,7 +51,7 @@ fn a_guarded_record_loads_back_byte_for_byte_after_a_restart() {
 
     let loaded = stored(&profile.database, &alice);
     assert!(loaded == held);
-    assert_eq!(stored_format(&profile, &alice), 5);
+    assert_eq!(stored_format(&profile, &alice), 6);
     // The compare-and-swap matches the stored bytes only if decoding and
     // encoding again give them back exactly.
     replace(&profile.database, &alice, Some(&loaded), &loaded).unwrap();

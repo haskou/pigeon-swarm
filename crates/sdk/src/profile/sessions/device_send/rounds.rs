@@ -10,17 +10,25 @@
 //! row, a row the import refuses and a current state that went stale then end
 //! the send with [`Sealed::NoStoredSession`], before any bundle is fetched or
 //! any one-time prekey is spent.
+//!
+//! The new seal of a text that nothing answered never goes on the state of its first seal: the
+//! contact may have deleted that state, and nothing says so. While that state is the current one,
+//! the round starts a new one, as for a state that went stale. The stored state is read in each
+//! round, so a round that lost its commit to another new state uses that one.
 
 use std::sync::Arc;
 
-use pigeon_core::{account::Account, error::CoreError};
+use pigeon_core::{account::Account, error::CoreError, outbound::OutboundConversation};
 use pigeon_crypto::{
     clock::Clock,
     error::DirectoryError,
     identity_records::device_list::RemoteDevice,
     session::{binding::BindingError, record::SessionRecordError},
 };
-use pigeon_store::error::{ContactError, SessionError, StoreError};
+use pigeon_store::{
+    error::{ContactError, SessionError, StoreError},
+    outbox::StateBaseKey,
+};
 
 use super::{QueueCopy, Sealing, first_send::LearnedInSend};
 use crate::profile::transaction::SWAP_ROUNDS;
@@ -58,6 +66,19 @@ pub(in crate::profile) enum Sealed {
     /// No row, a row the import refuses, or a current state that went stale:
     /// nothing was sealed and the session state did not move.
     NoStoredSession,
+}
+
+/// The current state of `conversation` when `queue` is the new seal of a text that nothing answered
+/// on it; `None` when the seal may go on that state.
+pub(super) fn silent_current_state(
+    queue: Option<&QueueCopy>,
+    conversation: &OutboundConversation,
+) -> Result<Option<StateBaseKey>, SdkError> {
+    let Some(silent) = queue.and_then(QueueCopy::silent_state) else {
+        return Ok(None);
+    };
+    let current = StateBaseKey::from_bytes(&conversation.current_base_key()?)?;
+    Ok((current == silent).then_some(current))
 }
 
 impl Profile {
@@ -136,12 +157,11 @@ impl Profile {
         // No message of this path goes to the own account (spec section 3.8.11,
         // "Kind"): before any request, bundle or one-time prekey, on every
         // caller of the rounds (text, grant-only, intro answer). A grant for a
-        // sibling goes by `send_sibling_grants`.
+        // sibling goes by `Profile::send_to_sibling`.
         if crate::directory::OwnAccount::of_profile(self).is(peer) {
             return Err(SdkError::OwnListAsContactList);
         }
         let account = account.account();
-        let _ = self.refuse_sending_when_removed()?;
         // Before any directory request, bundle or one-time prekey.
         self.send_gate(peer)?;
         let own_records = self
@@ -162,6 +182,8 @@ impl Profile {
         };
         let mut last_conflict = StoreError::Session(SessionError::SessionRecordChanged);
         for _ in 0..SWAP_ROUNDS {
+            // A round begins after the waits of the one before it.
+            let _ = self.permit_in(plan.content.used())?;
             let mut learned = LearnedInSend {
                 fetched: &mut fetched,
                 chosen: &mut chosen,
@@ -221,6 +243,7 @@ impl Profile {
                     .await?;
                 if let (Some(conversation), Some(remote)) =
                     (stored_session.as_mut(), *learned.chosen)
+                    && silent_current_state(sealing.queue, conversation)?.is_none()
                 {
                     match self.seal_and_commit(
                         conversation,
@@ -231,6 +254,7 @@ impl Profile {
                             device: &remote,
                         },
                         sealing.queue,
+                        None,
                     ) {
                         // The current state went stale: a new state starts
                         // from a bundle, in this record (R4).

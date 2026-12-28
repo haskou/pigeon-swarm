@@ -2,7 +2,7 @@
 //! What the contact B does and holds in the flow: the grants it holds, its next
 //! `Put` through the product's `Messenger`, its fetch of the `DeviceList`, the
 //! late messages of the second device that it opens through the product's inbox,
-//! and the notices it holds.
+//! and the removed devices it is shown.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions.
@@ -20,7 +20,7 @@ use std::{
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_sdk::{
-    InboxOutcome, Messenger,
+    ContactDeviceChange, ContactDeviceChangeKind, InboxOutcome, Messenger,
     port::{OutboundNode as _, OwnMailboxNode as _},
 };
 
@@ -61,7 +61,10 @@ impl World {
         )
         .unwrap();
         messenger
-            .contact_card(&account_roles(&self.addresses))
+            .contact_card(
+                &pigeon_sdk::NetworkId::public(),
+                &account_roles(&self.addresses),
+            )
             .await
             .unwrap()
     }
@@ -112,7 +115,10 @@ impl World {
             Arc::new(SystemClock),
         )
         .unwrap();
-        messenger.confirm_senders(&card).await.unwrap();
+        messenger
+            .confirm_senders(&pigeon_sdk::NetworkId::public(), &card)
+            .await
+            .unwrap();
     }
 
     /// B opens late message `index` of the second device: the sealed blob goes to
@@ -161,19 +167,26 @@ impl World {
             .expect("the node holds the late message");
         let mut inbox = self.contact.profile.inbox(Arc::new(SystemClock));
         match inbox.open_or_link(&self.contact.handle, blob).await {
-            Ok(InboxOutcome::Message(..) | InboxOutcome::UnconfirmedMessage(_)) => Opened::Accepted,
+            Ok(
+                InboxOutcome::Message(..)
+                | InboxOutcome::UnconfirmedMessage(_)
+                | InboxOutcome::MessageRequest { .. },
+            ) => Opened::Accepted,
             Ok(InboxOutcome::Control) => Opened::Other("a control message".into()),
             Ok(InboxOutcome::Linking(_)) => Opened::Other("a linking event".into()),
             Err(error) => attacks::opened_error(&error),
         }
     }
 
-    /// How many contact-device notices B holds pending.
-    pub fn contact_device_notices(&self) -> usize {
+    /// How many removed devices of the account A the lines of B count.
+    pub fn removed_devices_shown(&self) -> u32 {
         self.contact
             .profile
-            .pending_contact_device_notices()
+            .contact_device_changes(self.first.account_id)
             .unwrap()
-            .len()
+            .iter()
+            .filter(|change| change.kind() == ContactDeviceChangeKind::Removed)
+            .map(ContactDeviceChange::count)
+            .sum()
     }
 }

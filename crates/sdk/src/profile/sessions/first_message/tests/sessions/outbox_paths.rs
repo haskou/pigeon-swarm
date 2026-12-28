@@ -27,7 +27,7 @@ use super::{
     history::{OneNode, SharedDirectory, node_of},
     identity_change::{marks_a_change_of, verifies},
     outbox::smallest_device_cap,
-    outbox_resend::{card_at, node_address, refusal, scene},
+    outbox_resend::{card_at, node_address, refusal, scene, texts_of},
     revoked_support::{learn, revoking_list},
     *,
 };
@@ -70,13 +70,14 @@ fn plant_put_copy(owner: &Party, peer: &Party, network: &[u8]) -> QueueCopy {
 }
 
 /// A copy that waits for a `Put` by the grant of `public`, queued now.
-fn plant_mailbox_copy(owner: &Party, peer: &Party) -> QueueCopy {
+pub(super) fn plant_mailbox_copy(owner: &Party, peer: &Party) -> QueueCopy {
     plant_put_copy(owner, peer, b"public")
 }
 
 /// A copy bound to the intro node 1, queued eight days ago: past the age limit of seven.
 fn plant_stale_copy(owner: &Party, device: &RemoteDevice) -> QueueCopy {
     let route = CopyRoute::Intro {
+        network: b"public".to_vec(),
         custodian: fixed_peer_id(1).to_bytes(),
     };
     plant_copy(
@@ -108,7 +109,11 @@ async fn a_card_of_another_account_sends_nothing_and_leaves_the_copies_queued() 
         .await
         .unwrap();
 
-    assert_eq!(report, ResendReport::default());
+    assert_eq!(
+        (report.sent(), report.still_queued(), report.failed()),
+        (0, 0, 0)
+    );
+    assert_eq!(report.to_send(), 1, "the copy of the account is still left");
     assert_eq!(
         mesh.intro_attempts(),
         attempts,
@@ -253,8 +258,7 @@ async fn a_verified_contact_whose_identity_changed_keeps_its_copies_queued_and_g
 #[tokio::test]
 async fn an_intro_copy_its_custodian_refuses_for_good_ends_as_failed_and_is_not_sent_again() {
     let (alice, bob, node) = scene(true).await;
-    node.mesh
-        .answer_intros([Err(IntroSendError::TicketRefused)]);
+    node.mesh.answer_intros([Err(IntroSendError::PutRefused)]);
     let mesh = node.mesh.clone();
     let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
     let network = SdkNetworkId::from_proto(public());
@@ -315,7 +319,7 @@ async fn an_intro_a_node_refuses_for_good_at_the_first_send_ends_its_copy_as_fai
 }
 
 #[tokio::test]
-async fn a_send_refused_before_any_copy_is_queued_is_reported_as_failed_not_queued() {
+async fn a_send_refused_before_any_copy_is_queued_is_the_error_of_its_first_failed_device() {
     let (alice, bob, node) = scene(true).await;
     alice.profile.set_outbox_settings(smallest_device_cap());
     let mesh = node.mesh.clone();
@@ -342,20 +346,20 @@ async fn a_send_refused_before_any_copy_is_queued_is_reported_as_failed_not_queu
 
     let refused = messenger
         .send(&mut inbox, &card, &network, b"one too many")
-        .await
-        .unwrap();
+        .await;
 
     assert!(
         matches!(
-            refused.devices(),
-            [(
-                _,
-                Delivery::Failed(SdkError::OutboxFull(crate::messenger::OutboxCap::Device))
-            )]
+            refused,
+            Err(SdkError::OutboxFull(crate::messenger::OutboxCap::Device))
         ),
         "{refused:?}"
     );
-    assert!(refused.copies().is_empty(), "no copy was queued");
+    assert_eq!(
+        texts_of(&alice, &bob).len(),
+        16,
+        "the refused text has no history row"
+    );
 }
 
 #[tokio::test]
@@ -452,11 +456,67 @@ pub(super) struct Watched {
     pub(super) directory_up: Arc<AtomicBool>,
     /// How many more connections to the directory open before none does (`usize::MAX`: no limit).
     pub(super) directory_budget: Arc<AtomicUsize>,
+    /// What the own mailbox serves.
+    pub(super) post: OwnPost,
+}
+
+/// What a read of the own mailbox gives: the test sets it. The node keeps every blob until the
+/// test takes it away, so a handled blob is served again, as after a confirm that was lost.
+#[derive(Clone, Default)]
+pub(super) struct OwnPost(Arc<std::sync::Mutex<Post>>);
+
+#[derive(Default)]
+struct Post {
+    blobs: Vec<Vec<u8>>,
+    /// What the mailbox holds after the next answered read.
+    arrives: Option<Vec<Vec<u8>>>,
+    mode: PostMode,
+}
+
+/// How the node answers a read of the own mailbox.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum PostMode {
+    #[default]
+    Answers,
+    /// The read fails.
+    Refuses,
+    /// The read never ends.
+    Hangs,
+}
+
+impl OwnPost {
+    /// The mailbox holds `blobs` and nothing else.
+    pub(super) fn hold(&self, blobs: Vec<Vec<u8>>) {
+        self.0.lock().unwrap().blobs = blobs;
+    }
+
+    /// `blobs` arrive in the mailbox right after its next answered read.
+    pub(super) fn arrive_after_a_read(&self, blobs: Vec<Vec<u8>>) {
+        self.0.lock().unwrap().arrives = Some(blobs);
+    }
+
+    pub(super) fn set_mode(&self, mode: PostMode) {
+        self.0.lock().unwrap().mode = mode;
+    }
+
+    /// The answer of one read; `None` for a read that never ends.
+    fn answer(&self) -> Option<Result<Vec<Vec<u8>>, TransportError>> {
+        let mut post = self.0.lock().unwrap();
+        match post.mode {
+            PostMode::Answers => {
+                let next = post.arrives.take().unwrap_or_else(|| post.blobs.clone());
+                Some(Ok(std::mem::replace(&mut post.blobs, next)))
+            }
+            PostMode::Refuses => Some(Err(TransportError::TimedOut)),
+            PostMode::Hangs => None,
+        }
+    }
 }
 
 pub(super) struct WatchedOwn {
     inner: <OneNode as NodeConnector>::Own,
     reads: Arc<AtomicUsize>,
+    post: OwnPost,
 }
 
 impl NodeConnector for Watched {
@@ -465,24 +525,51 @@ impl NodeConnector for Watched {
 
     fn connect_own(
         &self,
+        network: &crate::NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<Self::Own, TransportError>> + Send {
-        let connecting = self.node.connect_own(address);
+        let connecting = self.node.connect_own(network, address);
         let reads = Arc::clone(&self.reads);
+        let post = self.post.clone();
         async move {
             Ok(WatchedOwn {
                 inner: connecting.await?,
                 reads,
+                post,
             })
         }
     }
 
     fn connect_outbound(
         &self,
+        entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + Send {
-        self.node.connect_outbound(address)
+        hook_slot::run(&BEFORE_OUTBOUND, |hook| hook());
+        self.node.connect_outbound(entry, address)
     }
+}
+
+thread_local! {
+    /// What runs when a connection for a blob opens: the seal is stored and the node was not asked
+    /// yet. Empty unless a test sets it.
+    static BEFORE_OUTBOUND: HookSlot<Hook> = const { hook_slot::empty() };
+}
+
+/// Sets the hook of the connections for blobs until the returned guard is dropped.
+pub(super) fn set_before_outbound(hook: impl FnMut() + 'static) -> Armed<Hook> {
+    hook_slot::arm(&BEFORE_OUTBOUND, Box::new(hook))
+}
+
+thread_local! {
+    /// What runs when a connection to the directory opens: another handle that writes while a
+    /// node is asked. Empty unless a test sets it.
+    static BEFORE_DIRECTORY: HookSlot<Hook> = const { hook_slot::empty() };
+}
+
+/// Sets the directory hook of this test until the returned guard is dropped.
+pub(super) fn set_before_directory(hook: impl FnMut() + 'static) -> Armed<Hook> {
+    hook_slot::arm(&BEFORE_DIRECTORY, Box::new(hook))
 }
 
 impl DirectoryConnector for Watched {
@@ -490,9 +577,11 @@ impl DirectoryConnector for Watched {
 
     fn connect_directory(
         &self,
+        entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<SharedDirectory, TransportError>> + Send {
-        let connecting = self.node.connect_directory(address);
+        hook_slot::run(&BEFORE_DIRECTORY, |hook| hook());
+        let connecting = self.node.connect_directory(entry, address);
         let budget = self
             .directory_budget
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
@@ -518,12 +607,23 @@ impl OwnMailboxNode for WatchedOwn {
         self.inner.register(record, permit)
     }
 
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        self.inner.node_peer_id()
+    }
+
     fn fetch(
         &mut self,
-        mailbox_key: &MailboxKey,
+        _mailbox_key: &MailboxKey,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
         self.reads.fetch_add(1, Ordering::SeqCst);
-        self.inner.fetch(mailbox_key)
+        self.inner.was_asked();
+        let answer = self.post.answer();
+        async move {
+            match answer {
+                Some(answer) => answer,
+                None => std::future::pending().await,
+            }
+        }
     }
 
     fn confirm(
@@ -536,19 +636,26 @@ impl OwnMailboxNode for WatchedOwn {
     }
 }
 
-/// A grant of the mailbox `[7; 32]` in `public` at registration version 1, the way the wire
-/// carries it.
-fn grant() -> ReceivedWriteGrant {
+/// A grant of the mailbox `[7; 32]` in `public` at registration `version`, naming the test node
+/// `node`, the way the wire carries it.
+fn grant_at(node: u8, version: u64) -> ReceivedWriteGrant {
     let mut record = vec![1, 6];
     record.extend_from_slice(b"public");
     record.extend_from_slice(&[7_u8; 32]);
     record.extend_from_slice(&[9_u8; 32]);
-    record.extend_from_slice(&1_u64.to_be_bytes());
+    record.extend_from_slice(&version.to_be_bytes());
+    crate::grant_node::append_node_for_tests(&mut record, node);
     WriteGrant::parse(&record).unwrap()
 }
 
-/// Alice keeps the grant of Bob's mailbox `[7; 32]` in `public`.
+/// Alice keeps the grant of Bob's mailbox `[7; 32]` in `public`, at node 1.
 pub(super) fn keep_grant_of(alice: &Party, bob: &Party) {
+    keep_grant_at(alice, bob, 1, 1);
+}
+
+/// Alice keeps the grant of Bob's mailbox `[7; 32]` in `public` at registration `version`, naming
+/// the test node `node`.
+pub(super) fn keep_grant_at(alice: &Party, bob: &Party, node: u8, version: u64) {
     let sender = bob.remote();
     let networks = [public()];
     alice.profile.keep_received_grant(
@@ -557,7 +664,7 @@ pub(super) fn keep_grant_of(alice: &Party, bob: &Party) {
             sender: &sender,
             sender_networks: &networks,
         },
-        &grant(),
+        &grant_at(node, version),
     );
 }
 
@@ -580,6 +687,7 @@ async fn resend_a_put_copy(answer: TransportError) -> PutRun {
         reads: Arc::clone(&reads),
         directory_up: Arc::new(AtomicBool::new(true)),
         directory_budget: Arc::new(AtomicUsize::new(usize::MAX)),
+        post: OwnPost::default(),
     };
     let messenger = Messenger::new(watched, &alice.profile, clock()).unwrap();
     let network = SdkNetworkId::from_proto(public());
@@ -611,16 +719,17 @@ async fn resend_a_put_copy(answer: TransportError) -> PutRun {
     }
 }
 
-const DENIED: TransportError = TransportError::Rejected(ErrorCode::Denied);
+pub(super) const DENIED: TransportError = TransportError::Rejected(ErrorCode::Denied);
 
 #[tokio::test]
-async fn a_denied_put_reads_the_own_mailbox_once_and_a_grant_that_did_not_change_is_not_tried_again()
+async fn a_denied_put_reads_the_own_mailbox_once_and_ends_a_control_copy_whose_grant_did_not_change()
  {
     let run = resend_a_put_copy(DENIED).await;
 
     assert_eq!(run.reads, 1, "the own mailbox is read after a DENIED");
     assert_eq!(run.puts, 1, "the same grant is not put with again");
-    assert_eq!((run.report.sent(), run.report.still_queued()), (0, 1));
+    assert_eq!((run.report.sent(), run.report.still_queued()), (0, 0));
+    assert_eq!(run.report.failed(), 1, "the ended copy is counted");
 }
 
 #[tokio::test]
@@ -698,11 +807,14 @@ async fn a_message_behind_a_put_copy_with_no_grant_is_queued_for_the_intro_node(
         .unwrap();
     let head = alice
         .profile
-        .queue_head(&SessionRecordAddress::of(&bob.remote()).unwrap())
+        .queue_head(
+            &SessionRecordAddress::of(&bob.remote()).unwrap(),
+            &OwnMailboxes::unread(b"public"),
+        )
         .unwrap()
         .unwrap();
     assert!(
-        matches!(head.route(), Route::Intro { custodian } if *custodian == fixed_peer_id(1).to_bytes()),
+        matches!(head.route(), Route::Intro { custodian, .. } if *custodian == fixed_peer_id(1).to_bytes()),
         "a device with no grant is not sent a copy by Put"
     );
 }
@@ -757,6 +869,7 @@ async fn downable<'a>(alice: &'a Party, bob: &Party, node: OneNode) -> Downable<
         reads: Arc::new(AtomicUsize::new(0)),
         directory_up: Arc::clone(&directory_up),
         directory_budget: Arc::new(AtomicUsize::new(usize::MAX)),
+        post: OwnPost::default(),
     };
     let messenger = Messenger::new(watched, &alice.profile, clock()).unwrap();
     let network = SdkNetworkId::from_proto(public());
@@ -865,12 +978,15 @@ async fn a_put_copy_sealed_for_another_network_is_not_sent_by_this_one_and_waits
     let first = run.resend().await.unwrap();
     let second = run.resend().await.unwrap();
 
-    assert_eq!((first.sent(), first.still_queued()), (0, 1));
-    assert_eq!(
-        (second.sent(), second.still_queued()),
-        (0, 1),
-        "nothing failed: the address does not wait"
-    );
+    for report in [first, second] {
+        assert_eq!((report.sent(), report.still_queued()), (0, 0));
+        assert_eq!(report.to_send(), 1, "it is left for its own network");
+        let next = report.next_attempt().unwrap();
+        assert!(
+            next <= clock().now(),
+            "nothing failed: the address does not wait"
+        );
+    }
     assert_eq!(
         mesh.put_attempts([7; 32]),
         0,
@@ -884,11 +1000,8 @@ async fn a_put_copy_sealed_for_another_network_is_not_sent_by_this_one_and_waits
 }
 
 #[tokio::test]
-async fn a_message_behind_a_put_copy_of_the_same_network_goes_by_put_and_behind_another_does_not() {
-    for (network, expected, puts) in [
-        (&b"public"[..], Delivery::Put, 2),
-        (&b"private"[..], Delivery::Queued, 0),
-    ] {
+async fn a_message_goes_by_put_after_the_put_copy_of_its_network_and_past_the_one_of_another() {
+    for (network, puts) in [(&b"public"[..], 2), (&b"private"[..], 1)] {
         let (alice, bob, node) = scene(false).await;
         let mesh = node.mesh.clone();
         let mut run = downable(&alice, &bob, node).await;
@@ -902,7 +1015,7 @@ async fn a_message_behind_a_put_copy_of_the_same_network_goes_by_put_and_behind_
             .unwrap();
 
         assert!(
-            matches!(behind.devices(), [(_, delivery)] if *delivery == expected),
+            matches!(behind.devices(), [(_, Delivery::Put)]),
             "{behind:?}"
         );
         assert_eq!(mesh.put_attempts([7; 32]), puts);
@@ -913,7 +1026,7 @@ async fn a_message_behind_a_put_copy_of_the_same_network_goes_by_put_and_behind_
 async fn an_intro_copy_the_custodian_refuses_behind_a_queued_copy_is_reported_as_unreachable() {
     let (alice, bob, node) = scene(true).await;
     node.mesh
-        .answer_intros([Ok(()), Err(IntroSendError::TicketRefused)]);
+        .answer_intros([Ok(()), Err(IntroSendError::PutRefused)]);
     let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
     let network = SdkNetworkId::from_proto(public());
     let mut inbox = messenger.publish_inbox(&network, &roles()).await.unwrap();

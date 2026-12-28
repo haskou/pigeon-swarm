@@ -19,7 +19,7 @@ use crate::{
     profile::{FirstRunChoice, test_environment::UnknownMemory},
 };
 
-use crate::test_seed::PASSWORD;
+use crate::test_support::seed::PASSWORD;
 const SEED: &[u8] = pigeon_crypto::mothers::provisioning_a();
 
 /// The budget an [`Environment`] hands to the unlock chain.
@@ -65,10 +65,10 @@ fn every_constructor_keeps_the_default_unlock_budget() {
 }
 
 /// The public environment of the default entries keeps every default (budget,
-/// first-run choice), and its cost setter changes the cost and nothing else
-/// (case K2).
+/// first-run choice), and `test_cost()` changes neither: it sets the cost and
+/// the key store (case K2).
 #[test]
-fn the_public_open_environment_keeps_the_defaults_and_its_cost_setter_only_the_cost() {
+fn the_public_open_environment_keeps_the_defaults_and_the_test_cost_changes_neither() {
     let open = ProfileEnvironment::for_open();
     assert_eq!(budget_of(open.environment()), UnlockBudget::DEFAULT);
     assert_eq!(
@@ -219,7 +219,7 @@ fn key_file_after_an_open_at(budget: UnlockBudget) -> (Vec<u8>, Vec<u8>) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("profile.db");
     let key_file = directory.path().join("profile.db.rootkey");
-    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
     drop(
         Profile::open_in(
             &path,
@@ -298,7 +298,7 @@ struct ProfileAtTheFloor {
 impl ProfileAtTheFloor {
     fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+        let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
         drop(
             Profile::open_in(
                 &directory.path().join("profile.db"),
@@ -316,7 +316,7 @@ impl ProfileAtTheFloor {
     /// entry does (each entry opens in the environment its caller built), and returns
     /// the memory cost that the key file stores afterwards.
     fn open_in_a_fresh_environment(&self, budget: UnlockBudget) -> u32 {
-        let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+        let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
         let environment = Environment::with_ports(
             Box::new(ROOM_FOR_SEVERAL_STEPS),
             Box::new(ManualMonotonicClock::stepping(MEASURED_DERIVATION)),
@@ -405,6 +405,7 @@ fn an_open_the_budget_refuses_does_not_spend_the_attempt() {
     );
 }
 
-/// Pin: the public test-cost setter takes nothing and changes nothing but the
-/// cost.
+/// Pins: no public setter of the tests takes a key store or a cost.
 const _: fn(ProfileEnvironment) -> ProfileEnvironment = ProfileEnvironment::test_cost;
+const _: fn(ProfileEnvironment) -> ProfileEnvironment = ProfileEnvironment::without_key_store;
+const _: fn(ProfileEnvironment) -> ProfileEnvironment = ProfileEnvironment::with_real_key_store;

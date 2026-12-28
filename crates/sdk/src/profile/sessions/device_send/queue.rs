@@ -12,11 +12,12 @@
 //!   a control copy (a grant-only answer, an acknowledgement) carries none and ends when a node
 //!   takes it.
 //! - A copy ends once: [`Profile::end_queued_copy`] for a node that took it, an age limit, a
-//!   custodian that refused for good, a holder that changed; the copy of the next route takes
-//!   its place under the same id and ends nothing; and `QueueDrop` (`directory/queue_drop.rs`)
-//!   for the revocation of its key and the seal of its account, inside the transaction that
-//!   deletes the session rows. A copy of a text a node took awaits its acknowledgement, which
-//!   [`Profile::acknowledge_copy`] reads.
+//!   refusal for good by every node of the target, a control copy that nothing can take (no ticket
+//!   or room while a grant is held, or its grant withheld or refused), a holder that changed; the
+//!   copy of the next route takes its place under the same id and ends nothing; and `QueueDrop`
+//!   (`directory/queue_drop.rs`) for the revocation of its key and the seal of its account, inside
+//!   the transaction that deletes the session rows. A copy of a text a node took awaits its
+//!   acknowledgement, which [`Profile::acknowledge_copy`] reads.
 //! - Every address is computed from the active holder of a device id in the stored contact, never
 //!   read from a row (`SessionRecordAddress::of`).
 
@@ -29,13 +30,14 @@ pub(crate) use self::pending::{Keep, KeptCopy, Recipients};
 #[cfg(test)]
 use crate::profile::write_setting;
 use crate::{
-    error::{SdkError, StoreCause},
-    profile::{Profile, duration_ms, read_setting, wall_clock::unix_seconds},
+    error::{SdkError, StoreCause, UnsentRefused},
+    profile::{Profile, UseOfNetwork, duration_ms, read_setting, wall_clock::unix_seconds},
 };
-use pigeon_core::history::settings::HistorySettings;
+use pigeon_core::history::{row_id::RowId, settings::HistorySettings};
 use pigeon_core::outbox::{
     MessageId,
     attempt::Attempt,
+    inbox_read::{OwnMailboxes, QueuedAge, queued_age},
     settings::OutboxSettings,
     state::{Admission, DeliveryState, DropReason, Trigger},
 };
@@ -45,9 +47,8 @@ use pigeon_crypto::{
 };
 use pigeon_store::{
     database::Transaction,
-    error::{HistoryError, OutboxError, SeenMessageError, StoreError},
-    history,
-    outbox::{self, QueuedCopy},
+    error::{OutboxError, SeenMessageError, StoreError},
+    outbox::{self, AccountLeft, QueuedCopy, SealedBlob},
     seen_messages,
 };
 
@@ -123,13 +124,25 @@ impl Profile {
         device: &RemoteDevice,
         admission: Admission,
     ) -> Result<(), SdkError> {
+        self.check_outbox_room_but(device, admission, None)
+    }
+
+    /// As [`Profile::check_outbox_room`], for the send of the unsent text `sent`: it leaves out the
+    /// place of that text, which the first copy of the send takes. Errors: `OutboxFull`.
+    pub(crate) fn check_outbox_room_but(
+        &self,
+        device: &RemoteDevice,
+        admission: Admission,
+        sent: Option<&RowId>,
+    ) -> Result<(), SdkError> {
         let address = SessionRecordAddress::of(device)?;
-        outbox::check_room(&self.database, &self.outbox_settings(), &address, admission)
+        let settings = self.outbox_settings();
+        outbox::check_room_but(&self.database, &settings, &address, admission, sent)
             .map_err(outbox_refusal)
     }
 
-    /// Queues `blob`, the seal of `queue.id` admitted as `admission`, for
-    /// `device` inside the transaction `transaction` that stores the session
+    /// Queues `sealed`, the seal of `queue.id` admitted as `admission` with the state it was made
+    /// on, for `device` inside the transaction `transaction` that stores the session
     /// row it belongs to (`commit.rs`). The caps are checked again there
     /// against the rows of the transaction; a refusal rolls the transaction
     /// back, so the ratchet does not move and no copy exists.
@@ -139,16 +152,28 @@ impl Profile {
     /// the next route that replaces the queued copy of its id, the one new seal of a copy that
     /// awaits its acknowledgement, or the one seal of a pending text, which deletes the pending row
     /// of its id. Returns the index of the history row this transaction wrote.
+    ///
+    /// `used` is the use of the network the copy goes in, as its send began: a copy for another
+    /// network is refused as `CopyInvalid`, and a use that is over as `NetworkNotInUse`.
     #[deny(clippy::wildcard_enum_match_arm)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one queued copy: where it is written, by which right, for whom, what and when"
+    )]
     pub(in crate::profile) fn enqueue_in(
         &self,
         transaction: &Transaction<'_>,
+        used: &UseOfNetwork,
         device: &RemoteDevice,
         queue: &QueueCopy,
         entry: Entry<'_>,
-        blob: &[u8],
+        sealed: SealedBlob<'_>,
         now: u64,
     ) -> Result<Option<u64>, EnqueueError> {
+        if queue.route.network() != used.as_proto().as_bytes() {
+            return Err(StoreError::from(OutboxError::CopyInvalid).into());
+        }
+        self.in_use_in(transaction, used)?;
         let address = SessionRecordAddress::of(device)
             .map_err(|_| StoreError::from(OutboxError::AddressInvalid))?;
         let settings = self.outbox_settings();
@@ -161,7 +186,7 @@ impl Profile {
                     &address,
                     &queue.id,
                     queue.route.to_store(),
-                    blob.to_vec(),
+                    sealed,
                 )?;
                 Ok(None)
             }
@@ -173,7 +198,7 @@ impl Profile {
                     Attempt::Reseal {
                         history_index: *history_index,
                     },
-                    blob.to_vec(),
+                    sealed,
                 )?;
                 outbox::reseal_in(transaction, &settings, &address, &copy)?;
                 Ok(None)
@@ -186,7 +211,7 @@ impl Profile {
                     Attempt::First {
                         history_index: *history_index,
                     },
-                    blob.to_vec(),
+                    sealed,
                 )?;
                 outbox::enqueue_in(transaction, &settings, &address, &copy, Admission::Kept)?;
                 Ok(None)
@@ -195,7 +220,7 @@ impl Profile {
                 let (attempt, written) = Self::attempt_of_new_copy(
                     transaction,
                     &self.history_settings(),
-                    device,
+                    (device, queue.id),
                     row.as_deref(),
                     &entry,
                 )?;
@@ -204,14 +229,14 @@ impl Profile {
                     enqueued_at,
                     queue.route.to_store(),
                     attempt,
-                    blob.to_vec(),
+                    sealed,
                 )?;
                 outbox::enqueue_in(transaction, &settings, &address, &copy, entry.admission)?;
                 // A copy that settles an owed entry carries its acknowledgement only while the
-                // entry is still owed: a second settle rolls the transaction back, so one id
-                // never has two acknowledgements queued.
+                // entry is still owed in the network of the copy: any other settle rolls the
+                // transaction back, so one entry never has two acknowledgements queued.
                 if let Some((sender, id)) = &queue.settles
-                    && !seen_messages::settle_in(transaction, sender, id)?
+                    && !seen_messages::settle_in(transaction, sender, id, queue.route.network())?
                 {
                     return Err(StoreError::from(SeenMessageError::SeenMessageNotOwed).into());
                 }
@@ -222,11 +247,12 @@ impl Profile {
 
     /// The attempt a new copy carries and the index of the history row this transaction wrote
     /// for it, if it did: a text takes the index of the row of its send, written here by the
-    /// first copy that commits; a control copy has no text.
+    /// first copy that commits, which also lists `copy` (its device and its id) in the pointer
+    /// of the row; a control copy has no text.
     fn attempt_of_new_copy(
         transaction: &Transaction<'_>,
         history_settings: &HistorySettings,
-        device: &RemoteDevice,
+        copy: (&RemoteDevice, MessageId),
         row: Option<&SentRow>,
         entry: &Entry<'_>,
     ) -> Result<(Attempt, Option<u64>), EnqueueError> {
@@ -235,8 +261,15 @@ impl Profile {
                 Ok((Attempt::Control, None))
             }
             (Admission::Message, Some(row), Some(text)) => {
-                let (index, wrote) =
-                    Self::row_of_keep(transaction, history_settings, device, row, text)?;
+                let (device, id) = copy;
+                let (index, wrote) = Self::row_of_keep(
+                    transaction,
+                    history_settings,
+                    device.account_id(),
+                    row,
+                    text,
+                    &[(device.device_id().get(), id)],
+                )?;
                 Ok((
                     Attempt::First {
                         history_index: index,
@@ -248,31 +281,11 @@ impl Profile {
         }
     }
 
-    /// Refuses a later copy of a send whose history row is not the text of the send any more: a
-    /// handle that deleted the conversation and wrote a new row between two commits leaves the
-    /// cached `index` naming another text, which the copy would carry to the re-seal.
-    fn ensure_row_is_still_the_text(
-        transaction: &Transaction<'_>,
-        device: &RemoteDevice,
-        row: &SentRow,
-        text: &[u8],
-        index: u64,
-    ) -> Result<(), EnqueueError> {
-        let held = history::sent_message_in(transaction, device.account_id(), index)
-            .map_err(EnqueueError::HistoryRow)?;
-        match held {
-            Some(message) if message.time_ms() == row.time_ms() && message.text() == text => Ok(()),
-            _ => Err(EnqueueError::HistoryRow(
-                HistoryError::HistoryDamaged.into(),
-            )),
-        }
-    }
-
     /// Reads an acknowledgement of copy `id` that `sender` sent on its session,
     /// in a transaction of its own: the copy ends as `Acknowledged` only when
-    /// it awaits its acknowledgement under the address of `sender`. Anything
-    /// else (an unknown, queued or finished copy, a copy of another address)
-    /// changes nothing. Returns whether it moved.
+    /// it awaits its acknowledgement under the address of `sender`, or was sealed again and is
+    /// still queued there. Anything else (an unknown or finished copy, a queued one that no node
+    /// took, a copy of another address) changes nothing. Returns whether it moved.
     pub(crate) fn acknowledge_copy(
         &self,
         sender: &RemoteDevice,
@@ -289,9 +302,10 @@ impl Profile {
     }
 
     /// Ends the queued copy `id` of `device` with `trigger`, in a transaction of
-    /// its own: a node took it, its age passed, its custodian refused it for
-    /// good, the holder of the device id changed, or the copy of the next route
-    /// replaced it. A copy that is not queued
+    /// its own: a node took it, its age passed, every node of the target refused
+    /// it for good, nothing can take a control copy (no ticket or room while a grant is held, or
+    /// its grant withheld or refused), the holder of the device id changed, or the copy of the
+    /// next route replaced it. A copy that is not queued
     /// (already ended by a drop) is not an error: the end of a copy happens
     /// once, and a drop that came first is the end.
     pub(crate) fn end_queued_copy(
@@ -326,26 +340,57 @@ impl Profile {
         })?)
     }
 
-    /// Ends as `Failed(Expired)` every queued copy of every device of
-    /// `account` that is past the age limit, under every address of the
-    /// account and in a transaction of its own. It needs no node and no active
-    /// holder, so a contact whose nodes are gone still gives its room back.
-    /// Returns how many copies it ended.
-    pub(crate) fn expire_queued_for_account(&self, account: &AccountId) -> Result<usize, SdkError> {
+    /// Ends as `Failed(Expired)` every queued copy of every device of `account` that is past the
+    /// age limit, under every address of the account, in whatever network it was sent, and in a
+    /// transaction of its own. It needs no active holder, so a contact whose nodes are gone still
+    /// gives its room back. A copy that was sealed again ends only when `mailboxes` proves that no
+    /// acknowledgement of its first copy waits. Returns what it did to the queued copies.
+    pub(crate) fn expire_queued_for_account(
+        &self,
+        account: &AccountId,
+        mailboxes: &OwnMailboxes,
+    ) -> Result<outbox::ExpiredCopies, SdkError> {
+        self.sweep_contact(account)?;
         let settings = self.outbox_settings();
         let now = self.outbox_now()?;
         Ok(self.database.transaction(|transaction| {
-            outbox::expire_account_in(transaction, &settings, account, now)
+            outbox::expire_account_in(transaction, &settings, account, now, mailboxes)
         })?)
     }
 
     /// The copy of `device` that goes next: the queued one with the lowest
-    /// sequence, or `None`. Rows that are not canonical copies are deleted.
+    /// sequence, or `None`. Rows that are not canonical copies are deleted. A copy of another
+    /// network than the one `mailboxes` were read for, and one that waits for the inbox by what is
+    /// known of them, is passed over: it is not sent, so it holds no copy behind it.
     pub(crate) fn queue_head(
         &self,
         address: &SessionRecordAddress,
+        mailboxes: &OwnMailboxes,
     ) -> Result<Option<QueuedCopy>, SdkError> {
-        Ok(outbox::head_of_line(&self.database, address)?.copy)
+        self.sweep_contact_of(address)?;
+        let now = self.outbox_now()?;
+        let held = |copy: &QueuedCopy| {
+            !mailboxes.drains(copy.route().network())
+                || self.age_at_send(copy, now, mailboxes) == QueuedAge::WaitsForInbox
+        };
+        Ok(outbox::head_of_line(&self.database, address, held)?.copy)
+    }
+
+    /// What `copy`, about to be sent, may do at `now`, by what is known of the `mailboxes`.
+    pub(crate) fn age_at_send(
+        &self,
+        copy: &QueuedCopy,
+        now: u64,
+        mailboxes: &OwnMailboxes,
+    ) -> QueuedAge {
+        queued_age(
+            &self.outbox_settings(),
+            copy.attempt().kind(),
+            copy.route().network(),
+            copy.enqueued_at(),
+            now,
+            mailboxes,
+        )
     }
 
     /// Whether any copy of the account `account` is queued or awaits its acknowledgement, from
@@ -354,10 +399,20 @@ impl Profile {
         Ok(outbox::queued_accounts(&self.database)?.holds_account(account))
     }
 
-    /// Whether any copy of the account `account` is queued, that is, no node took it: only those
-    /// need a node to be sent. A pending text needs one only when the local rules let it move.
-    pub(crate) fn holds_unsent_copy(&self, account: &AccountId) -> Result<bool, SdkError> {
-        Ok(outbox::queued_accounts(&self.database)?.holds_queued(account))
+    /// The contacts that still have something in the outbox that has to go out and what each
+    /// holds, ascending by account bytes, from the names and the contact rows alone: no node is
+    /// asked.
+    pub(crate) fn accounts_to_send(
+        &self,
+    ) -> Result<Vec<(AccountId, outbox::ToSendKinds)>, SdkError> {
+        Ok(outbox::accounts_to_send(&self.database)?)
+    }
+
+    /// What `account` still holds in the outbox, from the rows: the copies and kept texts to
+    /// send of each device address, and the copies that wait for their acknowledgement.
+    pub(crate) fn outbox_left_rows(&self, account: &AccountId) -> Result<AccountLeft, SdkError> {
+        self.sweep_contact(account)?;
+        Ok(outbox::left_of_account(&self.database, account)?)
     }
 
     /// The account of the queued copies has no stored contact: they can never
@@ -434,15 +489,24 @@ impl Profile {
             admission,
             text: None,
         };
+        let used = self.use_for_tests(queue.route.network());
         Ok(self.database.transaction(|transaction| {
-            self.enqueue_in(transaction, device, queue, entry, blob, queued_at)
-                .map(drop)
-                .map_err(EnqueueError::into_store)
+            self.enqueue_in(
+                transaction,
+                &used,
+                device,
+                queue,
+                entry,
+                SealedBlob::for_tests(blob),
+                queued_at,
+            )
+            .map(drop)
+            .map_err(EnqueueError::into_store)
         })?)
     }
 
-    /// Queues one unsent copy `id` for `device` as of `queued_at` (unix seconds), bypassing the
-    /// send path, to give the age limit something to end.
+    /// Queues one unsent copy `id` for `device` in the network `public` as of `queued_at` (unix
+    /// seconds), bypassing the send path, to give the age limit something to end.
     #[cfg(test)]
     pub(crate) fn plant_queued_copy_for_tests(
         &self,
@@ -455,9 +519,11 @@ impl Profile {
         let copy = QueuedCopy::new(
             id,
             queued_at,
-            outbox::Route::Mailbox { network: vec![1] },
+            outbox::Route::Mailbox {
+                network: b"public".to_vec(),
+            },
             Attempt::First { history_index: 1 },
-            vec![1, 2, 3],
+            SealedBlob::for_tests(&[1, 2, 3]),
         )
         .unwrap();
         self.database
@@ -507,16 +573,21 @@ const fn longest_draw(bound: NonZeroU64) -> u64 {
     bound.get() - 1
 }
 
-/// An `OutboxFull` of the store as the error of the sdk; every other store
-/// error stays a store error.
+/// The error of the sdk for a refusal of the outbox: a full outbox and the refusals of an unsent
+/// text as their own variants; every other store error stays a store error.
 pub(in crate::profile) fn outbox_refusal(error: StoreError) -> SdkError {
     match error {
         StoreError::Outbox(OutboxError::OutboxFull(which)) => SdkError::OutboxFull(which.into()),
+        StoreError::Outbox(OutboxError::UnsentNotThere) => UnsentRefused::NotThere.into(),
+        StoreError::Outbox(OutboxError::UnsentOfAnotherAccount) => {
+            UnsentRefused::OtherAccount.into()
+        }
+        StoreError::Outbox(OutboxError::UnsentAlreadySent) => UnsentRefused::AlreadyStored.into(),
         other => other.into(),
     }
 }
 
-/// The refusal of a cap that came out of the commit transaction as a store
+/// The refusal of the outbox that came out of the commit transaction as a store
 /// error, as the error of the sdk; every other error stays as it is.
 pub(super) fn refusal_of(error: SdkError) -> SdkError {
     match error {

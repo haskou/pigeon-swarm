@@ -13,8 +13,8 @@ pub enum SeenMessageError {
     /// both of its forms. It is never read as "not seen": the blob that asked stays retryable.
     #[error("a seen message record is malformed")]
     SeenMessageMalformed,
-    /// The owed entry that was to be settled is not owed any more: another settle got there first,
-    /// so no second acknowledgement is queued for it.
+    /// The entry that was to be settled is not owed in that network: another settle got there first,
+    /// or it is owed in another network and stays. No acknowledgement is queued for it.
     #[error("the seen message is not owed an acknowledgement")]
     SeenMessageNotOwed,
 }

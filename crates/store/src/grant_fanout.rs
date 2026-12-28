@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The fan-out records of a linked device (spec section 3.8.10, "The new device after the
-//! reply"; section 4.5.5): which correspondent devices the new device already sent its one
-//! grant-only message to, kept per carried correspondent so a restart repeats nothing.
+//! The fan-out records of a device (spec section 3.8.10, "The new device after the reply"; section
+//! 4.5.5; ADR 0021 section 2.5.3): which devices of an account it already sent the grant-only
+//! message of its mailbox to, kept per account so a restart repeats nothing.
 //!
 //! Record `linking.fanout.v1.<account id>`, format 1: the account bytes, a done count and the
 //! done entries (device key hash, network id), strictly ascending, at most [`MAX_DONE_ENTRIES`]
 //! (127 device ids times 64 networks, derived from the limits of an `IdentityDoc` and a
 //! `DeviceList`). The name is computed from the bytes and compared, never parsed back. The record
 //! holds no secret and is never logged.
-//! Only the activation of a linked device creates a record ([`add_pending_in`], in the transaction
-//! that stores the carried set), so no peer can add one; after that the fan-out only marks a
-//! device done ([`mark_done`]) or deletes the record ([`finish`]). A value that is not exactly the
-//! encoding under its own name is [`ContactError::FanoutRecordMalformed`]: refused whole, never
-//! overwritten or deleted, and [`list`] counts it as pending. Layout: ADR 0021 section 2.5.3,
-//! `grant_fanout.rs`.
+//! Three events create a record: the activation of a linked device ([`add_pending_in`]), a change
+//! of the grant ([`rearm_in`]) and an answer that a device of a contact did not get
+//! ([`rearm_device_in`]), the only one that a message of a peer reaches. The fan-out marks a device
+//! done ([`mark_done_in`]) or deletes the record ([`finish`]).
+//! A value that is not exactly the encoding under its own name is
+//! [`ContactError::FanoutRecordMalformed`]: refused whole by every other call, and [`list`] counts
+//! it as pending. At an arming a value that is no record is replaced by an empty one: the account
+//! is to be told, so it holds nothing to protect.
+//! Layout: ADR 0021 section 2.5.3, `grant_fanout.rs`.
 
 use std::cmp::Ordering;
 
@@ -22,7 +25,7 @@ use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::hex;
 use pigeon_proto::identity_records::{MAX_DEVICE_ID, MAX_NETWORKS, NetworkId};
 
-use crate::database::{Database, Transaction};
+use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{ContactError, StoreError};
 
 /// The prefix of a fan-out record name; the account id in lower-case hex
@@ -105,7 +108,7 @@ impl PartialOrd for DoneEntry {
     }
 }
 
-/// The fan-out record of one carried correspondent: its account and the entries
+/// The fan-out record of one account: its id and the entries
 /// already done. No secret; a record is read, changed and deleted only against
 /// the exact bytes that were read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,7 +126,7 @@ impl FanoutRecord {
         }
     }
 
-    /// The carried correspondent this record is for.
+    /// The account this record is for.
     #[must_use]
     pub const fn account(&self) -> &[u8; ACCOUNT_ID_LEN] {
         &self.account
@@ -184,6 +187,18 @@ impl FanoutRecord {
         Ok(Self { account, done })
     }
 
+    /// This record with no device done in `network`.
+    fn without(mut self, network: &NetworkId) -> Self {
+        self.done.retain(|entry| entry.network != *network);
+        self
+    }
+
+    /// This record with the device of `entry` not done in its network.
+    fn without_entry(mut self, entry: &DoneEntry) -> Self {
+        self.done.retain(|held| held != entry);
+        self
+    }
+
     /// This record with `entry` done, and only the entries `keep` accepts left
     /// (the new one included): the caller prunes what its fetched list no longer
     /// names, so the record stays within its bound.
@@ -222,8 +237,8 @@ pub struct Pending {
 /// nothing; a stored value that is not a record of this account is refused and
 /// not overwritten.
 ///
-/// This is the only writer of a new record and it has one caller, the
-/// activation of a linked device, so no message of a peer can add one.
+/// Its one caller is the activation of a linked device: no message of a peer
+/// calls it.
 ///
 /// # Errors
 ///
@@ -240,6 +255,61 @@ pub fn add_pending_in(
     }
     let stored = transaction.get(&name)?.ok_or(malformed())?;
     FanoutRecord::decode(&name, &stored).map(drop)
+}
+
+/// Makes every device of `account` one the grant of the mailbox in `network` is still to be sent
+/// to, inside the transaction that changes that grant: writes the empty record, or drops the done
+/// entries of `network` from the stored one. A stored value that is not a record of this account
+/// is replaced by the empty record, so it neither stops a rotation of the mailbox nor hides who is
+/// to be told.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`] and the authentication errors of a row.
+pub fn rearm_in(
+    transaction: &Transaction<'_>,
+    account: &[u8; ACCOUNT_ID_LEN],
+    network: &NetworkId,
+) -> Result<(), StoreError> {
+    let name = record_name(account);
+    let stored = transaction.get(&name)?;
+    let armed = stored
+        .and_then(|stored| FanoutRecord::decode(&name, &stored).ok())
+        .map_or_else(
+            || FanoutRecord::pending(*account),
+            |record| record.without(network),
+        );
+    RawRecords::put(transaction, &name, &armed.encode()?)
+}
+
+/// Makes the device and network of `entry` ones the grant is still to be sent to, inside
+/// `transaction`; every other device of `account` stays as it is. With no record stored nobody of
+/// the account was left to tell, so the new record holds `others`, the entries of its other active
+/// devices and networks, as done. A stored value that is not a record of this account says nothing
+/// of who was told, so it is replaced by the empty record, as in [`rearm_in`].
+///
+/// # Errors
+///
+/// [`ContactError::FanoutRecordMalformed`] for more than [`MAX_DONE_ENTRIES`] of `others` (nothing
+/// is written); [`StoreError::BackendFault`] and the authentication errors of a row.
+pub fn rearm_device_in(
+    transaction: &Transaction<'_>,
+    account: &[u8; ACCOUNT_ID_LEN],
+    entry: &DoneEntry,
+    mut others: Vec<DoneEntry>,
+) -> Result<(), StoreError> {
+    let name = record_name(account);
+    let record = if let Some(stored) = transaction.get(&name)? {
+        FanoutRecord::decode(&name, &stored).unwrap_or_else(|_| FanoutRecord::pending(*account))
+    } else {
+        others.sort_unstable();
+        others.dedup();
+        FanoutRecord {
+            account: *account,
+            done: others,
+        }
+    };
+    RawRecords::put(transaction, &name, &record.without_entry(entry).encode()?)
 }
 
 /// The fan-out records of the profile, ascending by account bytes. A value that
@@ -268,8 +338,39 @@ pub fn list(database: &Database) -> Result<Pending, StoreError> {
     Ok(pending)
 }
 
+/// Whether a value is stored as the fan-out record of `account`, one that does not read
+/// canonically too: that account is still to be told.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`] and the authentication errors of a row.
+pub fn is_stored_in(
+    transaction: &Transaction<'_>,
+    account: &[u8; ACCOUNT_ID_LEN],
+) -> Result<bool, StoreError> {
+    Ok(transaction.get(&record_name(account))?.is_some())
+}
+
+/// The fan-out record of `account` as it is stored now; `None` for a contact deleted since
+/// [`list`] read it.
+///
+/// # Errors
+///
+/// [`ContactError::FanoutRecordMalformed`] for a value that does not read canonically;
+/// [`StoreError::BackendFault`].
+pub fn load(
+    database: &Database,
+    account: &[u8; ACCOUNT_ID_LEN],
+) -> Result<Option<FanoutRecord>, StoreError> {
+    let name = record_name(account);
+    let Some(stored) = database.get(&name)? else {
+        return Ok(None);
+    };
+    FanoutRecord::decode(&name, &stored).map(Some)
+}
+
 /// Records `entry` as done for `record`, keeping only the entries `keep`
-/// accepts, and returns the record as it is now stored: a compare-and-swap
+/// accepts, and returns the record as it is once `transaction` commits: a compare-and-swap
 /// against the bytes `record` was read as.
 ///
 /// # Errors
@@ -278,14 +379,14 @@ pub fn list(database: &Database) -> Result<Pending, StoreError> {
 /// was read, or it is no longer stored (nothing is written; read it again);
 /// [`ContactError::FanoutRecordMalformed`] when the new record would exceed its
 /// bound; [`StoreError::BackendFault`].
-pub fn mark_done(
-    database: &Database,
+pub fn mark_done_in(
+    transaction: &Transaction<'_>,
     record: &FanoutRecord,
     entry: DoneEntry,
     keep: impl Fn(&DoneEntry) -> bool,
 ) -> Result<FanoutRecord, StoreError> {
     let marked = record.with_done(entry, keep);
-    let replaced = database.replace_if(
+    let replaced = transaction.replace_if(
         &record_name(&record.account),
         &record.encode()?,
         &marked.encode()?,

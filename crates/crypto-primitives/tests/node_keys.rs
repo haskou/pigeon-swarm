@@ -6,7 +6,7 @@
 //! shape is refused before `R` is drawn, a failed open leaves no plaintext,
 //! and under a constant `R` the rows still differ by their inputs.
 //!
-//! The opener of the identity seed takes the AAD as given and does not know a
+//! `open_block_into` takes the AAD as given and does not know a
 //! kind (the slot and its AAD are built in `pigeon-crypto`), so these tests read
 //! the plaintext of any body through it.
 
@@ -15,7 +15,9 @@
 // failure.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use pigeon_crypto_primitives::node_keys::{AllZeroKey, NodeHedgeKey, NodeSecret, OperatorKey};
+use pigeon_crypto_primitives::node_keys::{
+    AllZeroKey, NodeHedgeKey, NodeSecret, OpenError, OperatorKey,
+};
 use pigeon_crypto_primitives::random::hedge::{ShapeError, with_planted_r};
 
 /// The `R` of the known answers: a0 a1 .. bf.
@@ -30,6 +32,10 @@ const AAD_LABEL: &[u8] = b"pigeon.node.sealed-key.v1";
 const KIND_IDENTITY: u8 = 0x01;
 /// Kind byte of the node secret file.
 const KIND_NODE_SECRET: u8 = 0x02;
+/// Kind byte of the `pnet` key file.
+const KIND_PNET: u8 = 0x03;
+/// A `pnet` key of the tests: 60 61 .. 7f.
+const PNET_KEY: [u8; 32] = counting(0x60);
 /// The longest AAD the seal takes: label (25) + version, kind, n (3) + 255.
 const LONGEST_AAD: usize = 283;
 /// The longest network id.
@@ -101,11 +107,11 @@ fn planted<T>(r: [u8; 32], body: impl FnOnce() -> T) -> T {
     result.expect("the body ran once")
 }
 
-/// The plaintext of a sealed body: the opener of the identity seed takes any
+/// The plaintext of a sealed body: `open_block_into` takes any
 /// AAD and kind, so it reads the node secret of a node secret body too.
 fn plaintext(key: &OperatorKey, aad: &[u8], body: &[u8; BODY_LEN]) -> [u8; 32] {
     let mut out = [0_u8; 32];
-    key.open_identity_seed_into(aad, body, &mut out)
+    key.open_block_into(aad, body, &mut out)
         .expect("the body opens under its key and AAD");
     out
 }
@@ -216,6 +222,28 @@ fn a_sealed_body_opens_only_under_its_key_and_aad() {
     );
 }
 
+/// The body of a sealed `pnet` key opens to the key, and every changed byte of
+/// its AAD (label, version, kind, `n` and network id) fails the open.
+#[test]
+fn a_sealed_pnet_key_opens_to_itself_and_under_no_other_aad() {
+    let key = operator_key(OPERATOR_KEY);
+    let own_aad = aad(KIND_PNET, &NETWORK_ID);
+    let body = key
+        .seal_network_key_for_tests(&own_aad, &PNET_KEY)
+        .expect("the shape of a pnet key seal");
+    assert_eq!(plaintext(&key, &own_aad, &body), PNET_KEY);
+    for index in 0..own_aad.len() {
+        let mut other_aad = own_aad.clone();
+        other_aad[index] ^= 0x01;
+        let mut out = [0_u8; 32];
+        assert_eq!(
+            key.open_block_into(&other_aad, &body, &mut out),
+            Err(OpenError::TagMismatch),
+            "AAD byte {index}"
+        );
+    }
+}
+
 /// ADR 0031 section 5.2: a tag failure builds no key value and leaves the
 /// target block zeroed (the AEAD writes the unauthenticated plaintext first),
 /// for a changed tag, a changed ciphertext, another AAD and another key.
@@ -240,7 +268,7 @@ fn a_failed_open_leaves_no_plaintext() {
         let mut out = [0xaa_u8; 32];
         assert!(
             opener
-                .open_identity_seed_into(case_aad, &case_body, &mut out)
+                .open_block_into(case_aad, &case_body, &mut out)
                 .is_err(),
             "{case}: opened"
         );
@@ -272,6 +300,10 @@ fn the_longest_aad_and_network_id_are_sealed() {
         .expect("opens");
     assert!(
         key.seal_new_identity_seed(&node_secret, &longest_aad, &context(1, 0), &longest_id)
+            .is_ok()
+    );
+    assert!(
+        key.seal_network_key_for_tests(&longest_aad, &PNET_KEY)
             .is_ok()
     );
     assert!(
@@ -325,12 +357,17 @@ fn shape_child() {
             Some(ShapeError),
             "identity seed, network id of 256 bytes"
         );
+        assert_eq!(
+            key.seal_network_key_for_tests(&long_aad, &PNET_KEY).err(),
+            Some(ShapeError),
+            "pnet key, AAD of 284 bytes"
+        );
     });
     // Reaching this line means the process was not stopped.
     std::process::exit(0);
 }
 
-/// ADR 0013 section 3.2 (refused before `R` is drawn): the child makes four
+/// ADR 0013 section 3.2 (refused before `R` is drawn): the child makes five
 /// calls of a wrong shape under a planted all-zero `R`, which would abort it at
 /// the draw, and ends normally with no line on its error stream.
 #[test]

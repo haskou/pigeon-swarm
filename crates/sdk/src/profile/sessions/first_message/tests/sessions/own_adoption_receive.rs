@@ -37,7 +37,7 @@ async fn a_refused_sibling_message_opens_after_the_learning_fetch_the_receiver_m
         .unwrap();
 
     assert!(matches!(
-        open(&trio.one, &first).unwrap(),
+        *open(&trio.one, &first).unwrap(),
         Received::Control
     ));
     assert!(trio.one.profile.lists_fetched.served());
@@ -113,16 +113,21 @@ async fn a_device_whose_own_key_is_revoked_keeps_the_binding_refusal() {
 #[tokio::test]
 async fn the_try_of_the_receive_fetch_is_once_per_open() {
     let mut trio = trio().await;
-    assert!(trio.one.profile.try_first_own_list_fetch());
+    assert!(trio.one.profile.own_list_fetch_is_left());
     assert!(
-        !trio.one.profile.try_first_own_list_fetch(),
-        "marked, whatever came of it"
+        trio.one.profile.own_list_fetch_is_left(),
+        "a fetch that was cut leaves it"
+    );
+    trio.one.profile.own_list_fetch_ended();
+    assert!(
+        !trio.one.profile.own_list_fetch_is_left(),
+        "spent, whatever came of it"
     );
 
     trio.one.restart();
 
     assert!(
-        trio.one.profile.try_first_own_list_fetch(),
+        trio.one.profile.own_list_fetch_is_left(),
         "a new open asks again"
     );
 }

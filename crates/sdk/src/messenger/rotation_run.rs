@@ -4,41 +4,37 @@
 //!
 //! One run is for one network, the one whose nodes the caller passes. It takes the rounds of that
 //! network that are due (`Profile::due_rotation_rounds`, row W3) in stored order; a round of
-//! another network stays untouched, so no node learns a mailbox or a grantee of another network.
-//! Per round:
-//! 1. the new write key (W5): version + 1 and the link of the round, in one transaction;
+//! another network stays untouched, so no node learns a mailbox of another network. Per round:
+//! 1. the new write key (W5): version + 1, the link of the round and who is still to be told, in
+//!    one transaction;
 //! 2. the registration (W5) on a class U connection of its own to `roles.own()`;
-//! 3. the grant-only messages (W8, W10) on a class N connection to `roles.named()`, never the class
-//!    U one;
-//! 4. the queue ([`GrantQueue`]), all or none; 5. the siblings (W9); 6. the completion. A removed
-//!    device runs nothing (W11, D16): the run refuses before any node is asked, and every send
-//!    takes its own permit. No log line or error carries an account, a device, a grant or a blob.
-//!    Further reasoning: ADR 0021 section 2.15.
-
-use std::sync::Arc;
+//! 3. the completion (W8): the old write key is dead at that node, whoever has been told.
+//!
+//! A round that no node accepted waits in `RotationPacing` and is tried again while the messenger
+//! lives. After the rounds comes the fan-out, which tells the contacts and the other devices of
+//! every change ([`Messenger::fan_out_grants`]), once its own wait is over. A removed device runs
+//! nothing (W11, D16): the run refuses before any node is asked, and every send takes its own
+//! permit. No log line or error carries an account, a device, a grant or a blob. Further reasoning:
+//! ADR 0021 section 2.15.
 
 use pigeon_core::rotation::rounds::DueRound;
-use pigeon_store::{
-    error::{MailboxError, StoreError},
-    own_mailboxes::OwnMailbox,
-};
+use pigeon_store::own_mailboxes::OwnMailbox;
 
 use super::Messenger;
 use crate::{
-    error::{SdkError, StoreCause},
+    error::SdkError,
+    grant_node::node_of_address,
     identifiers::NetworkId,
-    mailbox_vault::{MailboxVault as _, OwnMailboxGrant as _},
+    mailbox_vault::{MailboxVault as _, is_registered_at},
     node_roles::NodeRoles,
     port::{DirectoryConnector, NodeConnector},
-    registration::{PendingRotation, RegisterKind, RotationRegisterOutcome},
+    profile::UseOfNetwork,
+    registration::{PendingRotation, RegisterKind, RotationRegisterOutcome, RotationRetryCause},
 };
 
 mod driver;
-mod grant_queue;
-mod grant_seal;
 
 pub use self::driver::ROTATION_TICK;
-pub use self::grant_queue::{GrantQueue, RotationGrantDelivery, RotationGrantMessage};
 
 /// Where a round stopped before it completed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,9 +45,6 @@ pub use self::grant_queue::{GrantQueue, RotationGrantDelivery, RotationGrantMess
 pub enum PendingStep {
     /// No node accepted version + 1.
     Registration,
-    /// A node accepted version + 1, but the grant-only messages are not all
-    /// sealed and queued.
-    GrantMessages,
 }
 
 /// How one round of one mailbox ended.
@@ -61,10 +54,12 @@ pub enum PendingStep {
     reason = "how a round ended: completed or still due, which a caller must each handle"
 )]
 pub enum RoundOutcome {
-    /// A node accepted version + 1, the messages are queued and the keys of the
-    /// round are rotated for.
+    /// A node accepted version + 1 and the keys of the round are rotated for. The
+    /// contacts and the other devices are told afterwards
+    /// ([`Messenger::fan_out_grants`]).
     Completed,
-    /// The round stays due: the next run takes it up where it stopped.
+    /// The round stays due: a run takes it up where it stopped, once its wait is
+    /// over ([`Messenger::rotation_status`]).
     Pending(PendingStep),
 }
 
@@ -73,7 +68,6 @@ pub enum RoundOutcome {
 pub struct RoundReport {
     network: NetworkId,
     outcome: RoundOutcome,
-    unreadable_contacts: usize,
 }
 
 impl RoundReport {
@@ -87,16 +81,6 @@ impl RoundReport {
     #[must_use]
     pub const fn outcome(&self) -> RoundOutcome {
         self.outcome
-    }
-
-    /// How many accepted correspondents got no grant-only message in this
-    /// round because a record the profile keeps of them (the contact or the
-    /// correspondent record) could not be read: each is passed over and
-    /// counted, and never holds the round. 0 for a round that ended before its
-    /// messages were sealed.
-    #[must_use]
-    pub const fn unreadable_contacts(&self) -> usize {
-        self.unreadable_contacts
     }
 }
 
@@ -117,17 +101,19 @@ impl RotationRunReport {
 /// The outcome of a round that waits for its registration.
 const REGISTRATION_PENDING: RoundOutcome = RoundOutcome::Pending(PendingStep::Registration);
 
-/// The outcome of a round that waits for its grant-only messages.
-const MESSAGES_PENDING: RoundOutcome = RoundOutcome::Pending(PendingStep::GrantMessages);
-
 impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// Runs the rotation rounds of the mailbox in `network` that are due now,
     /// over `roles`, which must be nodes of `network` (see the module
-    /// documentation). The rounds of other networks are left due.
+    /// documentation), then tells the contacts and the other devices that still
+    /// have to be told of the grant ([`Messenger::fan_out_grants`]). The rounds
+    /// of other networks are left due. A round that failed is passed over with no
+    /// request until its wait is over: 60 s, then twice the wait each time, up to
+    /// 16 min. The messages have a wait of their own on the same schedule.
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] for a removed device, before any node is
-    /// asked; [`SdkError::Crypto`] for a clock before 1970; [`SdkError::Store`]
+    /// asked; [`SdkError::NetworkNotInUse`] when the use of `network` on this device ended
+    /// during the run; [`SdkError::Crypto`] for a clock before 1970; [`SdkError::Store`]
     /// when the profile cannot read or write its records;
     /// [`SdkError::OwnRecordInvalid`] for a stored schedule that does not
     /// decode or disagrees with the mailbox. What a node does is in the report,
@@ -136,174 +122,151 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         &self,
         network: &NetworkId,
         roles: &NodeRoles,
-        queue: &impl GrantQueue,
+    ) -> Result<RotationRunReport, SdkError> {
+        let mut run = self.run_rounds_of(network, roles).await;
+        // What the messages leave is no failure of the rounds. Boxed, as at the open of the inbox.
+        if !run.as_ref().is_err_and(SdkError::ends_the_work)
+            && let Err(ended) = Box::pin(self.fan_out_when_due(network, roles)).await
+            && ended.ends_the_work()
+        {
+            run = Err(ended);
+        }
+        if matches!(run, Err(SdkError::OwnDeviceRemoved)) {
+            self.rotation.end_every_wait();
+        }
+        if matches!(run, Err(SdkError::NetworkNotInUse)) {
+            self.rotation.forget_network(network.as_proto());
+        }
+        run
+    }
+
+    /// [`Messenger::run_due_rotations`] before a removal ends the waits.
+    async fn run_rounds_of(
+        &self,
+        network: &NetworkId,
+        roles: &NodeRoles,
     ) -> Result<RotationRunReport, SdkError> {
         let _ = self.profile.refuse_when_removed()?;
+        let mut due = self.profile.due_rotation_rounds()?;
+        due.retain(|round| round.network() == network.as_proto());
+        if due.is_empty() {
+            // Another handle of the profile completed what waited here.
+            self.rotation.retry().end_wait(network.as_proto());
+            return Ok(RotationRunReport::default());
+        }
+        let used = self.profile.use_of(network)?;
         let mut rounds: Vec<RoundReport> = Vec::new();
-        for round in self.profile.due_rotation_rounds()? {
-            if round.network() != network.as_proto() {
-                continue;
-            }
+        for round in due {
             // The rounds of the mailbox run in stored order, each to its own
             // version: one that waits for its registration holds the later ones.
             let held = rounds
                 .iter()
                 .any(|earlier| earlier.outcome == REGISTRATION_PENDING);
-            let report = if held {
-                RoundReport::before_the_messages(network, REGISTRATION_PENDING)
-            } else if let Some(step) = self.rotation.parked(&round) {
-                // Pending until the next open (row W8): no request, not on
-                // every tick (`RotationPacing`).
-                RoundReport::before_the_messages(network, RoundOutcome::Pending(step))
+            let outcome = if held {
+                REGISTRATION_PENDING
             } else {
-                self.run_round(roles, queue, round).await?
+                self.run_round(roles, round, &used).await?
             };
-            rounds.push(report);
+            rounds.push(RoundReport {
+                network: network.clone(),
+                outcome,
+            });
         }
         Ok(RotationRunReport { rounds })
     }
 
-    /// The rotations of this device that wait for a node to accept their new
-    /// write key after a `QUOTA_EXCEEDED` or no answer, ascending by network:
-    /// what a UI shows ("your devices are being updated, retrying"). Each one
-    /// is sent again on the schedule of 60 s, doubling to 16 min, and leaves the
-    /// list when a node accepts it. It names no key and no mailbox.
+    /// The rotations of this device that wait for their next attempt, ascending
+    /// by network: what a UI shows. One entry for each mailbox whose new write
+    /// key no node accepted yet, then one for each network in which a contact or
+    /// another device that is still to be told of the grant had no turn yet: from
+    /// the first run that left somebody without one until everybody had one. Each
+    /// is tried again after 60 s, the wait doubling to 16 min. It names no key, no
+    /// mailbox and no contact.
     #[must_use]
     pub fn rotation_status(&self) -> Vec<PendingRotation> {
-        self.rotation.retry().status()
+        self.rotation.status()
     }
 
-    /// Steps 1 to 6 of the module documentation for one round.
+    /// Steps 1 to 3 of the module documentation for one round.
     async fn run_round(
         &self,
         roles: &NodeRoles,
-        queue: &impl GrantQueue,
         round: DueRound,
-    ) -> Result<RoundReport, SdkError> {
-        let network = NetworkId::from_proto(round.network().clone());
+        used: &UseOfNetwork,
+    ) -> Result<RoundOutcome, SdkError> {
+        // The grants of the new version name the node it is registered at: a node
+        // address that cannot be named stops the round before it moves anything.
+        node_of_address(roles.own())?;
         let Some(mailbox) = self.profile.round_mailbox(&round, self.clock.as_ref())? else {
-            return Ok(RoundReport::before_the_messages(
-                &network,
-                REGISTRATION_PENDING,
-            ));
+            return Ok(REGISTRATION_PENDING);
         };
-        let Some(mailbox) = self.register(roles.own(), mailbox, &round).await? else {
-            return Ok(RoundReport::before_the_messages(
-                &network,
-                REGISTRATION_PENDING,
-            ));
-        };
-        let Some(sealed) = self.seal_grants(roles.named(), network.as_proto()).await? else {
-            return Ok(self.awaiting_the_messages(&round, 0));
-        };
-        let report = |outcome| RoundReport {
-            network: network.clone(),
-            outcome,
-            unreadable_contacts: sealed.unreadable_contacts,
-        };
-        match queue.queue(&sealed.messages).await {
-            Ok(()) => {}
-            Err(SdkError::OwnDeviceRemoved) => return Err(SdkError::OwnDeviceRemoved),
-            Err(_) => return Ok(self.awaiting_the_messages(&round, sealed.unreadable_contacts)),
+        if self.register(roles.own(), mailbox, used).await?.is_none() {
+            return Ok(REGISTRATION_PENDING);
         }
-        let grant = mailbox.write_grant();
-        // Row W9: the siblings get what reaches them in this run, and the round
-        // completes after this step whatever it reached, so a sibling missed
-        // here gets nothing more from this round. Only the fallback of spec
-        // section 4.5.7 would recover it, and that fallback is not built: it
-        // comes with own-device sync (row G14). Only a removal the step learned
-        // stops the run (rows W11 and D16).
-        let siblings = self
-            .profile
-            .send_sibling_grants(
-                &self.account,
-                &self.connector,
-                &[roles.named()],
-                &grant,
-                Arc::clone(&self.clock),
-            )
-            .await;
-        if matches!(siblings, Err(SdkError::OwnDeviceRemoved)) {
-            return Err(SdkError::OwnDeviceRemoved);
-        }
+        // This run reads the mailbox at the node that now holds the new version, and every grant
+        // of it names that node (ADR 0021 section 2.16.1, item 2).
+        self.profile.note_reading_node(round.network(), roles.own());
         self.profile.complete_rotation_round(round)?;
-        Ok(report(RoundOutcome::Completed))
+        Ok(RoundOutcome::Completed)
     }
 
-    /// Step 2: the registration of the newest version of `mailbox` on a class U
-    /// connection of its own to `address`, a `Replace` at a node that holds the
-    /// mailbox (rows W5 to W7). The mailbox as the node holds it, or `None`
-    /// when no node accepted it in this run. A `Register` that got
-    /// `QUOTA_EXCEEDED` or no answer, and the wait that follows it, leave the
-    /// round on the schedule of the retry: no connection is opened while it
-    /// waits. Any other end parks the round until the next open.
+    /// Step 2: the registration of the newest version of `mailbox` on a class U connection of its
+    /// own to `address`, a `Replace` at a node that holds the mailbox (rows W5 to W7). The mailbox
+    /// as the node holds it, or `None` when it waits for its next attempt. No connection is opened
+    /// while it waits, nor for a version the node already accepted at `address`. Another address of
+    /// that node is dialled first: no grant names an address that proved nothing yet.
+    ///
+    /// # Errors
+    /// A failure of this device, after which the mailbox waits as after any other;
+    /// [`SdkError::OwnDeviceRemoved`]; [`SdkError::NetworkNotInUse`] when the use of the network
+    /// ended meanwhile.
     async fn register(
         &self,
         address: &str,
         mailbox: OwnMailbox,
-        round: &DueRound,
+        used: &UseOfNetwork,
     ) -> Result<Option<OwnMailbox>, SdkError> {
-        let network = mailbox.network();
         let retry = self.rotation.retry();
-        if retry.is_waiting(network, self.clock.as_ref()) {
+        let clock = self.clock.as_ref();
+        let accepted = is_registered_at(self.profile, &mailbox, address);
+        if matches!(accepted, Ok(true)) {
+            retry.end_wait(mailbox.network());
+            return Ok(Some(mailbox));
+        }
+        let network = mailbox.network();
+        if retry.is_waiting(network, clock) {
             return Ok(None);
         }
-        let Ok(mut node) = self.connector.connect_own(address).await else {
-            self.rotation.park(round, PendingStep::Registration);
+        if let Err(error) = accepted {
+            retry.failed_with_no_send(network, RotationRetryCause::LocalFailure, clock);
+            return Err(error);
+        }
+        let connected = self.connector.connect_own(used.network(), address).await;
+        self.profile.check_use(used)?;
+        let Ok(mut node) = connected else {
+            retry.failed_with_no_send(network, RotationRetryCause::NoAnswer, clock);
             return Ok(None);
         };
         let registered = retry
             .register(
                 &mut node,
                 address,
-                self.profile,
-                self.clock.as_ref(),
+                &self.profile.mailboxes_in(used),
+                clock,
                 network,
                 RegisterKind::Replace,
             )
-            .await;
-        match registered {
-            Ok(RotationRegisterOutcome::Registered(mailbox)) => Ok(Some(mailbox)),
-            Ok(RotationRegisterOutcome::Retrying | RotationRegisterOutcome::Waiting) => Ok(None),
-            Err(
-                SdkError::Transport(_)
-                | SdkError::RegistrationRefused
-                | SdkError::Store(StoreCause(StoreError::Mailbox(MailboxError::OwnMailboxChanged))),
-            ) => {
-                self.rotation.park(round, PendingStep::Registration);
-                Ok(None)
+            .await?;
+        Ok(match registered {
+            RotationRegisterOutcome::Registered(mailbox) => Some(mailbox),
+            RotationRegisterOutcome::Retrying | RotationRegisterOutcome::Waiting => {
+                // A mailbox out of use has no next attempt.
+                self.profile.check_use(used)?;
+                None
             }
-            Err(other) => Err(other),
-        }
-    }
-
-    /// The report of a round whose grant-only messages are not all sealed and
-    /// queued: the round is passed over until the next open (row W8).
-    fn awaiting_the_messages(&self, round: &DueRound, unreadable_contacts: usize) -> RoundReport {
-        self.rotation.park(round, PendingStep::GrantMessages);
-        RoundReport {
-            network: NetworkId::from_proto(round.network().clone()),
-            outcome: MESSAGES_PENDING,
-            unreadable_contacts,
-        }
-    }
-}
-
-impl RoundReport {
-    /// The report of a round of the mailbox in `network` that ended with
-    /// `outcome` before its messages were sealed.
-    fn before_the_messages(network: &NetworkId, outcome: RoundOutcome) -> Self {
-        Self {
-            network: network.clone(),
-            outcome,
-            unreadable_contacts: 0,
-        }
+        })
     }
 }
 
 #[cfg(test)]
-#[expect(
-    refining_impl_trait_internal,
-    reason = "the queue double of the tests returns a `Send` future, which a product queue cannot: it delivers through the profile, which is not `Sync`"
-)]
-mod tests;
+pub(super) mod tests;

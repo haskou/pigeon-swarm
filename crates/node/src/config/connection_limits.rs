@@ -14,7 +14,7 @@ use crate::{
 
 /// Valid `--handshake-timeout-secs`. The ceiling, 10 s, is the hold of a TCP
 /// handshake slot before the setting existed: no value may widen it. The floor,
-/// 2 s, is the listener side of a handshake (multistream-select, Noise XX and the
+/// 2 s, is the listener side of a handshake (multistream-select, TLS 1.3 and the
 /// `yamux` select, about three round trips) over a satellite link of about
 /// 0.5 s per round trip (ADR 0021 section 2.0).
 pub const HANDSHAKE_TIMEOUT_SECS_RANGE: RangeInclusive<u32> = 2..=10;
@@ -227,12 +227,20 @@ impl Config {
         }
     }
 
-    /// The limits of the connection gate.
+    /// The limits of the connection gate of the public instance: the limits of
+    /// the node within what the private networks leave of the total.
     ///
     /// # Errors
     /// [`PrefixLengthError`] when a prefix length is out of range;
     /// [`Config::validate`] refuses such a configuration before this is called.
     pub fn gate_limits(&self) -> Result<GateLimits, PrefixLengthError> {
+        Ok(self
+            .node_gate_limits()?
+            .within(self.public_incoming_connections()))
+    }
+
+    /// The limits as the flags give them, for the whole node.
+    pub(super) fn node_gate_limits(&self) -> Result<GateLimits, PrefixLengthError> {
         Ok(GateLimits {
             max_pending_incoming: self.max_pending_incoming,
             max_established_incoming: self.max_incoming_connections,

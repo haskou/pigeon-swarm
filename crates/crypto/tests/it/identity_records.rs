@@ -1102,7 +1102,7 @@ fn dual_signed<F: IdentityRecordFields>(
         alice.identity(),
         alice.identity_pq(),
         F::DOMAIN,
-        &message[F::DOMAIN.len()..],
+        &message[F::DOMAIN.as_bytes().len()..],
     )
     .expect("signs");
     let signature =

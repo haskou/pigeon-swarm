@@ -4,13 +4,13 @@
 # an existing account from its seed, driven through the real `pigeon-cli recover`
 # in a container against a real `pigeon-node` container.
 #
-# Sourced by run.sh of this directory and by e2e/harness/run.sh (after F01, with
+# Sourced by solo.sh of this directory and by e2e/harness/run.sh (after F01, with
 # f08_use_prefix); it needs `log`, `pass`, `fail`, `die`,
 # `ART`, `ROOT`, the functions of e2e/harness/canary.sh and of F01 (parse.sh,
 # flow.sh: the node, the images, the capture sidecar, `create-identity` driven
 # like a user, the `send` probe, the collection of the profile volume). F01's
 # functions name every container, volume and network after E2E_F01_PREFIX, which
-# run.sh sets to the F08a prefix (E2E_F08_PREFIX, default pigeon-f08), so the two
+# solo.sh sets to the F08a prefix (E2E_F08_PREFIX, default pigeon-f08), so the two
 # flows cannot collide. This file holds what F08a adds; the checks are in
 # assertions.sh and the canary scan in scan.sh.
 #

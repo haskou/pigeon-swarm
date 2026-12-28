@@ -8,18 +8,19 @@
 use std::path::Path;
 
 use pigeon_core::{error::CoreError, record::LayoutError};
-use pigeon_crypto::error::{CryptoError, LocalProtectionError, PasswordError, SeedError};
+use pigeon_crypto::error::{CryptoError, LocalProtectionError, SeedError};
 use pigeon_key_protection::{
     error::KeyProtectionError,
     held_lock::{FileLock, HeldLock},
 };
-use pigeon_platform::target_gate::TargetRefused;
+use pigeon_platform::{SelfTestFailed, target_gate::TargetRefused};
 use pigeon_store::error::StoreError;
 
 use super::key_protection::SetUpRefusal;
-use crate::error::{
-    CoreCause, CryptoCause, PasswordCause, ProtectionCause, SeedCause, StoreCause, from_lower,
-};
+use crate::error::{CoreCause, CryptoCause, ProtectionCause, SeedCause, StoreCause, from_lower};
+
+mod password_refusal;
+pub use password_refusal::{PasswordRefusal, PasswordRefusalKind};
 
 /// Why a profile could not be opened or created. No variant carries the
 /// password, the seed or a key.
@@ -29,10 +30,13 @@ pub enum ProfileError {
     /// The password bytes are not UTF-8 text.
     #[error("the password is not valid UTF-8 text")]
     PasswordEncoding,
-    /// The password cannot be used (empty, too long, or, for a new profile, a
-    /// code point that is not assigned).
+    /// The password cannot be used: empty or too long, or, for a new
+    /// password, shorter than the floor or holding a code point it cannot
+    /// hold. For that code point,
+    /// [`refused_character_position`](Self::refused_character_position) says
+    /// where it is; the text never does.
     #[error(transparent)]
-    Password(PasswordCause),
+    Password(PasswordRefusal),
     /// The seed is not canonical.
     #[error(transparent)]
     Seed(SeedCause),
@@ -60,9 +64,10 @@ pub enum ProfileError {
     IncompleteCreation,
     /// The profile is the one a recovery from the seed made, kept after a
     /// `DeviceList` of its own may have reached a node, with no verified served
-    /// list showing the device yet (ADR 0025 section 2.8.4, point 1). Not a
-    /// usable identity: no send, receive, linking or revocation. Finish or give
-    /// up the recovery.
+    /// list showing the device yet (ADR 0025 section 2.8.4, point 1), or the one
+    /// of a recovery that ended before it kept a `DeviceList`: no node lists the
+    /// device, and finishing removes the profile. Not a usable identity: no
+    /// send, receive, linking or revocation. Finish or give up the recovery.
     #[error("the recovery of this profile is not finished; its device list is unconfirmed")]
     ListingUnconfirmed,
     /// A node answered `STALE` to a resent bundle or batch and no signature of
@@ -89,6 +94,12 @@ pub enum ProfileError {
     /// and open again. The error carries no path.
     #[error("the profile is already open in another handle or process")]
     AlreadyOpen,
+    /// An earlier change of the password panicked while it held the lock of the profile, so
+    /// nothing is written or removed under that lock any more. Close the profile and open it
+    /// again. That change may have written the new key file: try the new password first, then the
+    /// old one.
+    #[error("an earlier change of the password did not end; close the profile and open it again")]
+    LockPoisoned,
     /// This build runs on a native target the platform does not admit
     /// (`pigeon_platform::target_gate`): no key file, lock or database was
     /// created or read. Prints the one line of [`TargetRefused`], no path.
@@ -115,16 +126,30 @@ pub enum ProfileError {
     /// and never its bytes.
     #[error("{0} is malformed")]
     StoredRecordMalformed(StoredRecord),
-    /// A record that every profile holds from its creation is missing: the
-    /// account binding with the sealed seed, or the device id. The profile is
-    /// damaged, never repaired by an open: nothing was written. The error names
-    /// no record, path or key.
+    /// A record that the profile must hold is missing: the account binding with
+    /// the sealed seed or the device id, which every profile holds from its
+    /// creation, or the signed counter of a profile that published. The profile
+    /// is damaged: an open repairs and writes nothing, and nothing new is
+    /// signed. The error names no record, path or key.
     #[error("the profile is damaged: a record every profile holds is missing")]
     RecordMissing,
+    /// The removal of a never-signed profile was asked for a profile whose state is another one:
+    /// its first records were signed, or a recovery or a linking made it. An account may exist,
+    /// so nothing was removed (ADR 0014 section 2.9.1).
+    #[error("nothing was removed: this profile does not read as one that never signed its account")]
+    NotNeverSigned,
+    /// The removal of a never-signed profile was asked for a profile that is not exactly what
+    /// the creation of an account writes: another record is there, one is missing, or the device
+    /// is not the first one. Nothing was removed (ADR 0014 section 2.9.1). It names no record.
+    #[error("nothing was removed: this profile is not exactly what a creation writes")]
+    NotOnlyACreation,
+    /// The cryptographic self-test of the process gave a wrong answer (ADR 0001
+    /// section 2.15). No key file and no database was read or written.
+    #[error(transparent)]
+    SelfTestFailed(#[from] SelfTestFailed),
 }
 
 from_lower!(ProfileError {
-    PasswordError => Password(PasswordCause),
     SeedError => Seed(SeedCause),
     LocalProtectionError => Protection(ProtectionCause),
     CryptoError => Crypto(CryptoCause),

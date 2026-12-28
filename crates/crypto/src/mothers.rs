@@ -26,7 +26,7 @@ use crate::identity_records::profile::ProfileContent;
 use crate::identity_records::{AccountKeys, RecordSigner};
 use crate::seed::Seed;
 use pigeon_proto::{
-    directory::DeviceBundle,
+    directory::{DEVICE_BUNDLE_DOMAIN, DeviceBundle},
     identity_records::{
         ACCOUNT_ID_BYTES, DeviceList, IdentityDoc, NetworkId, Profile, RecordSignature, Signed,
     },
@@ -203,7 +203,11 @@ pub fn device_auth_public_key() -> DeviceAuthPublicKey {
 #[must_use]
 #[inline(never)]
 pub fn re_signed_device_bundle(mut bundle: DeviceBundle, key: &DeviceAuthKey) -> DeviceBundle {
-    bundle.signature = *built(key.sign(&bundle.signed_message()), "bundle signature").as_bytes();
+    bundle.signature = *built(
+        key.sign(DEVICE_BUNDLE_DOMAIN, &bundle.signed_fields()),
+        "bundle signature",
+    )
+    .as_bytes();
     bundle
 }
 
@@ -794,12 +798,16 @@ mod tests {
 
         let signature = DeviceAuthSignature::from_bytes(&signed.signature).expect("signature");
         assert_eq!(
-            public.verify(&signed.signed_message(), &signature),
+            public.verify(DEVICE_BUNDLE_DOMAIN, &signed.signed_fields(), &signature),
             Ok(()),
             "the signature covers the bundle as it stands"
         );
         assert_eq!(
-            device_auth_public_key().verify(&signed.signed_message(), &signature),
+            device_auth_public_key().verify(
+                DEVICE_BUNDLE_DOMAIN,
+                &signed.signed_fields(),
+                &signature
+            ),
             Err(crate::error::CryptoError::InvalidSignature),
             "no other key verifies it"
         );

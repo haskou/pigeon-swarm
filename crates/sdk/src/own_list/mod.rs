@@ -15,7 +15,8 @@
 //!
 //! The operations ([`OwnListOperation`]) are a closed set that carries the witness of its own gate
 //! by type. [`publish_noting_the_keep`] adds whether a keep returned `Ok` (spec section 3.2, "A
-//! revocation that no node confirmed"). Further reasoning: ADR 0025 section 2.15.
+//! revocation that no node confirmed"). [`send_kept_list`] sends the kept bytes again in another
+//! network and signs nothing. Further reasoning: ADR 0025 section 2.15.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 mod endings;
@@ -25,6 +26,7 @@ mod fetch;
 mod operation;
 mod plan;
 mod proof;
+mod send_kept;
 mod sent;
 
 pub(crate) use endings::served_shows_revoked;
@@ -34,6 +36,7 @@ pub(crate) use fetch::fetch_served;
 pub(crate) use operation::{
     LinkingWindow, OwnListOperation, OwnListOutcome, OwnListSubject, RevocationWitness,
 };
+pub(crate) use send_kept::{publish_kept_list, send_kept_list};
 
 #[cfg(test)]
 mod tests;

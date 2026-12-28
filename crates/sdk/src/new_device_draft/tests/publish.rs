@@ -49,7 +49,7 @@ async fn the_private_prekeys_the_profile_kept_open_a_first_message_to_the_publis
 
     let first = sealed_for(&scene, b"hello new device").await;
     let mut inbox = scene.profile.inbox(Arc::new(SystemClock));
-    let opened = inbox.open(&scene.new_device_account(), &first).unwrap();
+    let opened = inbox.read(&scene.new_device_account(), &first).unwrap();
 
     assert_eq!(opened.as_slice(), b"hello new device");
 }

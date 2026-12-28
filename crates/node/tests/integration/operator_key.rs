@@ -351,25 +351,31 @@ fn no_flag_or_pigeon_variable_takes_key_bytes() {
             .map(|(name, _)| name.as_str())
             .collect()
     };
-    // Free text could carry a key: only these five take it, and none is one.
-    // `--served-network` is the public id of a network, `--reserved-handle-name`
-    // a username; the three paths name a directory, the operator key file and
-    // the file that `invitation create` makes. `--invitation-file` names a file
-    // by its own parser and has its own refusal of an invitation as a value.
+    // Free text could carry a key: only these take it, and none is one.
+    // `--reserved-handle-name` is a username; the four of the private networks name
+    // a network by its public id, with an address or a number, and no refusal of
+    // theirs repeats the value; the four paths name a directory, the operator key
+    // file, the file that `invitation create` makes and the public records that
+    // `network-member add` reads. `--invitation-file` names a
+    // file by its own parser and has its own refusal of an invitation as a value.
     assert_eq!(
         names(&|setting| setting.text),
         [
             "--data-dir",
             "--operator-key-file",
             "--out",
+            "--private-listen",
+            "--private-max-mailboxes",
+            "--private-network",
+            "--private-peer",
             "--reserved-handle-name",
-            "--served-network"
+            "file"
         ],
         "every setting: {settings:#?}"
     );
     assert_eq!(
         names(&|setting| setting.path),
-        ["--data-dir", "--operator-key-file", "--out"]
+        ["--data-dir", "--operator-key-file", "--out", "file"]
     );
     assert_eq!(settings[FLAG].variable.as_deref(), Some(VARIABLE));
     for (name, setting) in &settings {

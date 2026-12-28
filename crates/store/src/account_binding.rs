@@ -28,32 +28,21 @@ const RECORD_NAME: &str = "account.id.v1";
 /// The name of the sealed seed record.
 const SEALED_SEED_RECORD_NAME: &str = "seed.sealed.v1";
 
-/// Binds the profile in `database` to `account_id` the first time, and checks
-/// it against the stored binding every time after.
-///
-/// The error carries neither id: the caller knows which seed it passed.
-///
-/// # Errors
-///
-/// [`IdentityError::AccountMismatch`] when the profile is bound to another
-/// account, [`IdentityError::AccountRecordMalformed`] when the stored record is
-/// not 32 bytes (nothing is rewritten over it), [`StoreError::BackendFault`].
-pub fn bind_or_check(database: &Database, account_id: &AccountId) -> Result<(), StoreError> {
-    bind_or_check_on(database, account_id)
-}
-
-/// Binds the profile in `database` to `account_id` as [`bind_or_check`] does,
-/// and stores `sealed_seed` when the profile holds none yet, in **one**
-/// transaction: both records are stored, or neither is.
+/// Binds the profile in `database` to `account_id` the first time and checks it
+/// against the stored binding every time after, and stores `sealed_seed` when
+/// the profile holds none yet, in **one** transaction: both records are stored,
+/// or neither is.
 ///
 /// The caller seals the seed of `account_id` (`SealedSeed::seal` derives the
 /// id from the seed itself). A profile that already holds a sealed seed keeps
-/// it: the record is never replaced, so a second seal cannot swap it.
+/// it: the record is never replaced, so a second seal cannot swap it. The error
+/// carries neither id: the caller knows which seed it passed.
 ///
 /// # Errors
 ///
 /// [`IdentityError::AccountMismatch`] when the profile is bound to another
-/// account (nothing is stored), [`IdentityError::AccountRecordMalformed`],
+/// account (nothing is stored), [`IdentityError::AccountRecordMalformed`] when
+/// the stored binding is not 32 bytes (nothing is rewritten over it),
 /// [`StoreError::BackendFault`].
 pub fn bind_with_sealed_seed(
     database: &Database,
@@ -61,7 +50,7 @@ pub fn bind_with_sealed_seed(
     sealed_seed: &SealedSeed,
 ) -> Result<(), StoreError> {
     database.transaction(|transaction| {
-        bind_or_check_on(transaction, account_id)?;
+        bind_or_check(transaction, account_id)?;
         transaction.put_if_absent(SEALED_SEED_RECORD_NAME, &sealed_seed.to_bytes())?;
         Ok(())
     })
@@ -148,9 +137,9 @@ pub fn sealed_seed(database: &Database) -> Result<Option<SealedSeed>, StoreError
         .transpose()
 }
 
-/// [`bind_or_check`] through `records`: the database itself, or the handle of
-/// an open transaction.
-fn bind_or_check_on(records: &impl RawRecords, account_id: &AccountId) -> Result<(), StoreError> {
+/// Binds `account_id` through `records`, the handle of an open transaction, when
+/// nothing is bound yet, and checks it against the stored binding.
+fn bind_or_check(records: &impl RawRecords, account_id: &AccountId) -> Result<(), StoreError> {
     records.put_if_absent(RECORD_NAME, account_id.as_bytes())?;
     let stored = records
         .get(RECORD_NAME)?

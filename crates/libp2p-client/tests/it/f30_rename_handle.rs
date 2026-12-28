@@ -78,8 +78,16 @@ async fn a_rename_keeps_the_verified_state_and_withdraws_the_old_name() {
     );
     let first_version = entry_of(&bob, &address, OLD_NAME, &alice).await.version;
     // Bob verifies Alice; Carol stays a contact nobody verified.
-    let of_alice = bob.handle.add_contact(&alice.card).await.unwrap();
-    let of_bob = alice.handle.add_contact(&bob.card).await.unwrap();
+    let of_alice = bob
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &alice.card)
+        .await
+        .unwrap();
+    let of_bob = alice
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &bob.card)
+        .await
+        .unwrap();
     assert_eq!(
         of_alice.safety_number().digits(),
         of_bob.safety_number().digits()
@@ -89,7 +97,10 @@ async fn a_rename_keeps_the_verified_state_and_withdraws_the_old_name() {
         .verify_contact(&alice.id, TypedSafetyNumber::new(&digits).unwrap())
         .await
         .unwrap();
-    bob.handle.add_contact(&carol.card).await.unwrap();
+    bob.handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &carol.card)
+        .await
+        .unwrap();
     assert!(
         bob.handle
             .contact_trust(&alice.id)
@@ -211,7 +222,8 @@ async fn a_rename_to_a_full_name_key_is_refused_up_front_and_withdraws_nothing()
 
     // The page of the new name key says the node holds at most 2 accounts under it and it holds 2
     // besides Alice, so the runner stops before the first withdrawal (spec 3.6.5, ADR 0030).
-    let Err(HandleError::Username(UsernameError::NodeRefused { held, refused })) = refused else {
+    let Err(HandleError::Username(UsernameError::NodeRefused { held, refused, .. })) = refused
+    else {
         panic!("a rename to a full name key must be refused up front: {refused:?}");
     };
     assert_eq!(held, IndexKeys::NONE);

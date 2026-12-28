@@ -6,18 +6,17 @@
 //!
 //! The linking and intro confirms are node-bound: the node peer id has a
 //! one-byte length prefix, as in the other node-bound proofs, then the queue
-//! key, the nonce, a count (1 to 64) and the 32-byte names; the layouts are
-//! equal after the domain ([`LINKING_CONFIRM_DOMAIN`],
-//! [`INTRO_CONFIRM_DOMAIN`]), so the domain is the only separator. The mailbox
-//! confirm is self-certifying ([`MAILBOX_CONFIRM_DOMAIN`]): mailbox id, `u64`
+//! key, the nonce, a count (1 to 64) and the 32-byte names. One builder gives the
+//! fields of both ([`node_bound_confirm_fields`]), so the domain that the signer
+//! puts in front is the only separator. The mailbox
+//! confirm is self-certifying ([`mailbox_confirm_signed_fields`]): mailbox id, `u64`
 //! confirm time, a count (1 to 64) and the digests. One confirm has one
 //! encoding: fixed lengths, counts, and the strict order [`IntroBlobNames`] and
 //! [`MailboxBlobDigests`] hold by type. No cryptography here (ADR 0004).
 //! Offsets: ADR 0021 section 2.5.3, `mailbox_v1/confirm_statement.rs`.
 
 use super::{
-    INTRO_CONFIRM_DOMAIN, IntroBlobNames, IntroQueueKey, LINKING_CONFIRM_DOMAIN,
-    MAILBOX_CONFIRM_DOMAIN, MailboxBlobDigests,
+    IntroBlobNames, IntroQueueKey, MailboxBlobDigests,
     limits::{INTRO_BLOB_NAME_BYTES, MAILBOX_BLOB_DIGEST_BYTES},
 };
 use crate::{challenge::ChallengeNonce, limits::node_peer_id_length_prefix, mailbox_id::MailboxId};
@@ -31,73 +30,18 @@ pub enum ConfirmStatementError {
     NodePeerId,
 }
 
-/// The bytes the temporary device key signs to confirm `names` of `queue` at
-/// the node `node_peer_id`, under the challenge `nonce` (layout in the module
-/// documentation).
+/// The bytes a device key signs to confirm `names` of the intro queue `queue` at
+/// the node `node_peer_id`, under the challenge `nonce`, after the domain of the
+/// confirm: `INTRO_CONFIRM_DOMAIN` for the queue of a device (ADR 0021 §2.7) and
+/// `LINKING_CONFIRM_DOMAIN` for a temporary queue (ADR 0025 §2.8.3).
 ///
 /// `node_peer_id` must be the peer id the authenticated connection proved,
-/// never a value from a message.
+/// never a value from a message; the queue of a device is the key
+/// `pigeon-crypto` derives from the account and device of the request.
 ///
 /// # Errors
 /// [`ConfirmStatementError::NodePeerId`] for an empty or over-long peer id.
-pub fn linking_confirm_signed_bytes(
-    node_peer_id: &[u8],
-    queue: &IntroQueueKey,
-    nonce: &ChallengeNonce,
-    names: &IntroBlobNames,
-) -> Result<Vec<u8>, ConfirmStatementError> {
-    node_bound_confirm(LINKING_CONFIRM_DOMAIN, node_peer_id, queue, nonce, names)
-}
-
-/// The bytes the device authentication key signs to confirm `names` of its
-/// intro queue `queue` at the node `node_peer_id`, under the `INTRO_READ`
-/// challenge `nonce` (ADR 0021 §2.7; layout in the module documentation).
-///
-/// `node_peer_id` must be the peer id the authenticated connection proved,
-/// never a value from a message, and `queue` the key `pigeon-crypto` derives
-/// from the account and device of the request.
-///
-/// # Errors
-/// [`ConfirmStatementError::NodePeerId`] for an empty or over-long peer id.
-pub fn intro_confirm_signed_bytes(
-    node_peer_id: &[u8],
-    queue: &IntroQueueKey,
-    nonce: &ChallengeNonce,
-    names: &IntroBlobNames,
-) -> Result<Vec<u8>, ConfirmStatementError> {
-    node_bound_confirm(INTRO_CONFIRM_DOMAIN, node_peer_id, queue, nonce, names)
-}
-
-/// The bytes the mailbox key signs to confirm `digests` of the mailbox
-/// `mailbox_id` at the time `confirm_ts_ms` (ADR 0021 §2.8, §2.11; layout in
-/// the module documentation). Infallible: no field has a free length.
-#[must_use]
-pub fn mailbox_confirm_signed_bytes(
-    mailbox_id: &MailboxId,
-    confirm_ts_ms: u64,
-    digests: &MailboxBlobDigests,
-) -> Vec<u8> {
-    let mut message = Vec::with_capacity(
-        MAILBOX_CONFIRM_DOMAIN.len()
-            + mailbox_id.as_bytes().len()
-            + 8
-            + 1
-            + digests.len() * MAILBOX_BLOB_DIGEST_BYTES,
-    );
-    message.extend_from_slice(MAILBOX_CONFIRM_DOMAIN);
-    message.extend_from_slice(mailbox_id.as_bytes());
-    message.extend_from_slice(&confirm_ts_ms.to_be_bytes());
-    message.push(list_count(digests.len()));
-    for digest in digests.as_slice() {
-        message.extend_from_slice(digest.as_bytes());
-    }
-    message
-}
-
-/// The node-bound layout the linking confirm and the intro confirm share,
-/// under `domain`.
-fn node_bound_confirm(
-    domain: &[u8],
+pub fn node_bound_confirm_fields(
     node_peer_id: &[u8],
     queue: &IntroQueueKey,
     nonce: &ChallengeNonce,
@@ -105,25 +49,44 @@ fn node_bound_confirm(
 ) -> Result<Vec<u8>, ConfirmStatementError> {
     let peer_id_length =
         node_peer_id_length_prefix(node_peer_id).ok_or(ConfirmStatementError::NodePeerId)?;
-    let mut message = Vec::with_capacity(
-        domain.len()
-            + 1
-            + node_peer_id.len()
+    let mut fields = Vec::with_capacity(
+        1 + node_peer_id.len()
             + queue.as_bytes().len()
             + nonce.as_bytes().len()
             + 1
             + names.len() * INTRO_BLOB_NAME_BYTES,
     );
-    message.extend_from_slice(domain);
-    message.push(peer_id_length);
-    message.extend_from_slice(node_peer_id);
-    message.extend_from_slice(queue.as_bytes());
-    message.extend_from_slice(nonce.as_bytes());
-    message.push(list_count(names.len()));
+    fields.push(peer_id_length);
+    fields.extend_from_slice(node_peer_id);
+    fields.extend_from_slice(queue.as_bytes());
+    fields.extend_from_slice(nonce.as_bytes());
+    fields.push(list_count(names.len()));
     for name in names.as_slice() {
-        message.extend_from_slice(name.as_bytes());
+        fields.extend_from_slice(name.as_bytes());
     }
-    Ok(message)
+    Ok(fields)
+}
+
+/// The bytes the mailbox key signs to confirm `digests` of the mailbox
+/// `mailbox_id` at the time `confirm_ts_ms`, after `MAILBOX_CONFIRM_DOMAIN` (ADR
+/// 0021 §2.8, §2.11; layout in the module documentation). Infallible: no field
+/// has a free length.
+#[must_use]
+pub fn mailbox_confirm_signed_fields(
+    mailbox_id: &MailboxId,
+    confirm_ts_ms: u64,
+    digests: &MailboxBlobDigests,
+) -> Vec<u8> {
+    let mut fields = Vec::with_capacity(
+        mailbox_id.as_bytes().len() + 8 + 1 + digests.len() * MAILBOX_BLOB_DIGEST_BYTES,
+    );
+    fields.extend_from_slice(mailbox_id.as_bytes());
+    fields.extend_from_slice(&confirm_ts_ms.to_be_bytes());
+    fields.push(list_count(digests.len()));
+    for digest in digests.as_slice() {
+        fields.extend_from_slice(digest.as_bytes());
+    }
+    fields
 }
 
 /// The one-byte count of a confirm list. The list types hold 1 to

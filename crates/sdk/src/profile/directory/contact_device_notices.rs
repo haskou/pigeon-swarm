@@ -1,301 +1,254 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Doc-dense by design: public API of the notice records.
+//! The devices a contact removed and those it added, shown until the user says they were seen (ADR
+//! 0011 section 2.6, merge point 6.6; ADR 0028 section 2.9). The safety number stays and sending
+//! goes on, so this is the only signal of either. An added device is one that a verified list of
+//! the contact names and this device did not hold: the line does not say who added it.
 //!
-//! The notice of a removed contact device (ADR 0011 section 2.6, merge point
-//! 6.6): when a contact's revoked set gains a key, the profile keeps one
-//! notice, tells the front end after the commit and at every unlock until the
-//! user acknowledges it. The safety number stays and sending to the other
-//! devices goes on, so this notice is the only signal.
-//!
-//! Like the own-device notice (ADR 0027 section 2.5), the store keeps the
-//! notices, written in the transaction that stores the revocation, so a front
-//! end that never reads the stream loses nothing. One notice per key a store
-//! newly revokes for an already stored contact: none at first sight, none for a
-//! replay, never again after an acknowledge. The other keys are counted in
-//! [`ContactDevicesRemoved`].
+//! The store keeps the notices, written in the transaction that stores the list, so a front
+//! end that never listens loses nothing. A front end lists the lines of one contact, shows them
+//! and gives a line back once the user saw it. A line is taken by value and is not `Clone`: one
+//! list gives one acknowledgement, and a change that came after that list stays. Limit: a program
+//! that lists one contact twice and takes both lines back can end as many unseen changes as the
+//! second line counts without a name, so a program keeps one list of a contact and lists again
+//! after each acknowledgement. No call lists the lines of all contacts.
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use pigeon_crypto::account::AccountId;
 use pigeon_platform::clock::SystemClock;
 use pigeon_store::{
-    contact_device_notices::{
-        self, ContactDeviceNotice as StoreContactDeviceNotice,
-        ContactDevicesRemoved as StoreContactDevicesRemoved, ContactNotices,
-    },
-    contacts::{ContactRecord, RevokedKey},
-    database::{Database, Transaction},
+    contact_device_notices::{self, AddedDevices, RemovedDevices},
+    contacts::RevokedKey,
+    database::Transaction,
     error::StoreError,
 };
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::watch;
 
-use crate::error::SdkError;
-use crate::identifiers::AccountId as SdkAccountId;
-use crate::identifiers::{DeviceAuthPublicKey, DeviceId};
-use crate::profile::{Profile, wall_clock::seconds_or_zero};
+use crate::{
+    error::SdkError,
+    identifiers::AccountId as SdkAccountId,
+    profile::{Profile, directory::stored_contacts::ReadContact, wall_clock::seconds_or_zero},
+};
 
-/// One pending notice that names a removed device of a contact. Public data.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct ContactDeviceNotice(StoreContactDeviceNotice);
-
-impl ContactDeviceNotice {
-    /// The contact whose device was removed.
-    #[must_use]
-    pub fn account_id(&self) -> SdkAccountId {
-        SdkAccountId::from_crypto(*self.0.account_id())
-    }
-
-    /// The id the removed device had in the contact's list.
-    #[must_use]
-    pub const fn device_id(&self) -> DeviceId {
-        DeviceId::from_crypto(self.0.device_id())
-    }
-
-    /// The key of the removed device.
-    #[must_use]
-    pub const fn key(&self) -> DeviceAuthPublicKey {
-        DeviceAuthPublicKey::from_crypto(*self.0.key())
-    }
-
-    /// The local time the profile learned of the removal, in Unix seconds: for display only,
-    /// never used for a decision.
-    #[must_use]
-    pub const fn raised_at_unix_seconds(&self) -> u64 {
-        self.0.raised_at_unix_seconds()
-    }
-}
-
-/// The aggregate notice of a contact: how many of its devices were removed whose notice no longer
-/// names them (spec section 3.10.4 point 6.6). Public data; it names no device.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct ContactDevicesRemoved(StoreContactDevicesRemoved);
-
-impl ContactDevicesRemoved {
-    /// The contact whose devices were removed.
-    #[must_use]
-    pub fn account_id(&self) -> SdkAccountId {
-        SdkAccountId::from_crypto(*self.0.account_id())
-    }
-
-    /// How many removed devices the notice counts, at least 1, as it was read; it saturates at
-    /// `u32::MAX`.
-    #[must_use]
-    pub const fn count(&self) -> u32 {
-        self.0.count()
-    }
-
-    /// The local time of the last removal it counted, in Unix seconds: for display only, never
-    /// used for a decision.
-    #[must_use]
-    pub const fn raised_at_unix_seconds(&self) -> u64 {
-        self.0.raised_at_unix_seconds()
-    }
-}
-
-/// What the store raised, as the notices of this crate: the device notices and the aggregates.
-fn from_store(
-    notices: Vec<StoreContactDeviceNotice>,
-    removed: Vec<StoreContactDevicesRemoved>,
-) -> (Vec<ContactDeviceNotice>, Vec<ContactDevicesRemoved>) {
-    (
-        notices.into_iter().map(ContactDeviceNotice).collect(),
-        removed.into_iter().map(ContactDevicesRemoved).collect(),
-    )
-}
-
-/// What a front end hears about the devices of its contacts. Public data.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What happened to the devices a [`ContactDeviceChange`] counts. Public data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum ContactDeviceEvent {
-    /// One commit stored a revocation that removed devices from their
-    /// contacts' lists. Sent after the commit; a rolled-back commit sends
-    /// nothing.
-    ContactDeviceRemoved {
-        /// The notices the commit raised that name a device, in ascending
-        /// order of the contact and then of the key.
-        notices: Vec<ContactDeviceNotice>,
-        /// The aggregates the commit added to, as stored after it.
-        removed: Vec<ContactDevicesRemoved>,
-    },
-    /// Every notice still pending, reported when the profile is unlocked, before
-    /// the main view and before any network request. Sent only while a notice is
-    /// pending.
-    PendingContactDeviceNotices {
-        /// The pending notices that name a device.
-        notices: Vec<ContactDeviceNotice>,
-        /// The pending aggregates, at most one per contact.
-        removed: Vec<ContactDevicesRemoved>,
-    },
+pub enum ContactDeviceChangeKind {
+    /// The contact removed the devices from its list.
+    Removed,
+    /// A verified list of the contact names devices that this device did not know. It does not say
+    /// who added them.
+    Added,
 }
 
-/// The receiving end of the contact device events of one profile. One per
-/// profile: the profile hands it out once
-/// ([`Profile::contact_device_events`]).
-pub struct ContactDeviceEvents {
-    receiver: UnboundedReceiver<ContactDeviceEvent>,
+/// The devices one line counts, as the store listed them.
+enum Counted {
+    Removed(RemovedDevices),
+    Added(AddedDevices),
 }
 
-impl ContactDeviceEvents {
-    /// Waits for the next event; `None` when the profile that made the stream is
-    /// gone and every queued event was read.
-    pub async fn next(&mut self) -> Option<ContactDeviceEvent> {
-        self.receiver.recv().await
-    }
+/// One line about the devices of a contact that the user has not seen yet, of one kind. Made by
+/// [`Profile::contact_device_changes`] and
+/// [`Handle::contact_device_changes`](crate::Handle::contact_device_changes), and given back by
+/// value once the user saw it. It names no device and gives no key. Public data.
+pub struct ContactDeviceChange {
+    /// The open of the profile that made the line.
+    opened: u64,
+    counted: Counted,
+}
 
-    /// The next event if one is queued now.
+impl ContactDeviceChange {
+    /// What happened to the devices.
     #[must_use]
-    pub fn try_next(&mut self) -> Option<ContactDeviceEvent> {
-        self.receiver.try_recv().ok()
-    }
-}
-
-/// The sending end the profile keeps, and the receiving end until a front end
-/// takes it. The queue is unbounded: a commit sends one event of at most one
-/// notice per newly revoked key and one aggregate per contact, and a
-/// revocation that raised a notice is never raised again.
-pub(in crate::profile) struct ContactEventHub {
-    sender: UnboundedSender<ContactDeviceEvent>,
-    receiver: Mutex<Option<UnboundedReceiver<ContactDeviceEvent>>>,
-}
-
-impl ContactEventHub {
-    /// A hub whose queue starts with the pending notices of `database`, if any:
-    /// the report at every unlock. Read from the store only, so a notice raised
-    /// just before a crash or a lock is shown.
-    pub(in crate::profile) fn at_unlock(database: &Database) -> Result<Self, StoreError> {
-        let (sender, receiver) = unbounded_channel();
-        let hub = Self {
-            sender,
-            receiver: Mutex::new(Some(receiver)),
-        };
-        let pending = contact_device_notices::pending(database)?;
-        if !pending.is_empty() {
-            let (notices, removed) = pending.into_parts();
-            let (notices, removed) = from_store(notices, removed);
-            hub.send(ContactDeviceEvent::PendingContactDeviceNotices { notices, removed });
-        }
-        Ok(hub)
-    }
-
-    /// Queues the removal of `raised` (nothing when it is empty), after the
-    /// commit that stored it. A stream that was taken and dropped swallows it:
-    /// the notices stay in the store and are reported at the next unlock.
-    pub(in crate::profile) fn removed(&self, raised: ContactNotices) {
-        if !raised.is_empty() {
-            let (notices, removed) = raised.into_parts();
-            let (notices, removed) = from_store(notices, removed);
-            self.send(ContactDeviceEvent::ContactDeviceRemoved { notices, removed });
+    pub const fn kind(&self) -> ContactDeviceChangeKind {
+        match &self.counted {
+            Counted::Removed(_) => ContactDeviceChangeKind::Removed,
+            Counted::Added(_) => ContactDeviceChangeKind::Added,
         }
     }
 
-    fn send(&self, event: ContactDeviceEvent) {
-        // A closed channel means the front end dropped its stream.
-        let _ = self.sender.send(event);
+    /// How many devices the line counts, at least 1; it saturates at `u32::MAX`.
+    #[must_use]
+    pub fn count(&self) -> u32 {
+        match &self.counted {
+            Counted::Removed(removed) => removed.count(),
+            Counted::Added(added) => added.count(),
+        }
     }
 
-    /// Hands out the stream the first time, `None` afterwards.
-    fn take(&self) -> Option<ContactDeviceEvents> {
-        let mut slot = self
-            .receiver
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        slot.take().map(|receiver| ContactDeviceEvents { receiver })
+    /// When this device learned of the last one, in Unix seconds, or `None` when the clock could
+    /// not be read for it or for another one with a time of its own. For display only, never used
+    /// for a decision.
+    #[must_use]
+    pub fn last_seen(&self) -> Option<u64> {
+        match &self.counted {
+            Counted::Removed(removed) => removed.last_seen_unix_seconds(),
+            Counted::Added(added) => added.last_seen_unix_seconds(),
+        }
     }
 }
 
-/// Raises, inside `transaction`, the notices of the `entries` that `record`,
-/// replacing `held`, newly revokes, and counts in the aggregate every notice of
-/// a key `record` does not hold as revoked; nothing when no contact was stored
-/// before (first sight, the list is the baseline). The caller sends what it
-/// returns as an event after the transaction commits.
+impl std::fmt::Debug for ContactDeviceChange {
+    /// What the getters give: neither the account nor a key.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ContactDeviceChange")
+            .field("kind", &self.kind())
+            .field("count", &self.count())
+            .field("last_seen", &self.last_seen())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why a line was not taken. Nothing was changed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ContactDeviceChangeError {
+    /// Another handle, or an earlier open of the profile, listed the line. Nothing was read: list
+    /// the lines again.
+    #[error("the line about the devices of a contact was listed by another handle")]
+    OfAnotherHandle,
+    /// The notices could not be read or written.
+    #[error(transparent)]
+    Own(#[from] SdkError),
+}
+
+/// How many profiles this process opened: each takes its number from here.
+static PROFILES_OPENED: AtomicU64 = AtomicU64::new(0);
+
+/// The number of this open, which every line carries, and the wake.
+pub(in crate::profile) struct ContactDeviceNotices {
+    opened: u64,
+    /// The wake of the owned handle: the notices changed, list them again.
+    wake: watch::Sender<()>,
+}
+
+impl ContactDeviceNotices {
+    /// Those of a profile that opens now.
+    pub(in crate::profile) fn of_a_new_open() -> Self {
+        Self {
+            opened: PROFILES_OPENED.fetch_add(1, Ordering::Relaxed),
+            wake: watch::Sender::new(()),
+        }
+    }
+
+    /// Tells every receiver of the wake that the stored notices changed. It never fails, also
+    /// when nobody listens.
+    pub(in crate::profile) fn wake(&self) {
+        self.wake.send_replace(());
+    }
+}
+
+/// Raises, inside `transaction`, the notices of the `entries` that `new`, replacing `held`, newly
+/// revokes, counts every notice of a key `new` does not hold as revoked, and counts the devices
+/// `new` adds; nothing when no contact was stored before (first sight, the list is the baseline).
+/// Whether it raised one: the caller wakes the front end after the commit.
 pub(in crate::profile) fn raise(
     transaction: &Transaction<'_>,
     account_id: &AccountId,
-    held: Option<&ContactRecord>,
-    record: &ContactRecord,
+    held: Option<&ReadContact>,
+    new: &ReadContact,
     entries: &[RevokedKey],
-) -> Result<ContactNotices, StoreError> {
-    if held.is_none() {
-        return Ok(ContactNotices::default());
-    }
+) -> Result<bool, StoreError> {
+    let Some(held) = held else {
+        return Ok(false);
+    };
     contact_device_notices::raise_in(
         transaction,
         account_id,
-        record,
+        new.record(),
         entries,
+        new.contact().devices_added_since(held.contact()),
         seconds_or_zero(&SystemClock),
     )
 }
 
 impl Profile {
-    /// The stream of the contact device events: one stream per profile, handed
-    /// out the first time and `None` afterwards. Its first event is the pending
-    /// notices of this unlock, when there are some.
-    #[must_use]
-    pub fn contact_device_events(&self) -> Option<ContactDeviceEvents> {
-        self.contact_events.take()
-    }
-
-    /// The notices still pending that name a device, read with no network
-    /// request: one per device a contact's list removed that the user has not
-    /// acknowledged.
+    /// The lines about the devices of the contact `account` that the user has not seen: at most one
+    /// for the devices it removed, then at most one for the devices it added. Read from the profile
+    /// file with no network request; no device key is checked. An account that is no contact has
+    /// none.
     ///
     /// # Errors
-    /// `Store` (`ContactDeviceNoticesMalformed`) for a record that does not
-    /// decode.
-    pub fn pending_contact_device_notices(&self) -> Result<Vec<ContactDeviceNotice>, SdkError> {
-        let (notices, removed) = contact_device_notices::pending(&self.database)?.into_parts();
-        Ok(from_store(notices, removed).0)
-    }
-
-    /// The aggregates still pending, at most one per contact: how many removed
-    /// devices of it the user has not acknowledged whose notice no longer names
-    /// the device.
-    ///
-    /// # Errors
-    /// As [`Profile::pending_contact_device_notices`].
-    pub fn pending_contact_devices_removed(&self) -> Result<Vec<ContactDevicesRemoved>, SdkError> {
-        let (notices, removed) = contact_device_notices::pending(&self.database)?.into_parts();
-        Ok(from_store(notices, removed).1)
-    }
-
-    /// Acknowledges `notices`: the user has seen these devices removed. They
-    /// are not raised again, because the contact keeps the key as revoked.
-    /// Local only.
-    ///
-    /// # Errors
-    /// `Store` for a record that does not decode (nothing changed) or a store
-    /// failure.
-    pub fn acknowledge_contact_device_notices(
+    /// `Store` (`ContactDeviceNoticesMalformed`) for a record that does not decode: never an empty
+    /// list.
+    pub fn contact_device_changes(
         &self,
-        notices: &[ContactDeviceNotice],
-    ) -> Result<(), SdkError> {
-        let notices: Vec<_> = notices.iter().map(|notice| notice.0.clone()).collect();
-        Ok(contact_device_notices::acknowledge(
-            &self.database,
-            &notices,
-            &[],
-        )?)
+        account: SdkAccountId,
+    ) -> Result<Vec<ContactDeviceChange>, SdkError> {
+        let unseen = contact_device_notices::device_changes(&self.database, account.as_crypto())?;
+        let lines = [
+            unseen.removed.map(Counted::Removed),
+            unseen.added.map(Counted::Added),
+        ];
+        Ok(lines
+            .into_iter()
+            .flatten()
+            .map(|counted| ContactDeviceChange {
+                opened: self.contact_device_notices.opened,
+                counted,
+            })
+            .collect())
     }
 
-    /// Acknowledges the aggregates `removed`: of each contact the largest count
-    /// shown is subtracted and the aggregate goes at 0, so a removal counted
-    /// after it was read stays pending. Local only.
+    /// Ends `change`: the user saw the devices it counts. It takes back what the line showed and
+    /// nothing more, so the line of the other kind and a change that came after the list stay and
+    /// are listed again. A second line of the same kind and contact, listed before this one was
+    /// taken back, can end as many unseen changes as it counts without a name: list again after
+    /// each acknowledgement. Local only: nothing is signed or sent, and the contact keeps its
+    /// devices as they are.
     ///
     /// # Errors
-    /// As [`Profile::acknowledge_contact_device_notices`].
-    pub fn acknowledge_contact_devices_removed(
+    /// [`ContactDeviceChangeError::OfAnotherHandle`] for a line this open of the profile did not
+    /// list, before any read; [`ContactDeviceChangeError::Own`] for a record that does not decode
+    /// or a store that fails, with nothing written.
+    pub fn acknowledge_contact_device_change(
         &self,
-        removed: &[ContactDevicesRemoved],
-    ) -> Result<(), SdkError> {
-        let removed: Vec<_> = removed
-            .iter()
-            .map(|aggregate| aggregate.0.clone())
-            .collect();
-        Ok(contact_device_notices::acknowledge(
-            &self.database,
-            &[],
-            &removed,
-        )?)
+        change: ContactDeviceChange,
+    ) -> Result<(), ContactDeviceChangeError> {
+        let ContactDeviceChange { opened, counted } = change;
+        if opened != self.contact_device_notices.opened {
+            return Err(ContactDeviceChangeError::OfAnotherHandle);
+        }
+        match counted {
+            Counted::Removed(removed) => {
+                contact_device_notices::acknowledge_removed(&self.database, removed)
+            }
+            Counted::Added(added) => {
+                contact_device_notices::acknowledge_added(&self.database, added)
+            }
+        }
+        .map_err(SdkError::from)?;
+        self.contact_device_notices.wake();
+        Ok(())
+    }
+
+    /// A receiver of the wake that fires after a commit that raised a notice and after an
+    /// acknowledgement (ADR 0028 section 2.9): the owned handle takes it once and keeps it.
+    pub(crate) fn contact_device_notice_wake(&self) -> watch::Receiver<()> {
+        self.contact_device_notices.wake.subscribe()
+    }
+}
+
+#[cfg(test)]
+impl Profile {
+    /// Adds to the stored notices of `account`, which name a device and count none, `count`
+    /// removals that no notice names, as the store writes them after a list dropped the keys.
+    pub(crate) fn plant_counted_removals_for_a_test(&self, account: &AccountId, count: u32) {
+        let digits = crate::lowercase_hex(account.as_bytes());
+        let name = format!("contact.device_notices.v1.{digits}");
+        let mut record = self.database.get(&name).unwrap().unwrap().to_vec();
+        let entries = u16::from_be_bytes([record[1], record[2]]) + 1;
+        record[1..3].copy_from_slice(&entries.to_be_bytes());
+        record.push(0x02);
+        record.extend_from_slice(&count.to_be_bytes());
+        record.extend_from_slice(&1_u64.to_be_bytes());
+        contact_device_notices::plant_row_for_a_test(&self.database, account, &record).unwrap();
+    }
+
+    /// Makes the stored notices of `account` a record that does not decode.
+    pub(crate) fn damage_contact_device_notices_for_a_test(&self, account: &AccountId) {
+        contact_device_notices::plant_row_for_a_test(&self.database, account, b"not a record")
+            .unwrap();
     }
 }

@@ -25,19 +25,21 @@ warm, plus the flows.
 | Flow | Script | What it runs |
 | --- | --- | --- |
 | `skeleton` | `flows/skeleton_two_cli_roundtrip/flow.sh` | two CLIs, a mailbox, a canary; sourced by `harness/run.sh` |
-| F01 | `flows/f01_create_identity/flow.sh` | create an identity on a node that allows it; sourced by `harness/run.sh` (after the skeleton flow) and by `flows/f01_create_identity/run.sh` (alone, Docker only) |
-| F08a | `flows/f08a_recover_identity/flow.sh` | recover the identity from its seed with `pigeon-cli recover`, `--finish` and `--give-up` against a real node; sourced by `harness/run.sh` (after F01) and by `flows/f08a_recover_identity/run.sh` (alone, Docker only). F08b (account state and history, M2) is pending |
-| F09 | `flows/f09_verify_fingerprint/flow.sh` | verify the safety number of a contact and what an identity change does to a verified one, with `pigeon-cli add-contact`, `verify`, `reconfirm` and `send` against two real nodes; a test tool image (`tool.Dockerfile`, example `crates/libp2p-client/examples/f09_conflicting_identity.rs`, never a product image) signs the records a real user never signs and plays the hostile node; runs alone with `flows/f09_verify_fingerprint/run.sh` (Docker only), not part of `harness/run.sh` |
+| F01 | `flows/f01_create_identity/flow.sh` | create an identity on a node that allows it; sourced by `harness/run.sh` (after the skeleton flow) and by `flows/f01_create_identity/solo.sh` (alone, Docker only) |
+| F08a | `flows/f08a_recover_identity/flow.sh` | recover the identity from its seed with `pigeon-cli recover`, `--finish` and `--give-up` against a real node; sourced by `harness/run.sh` (after F01) and by `flows/f08a_recover_identity/solo.sh` (alone, Docker only). F08b (account state and history, M2) is pending |
+| F09 | `flows/f09_verify_fingerprint/flow.sh` | verify the safety number of a contact and what an identity change does to a verified one, with `pigeon-cli add-contact`, `verify`, `reconfirm` and `send` against two real nodes; a test tool image (`tool.Dockerfile`, which starts from the builder stage of the cli image, example `crates/libp2p-client/examples/f09_conflicting_identity.rs`, never a product image) signs the records a real user never signs and plays the hostile node; runs alone with `flows/f09_verify_fingerprint/run.sh` (Docker only), not part of `harness/run.sh` |
 | F06 | `flows/f06_link_device/run.sh`, then `cli.sh` | the SDK test, then the CLI step: `pigeon-cli link-device` and `approve-link` link a second profile in two CLI containers against a real node; a wrong gate password and a refused check code once each; not part of `harness/run.sh` |
-| F07 | `flows/f07_revoke_device/run.sh`, then `cli.sh` | the SDK test, then the CLI step: on the F06 account, `pigeon-cli revoke-device` behind the password gate, a contact that stops accepting the revoked device, the revoked device's own-device notice; not part of `harness/run.sh` |
+| F07 | `flows/f07_revoke_device/run.sh`, then `cli.sh` | the SDK test, then the CLI step: on the F06 account, `pigeon-cli revoke-device` behind the password gate, a contact whose one `receive` refuses the message that the revoked device sent before the revocation and accepts, within 30 s, the one that the remaining device sent after it, the revoked device's own-device notice; not part of `harness/run.sh` |
 | F29 | `flows/f29_add_contact_by_handle/run.sh` | the SDK test `crates/libp2p-client/tests/it/f29_add_contact_by_handle.rs` against a real node: a handle is found by its full suffix, added as a contact from the entry, the safety number is equal on both sides and a wrong number does not verify; a handle that is not published, mistyped or withdrawn finds nothing; no CLI step; not part of `harness/run.sh` |
 | F30 | `flows/f30_rename_handle/run.sh` | the SDK test `crates/libp2p-client/tests/it/f30_rename_handle.rs` against a real node: a rename withdraws the old name, publishes the new one and keeps a verified contact verified; a second rename inside 24 hours, a full name key and a reserved name are refused; no CLI step; not part of `harness/run.sh` |
 | F31 | `flows/f31_publish_handle_states/run.sh` | the SDK test `crates/libp2p-client/tests/it/f31_publish_handle_states.rs` against a real node: the three publication states and what a lookup by full handle and a search by name find in each; a full name key refuses a third account; no CLI step; not part of `harness/run.sh` |
 | F33 | `flows/f33_node_identity_restart/run.sh` | the node image on its own (Docker only, nothing else of the harness): a node keeps its PeerId across a restart on the same data volume, and a start with another operator key refuses, changes nothing and names the node secret file; the operator keys are made by `pigeon-node operator-key create` in a one-off container as the node's user, in a volume of their own, and each node mounts one of them read-only as a single file at `/run/secrets/pigeon-operator-key`; the node container has exactly two mounts, the data volume read-write and that file; not part of `harness/run.sh` |
+| F34 | `flows/f34_client_chat_backend/run.sh` | the `#[ignore]` tests of `apps/client/tests/chat_backend.rs` against a real node that the runner starts: the real first-run backend publishes an account, the chat runtime opens it, contacts are added by card and by name, aliased, deleted and listed, safety numbers compare through the account library, messages go through the node, and an account closed and opened again by its password reads its history; then the `#[ignore]` tests of `apps/client/tests/two_profiles.rs` against a second node: two people create an account, meet, compare the safety number, talk and read the history after a restart through the drawn screens, with a canary scan of the profiles, the client log and the bytes on the wire, and a contact outlives a restart of the node; the last line names the exit code of both parts; no CLI step; not part of `harness/run.sh` |
+| F35 | `flows/f35_hybrid_key_exchange/run.sh` | the node image against `pq-peer` of `e2e/kad-dht`, a go-libp2p peer that offers TLS alone (Docker only): over TCP and over QUIC, with the node as listener and as dialer, the peer without the hybrid group (`GODEBUG=tlsmlkem=0`) is refused with the handshake failure alert, and the same peer, key and address with the default groups of Go connects; eight cases, one line of result each; a timeout or a closed port is a failed case, never a refusal; `E2E_F35_PREFIX` (default `pigeon-f35`) names what the run makes; not part of `harness/run.sh` |
 
 `harness/run.sh` runs the skeleton, F01 and F08a. F08a reuses F01's functions under its own prefix
 (`E2E_F08_PREFIX`, default `pigeon-f08`) and runs after F01 has been cleaned up;
-`flows/f08a_recover_identity/run.sh` runs it alone (Docker only). F06 and F07
+`flows/f08a_recover_identity/solo.sh` runs it alone (Docker only). F06 and F07
 (`flows/f06_link_device`, `flows/f07_revoke_device`) are cargo tests with their
 own `run.sh`, not part of `harness/run.sh`; each `run.sh` runs its SDK test through
 `harness/sdk_flow.sh` (in `./dev`) and then its `cli.sh` on the host (Docker and python3), and fails when
@@ -82,6 +84,8 @@ either fails (see "Flows F06 and F07 through the CLI").
 | F31 | Publish the handle in one of three states: not published, findable by full handle only, findable by name; a full name key refuses a new account |
 | F32 | Seal an account: nodes and clients that have seen the seal refuse every later record of it, every contact and device is told, and the sealing device ends in the closing state |
 | F33 | A node keeps its PeerId across a restart; a start with another operator key refuses |
+| F34 | The desktop client's chat backend runs on a real node: the first run publishes an account, contacts are added by card and by name, aliased and deleted, safety numbers compare, and messages arrive after a reopen by password; two people do the same through the drawn screens: each creates an account, one adds the other, they compare the number and chat 1:1 |
+| F35 | A peer without the hybrid key exchange is refused |
 
 CI fails if a flow has no test or if a test does not correspond to any flow.
 
@@ -90,7 +94,7 @@ Flow F07 (`f07_revoke_device`) revokes the second device of an account behind th
 Flows F29 to F31 (`f29_add_contact_by_handle`, `f30_rename_handle`, `f31_publish_handle_states`) are modules of the `it` test binary of
 `pigeon-libp2p-client` at the SDK level, with no CLI step and no container: each `run.sh` is one call of the shared runner `harness/sdk_flow.sh`, which builds the node (`just node-prebuild`)
 inside `./dev` and runs its module against real `pigeon-node` processes on the loopback address, with real accounts and
-every call on the owned `Handle`. The same runner serves the SDK step of F06 and F07 with the name of their own test binary as a second argument. They have no variables; passwords and safety numbers are never in an argument. F30 runs the
+every call on the owned `Handle`. The same runner serves the SDK step of F06 and F07 with the name of their own test binary as a second argument. They have no variables; passwords and safety numbers are never in an argument. F34 (`f34_client_chat_backend`) calls the runner with `--client chat_backend` and then with `--client two_profiles`, whatever the first gave: the tests are those of `pigeon-client` that need a node, so the runner starts one `pigeon-node` itself and hands its address to the tests in the file named by `PIGEON_CLIENT_NODE_FILE`. F30 runs the
 renaming account on a manual clock that starts 25 hours behind, because the node reads the real clock.
 
 ## Flows F06 and F07 through the CLI
@@ -121,8 +125,9 @@ network whose rotation is not finished.
 
 ## Flow F01: create an identity, capture its traffic
 
-`flows/f01_create_identity/run.sh` runs the flow alone; `harness/run.sh` runs the
-same functions. The flow is split by responsibility, all in
+`flows/f01_create_identity/solo.sh` runs the flow alone; `harness/run.sh` runs the
+same functions. The entry is not named `run.sh`, so the e2e host step (the harness and every
+`flows/*/run.sh`) does not run the flow twice; the harness ends red when F01 or F08a, or the result file of its last canary scan, is missing. The flow is split by responsibility, all in
 `flows/f01_create_identity/` and all sourced by `flow.sh` (functions only):
 `flow.sh` (names, the CLI runs, the node, `f01_run`, `f01_cleanup`,
 `f01_leftover_count`), `setup.sh` (self-test gate, preflight, images),
@@ -520,7 +525,7 @@ least 2 nodes. The nodes of `compose.yml` accept new mailboxes
    grep failure). Its docker-free cases, and the buggy twins that the cases must
    catch, are in `selftest.sh` and `checks-buggy.sh` like every other matcher.
 
-What the canary cannot say: the transport is Noise-encrypted, so the pcap scan
+What the canary cannot say: the transport is TLS-encrypted, so the pcap scan
 is a cheap guard against a plaintext regression, not proof by itself; the
 disk, log and control checks are what carry the claim. The private identity and
 mailbox keys never exist outside the CLI process, so only the seeds (their
@@ -578,8 +583,12 @@ every `_f*` directory runs and must pass) and DR2 (every `_f*` directory has one
 **The topology.** `m2_topology_up` starts, on one internal network named after `E2E_M2_PREFIX`, the Kademlia server
 of `e2e/kad-dht` ("The Kademlia server") and six nodes: `pub1`, `pub2`, `pub3` (public network), `both` (public and private) and `priv1`, `priv2` (private), each
 dialling the server through `PIGEON_PEERS`, with the capture sidecar of F01 running before the first node. Everything
-is named `$E2E_M2_PREFIX-*` (`pigeon-` and at most 30 characters). The node cannot serve a private network yet, so the
-private part of a flow is a surface check, never a fake. The Docker run that proves the topology:
+is named `$E2E_M2_PREFIX-*` (`pigeon-` and at most 30 characters). A flow that sets
+`M2_PRIVATE_NETWORK` to `70726976617465` before `m2_topology_up` gets that private network on `both`, `priv1` and `priv2`:
+the helper writes the fixed operator key and the sealed network key file of
+`crates/crypto/tests/vectors/pnet_key_file.txt` into their volumes before they start (user 65532, mode 0600, checked with
+`stat`), and stops the run when two of their PeerIds are the same. `both` starts last and dials the other two in that network. Every other node draws an operator key of its own.
+`m2_add_member` runs `network-member add` for the owner of a node. The Docker run that proves the topology:
 
 ```
 E2E_M2_PREFIX=pigeon-m2-smoke E2E_IMAGE=pigeon-node:m2-e2e E2E_CLI_IMAGE=pigeon-cli:m2-e2e \
@@ -593,7 +602,6 @@ the real `--help` of both images.
 | Flow | Directory | Owning change |
 | --- | --- | --- |
 | F27 | `_f27_private_rendezvous` | the rendezvous point of a private network |
-| F18 | `_f18_network_intersection` | the client's view of node and identity networks |
 | F25 | `_f25_large_file` | large files over the data plane |
 | F02 | `_f02_refused_then_enter` | a node that refuses a new identity, and entering it later |
 | F03 | `_f03_same_state` | the same state through another node of the network |
@@ -614,6 +622,115 @@ prefix variable `E2E_<FLOW>_PREFIX` and set `E2E_M2_PREFIX` from it (as `e2e/flo
 that a flow is green is the host-step line `e2e host step: <directory> exit 0` for that exact directory;
 `check_flows` only checks that the directory exists, and the host step runs only `run.sh`. The change keeps the
 assertion functions and their dry cases as they are.
+
+## Platform run
+
+`platform/run.sh` is the network of a run on a real platform: the nodes of the shipped image sit on an internal
+network, and ONE relay lets exactly ONE client address reach them from the LAN, over TCP, for the length of the run.
+Nothing else is published, and `down` removes every container, network and volume of the run. It is the only
+multi-node set-up besides the harness above; the shipped node image still runs one node.
+
+```sh
+e2e/platform/run.sh up    --prefix pigeon-run --lan-ip <lan-ip> --client-ip <client-ip> [--mode rehearsal] [--nodes 2]
+e2e/platform/run.sh check --prefix pigeon-run
+e2e/platform/run.sh down  --prefix pigeon-run
+e2e/platform/selftest.sh              # docker-free: every pure function and the refusals of `up`
+e2e/platform/selftest.sh --control    # planted bugs: must FAIL with exit 1 (every bug caught)
+```
+
+`up` prints the node address file on standard output, one `/ip4/<lan-ip>/tcp/<port>/p2p/<peer id>` line per node
+(the peer id is read from the node itself). The file holds LAN addresses: keep it out of the repository and out of
+any shared note. A repeated run uses new node volumes and new node containers (new peer ids, empty stores, empty
+rate-limiter state): `down`, then `up`; an old address file fails closed on the peer id.
+
+**Shape.** The nodes are on the internal network only (`internal: true`: no route out). The relay is on that network
+and on one edge bridge, because an internal network cannot publish ports. It publishes one port per node, as
+`<lan-ip>:<port>/tcp` on the one IPv4 address given (never `0.0.0.0`, never IPv6, never UDP; the ports start at
+`--port-base`, default 47401). Per node the relay runs one `socat` (Alpine 3.23 pinned by digest, `socat` pinned to
+an exact package version) with `range=<client-ip>/32`, `max-children=16`, `backlog=4` and an idle timeout of 120 s.
+The relay is user 65532, read-only, every capability dropped, `no-new-privileges`, 128 pids, 128 MiB, and it runs
+under a hard stop of 8 h. Each node reads its operator key file from a key volume of its own, mounted read-only; `up`
+makes the file with `pigeon-node operator-key create`. A `tcpdump` sidecar in the host network namespace captures the internal subnet only, so
+the capture holds no LAN address. The capture image is built by `run.sh` with `docker build` under the run's own tag
+`<prefix>-capture:e2e`, never through `docker compose` (a compose build labels the image with its project, and a
+container inherits the labels of its image); `down` removes it. `down` selects containers and networks by the
+`<prefix>-` name only, so a container of another run survives it unless that run's prefix starts with this prefix
+and a hyphen (`down --prefix pigeon-run` also matches `pigeon-run-2-*`): give parallel runs prefixes where neither
+extends the other.
+
+**Modes.**
+
+| Mode | The client | Use |
+| --- | --- | --- |
+| `hardware` (default) | a real machine: a unicast address that is on no Docker network and on no host interface | the run on a platform's machine |
+| `rehearsal` (Linux only) | a container at the one accepted address of the fixed edge subnet (relay `.2`, client `.3`, second refused client `.4`) | the same checks on this host, the client being a container that the test run starts at that address |
+
+`up` refuses, before it asks Docker to create anything, `0.0.0.0` and a missing or unfit client, a bind address that
+no host interface holds, a client that is a host interface (it would admit the host's own processes) or lies in a Docker network (the bridge
+gateway would admit every container), names of the prefix that exist, and a plan above the spawn cap of 8 containers. The count is the
+nodes, the relay and the capture, plus, in `rehearsal`, room for the client and the Secret Service sidecar that the
+test run starts: 4 nodes need 6 (hardware) or 8 (rehearsal). The default is 2 nodes, the least that exercises both connection classes; the
+idle-timeout check adds one transient sink container, so it runs at 3 nodes or fewer in `rehearsal`.
+
+**Checks (`check`).** The shape of every container first (user, read-only root, capabilities, mounts, networks,
+published ports, limits), then (including the options of the running relay: `docker top` must show one `timeout` hard stop and exactly one `socat`
+per listener with the range of the one client, the cap and the idle timeout):
+
+| Check | What it shows |
+| --- | --- |
+| n1 | a dial from the host to every published address is accepted and closed at once with no byte, the relay log names the refusal, and no upstream connection was opened; `127.0.0.1` has no listener |
+| n2 | the same refusal for a container on another network (it arrives as the gateway of the edge network) and for a second container on the edge network |
+| n3 | `netstat` in the host namespace: TCP on the bind address and the node ports only, no UDP, no wildcard, no IPv6 |
+| n4 | after `down`: the ports are closed and a dial is refused (run by `down`) |
+| n5 | a node cannot dial out: the bind address and a public address are unreachable from the node's own namespace |
+| n6 | the cap: 16 connections held, the next one waits 10 s and is served within 2 s after one closes; the idle timeout: an idle connection is closed at 120 s (plus or minus 5 s) and a kept-alive one is still open at 185 s |
+| p1 | a client at the allowed address completes a libp2p handshake with the node's peer id through the relay; the same dial with a wrong peer id does not connect |
+| capture | in `rehearsal`: `capture.pcap` is a capture file and holds TCP packets to every node on port 4001 |
+
+In `hardware` mode `check` runs the shape, n1, n2, n3 and n5: the handshake, the cap and
+idle checks and the capture need the client container of `rehearsal`. n6 runs against a throwaway echo sink behind an
+extra listener of the relay, with the same `socat` options (a real node closes a stalled handshake after 5 s, so 16
+connections cannot be held against it for 10 s).
+
+**Limits behind the relay.** Every client connection reaches a node from one source address, the relay's. The counts
+below are per node and per flow, against the per-source limits of the node (in brackets), with serial requests per
+connection. One device holds, to one node and for each network, 2 connections at rest, 3 while its inbox uses its
+directory connection and at most 7, besides one that is ending (ADR 0021 section 2.13.1). The 14 of the app run are two
+apps with the 3 of the inbox, 2 of the running command, 1 of the re-check of the own list and 1 that is ending each; no
+linking offer waits in that run. The connections of the command-line flows are the most that the captures of finished
+runs show open at once.
+
+| Flow | Connections | Other uses at one node |
+| --- | --- | --- |
+| F01 create | 1 [16 per prefix, 8 pending] | open challenges at most 1 [16 per prefix, 16 per peer]; Register 1 [burst 64, 60 per hour] |
+| F04, F05 | 1 | challenges at most 1 |
+| F06 link | 5 (old and new device at once) | challenges at most 2; Register 1; intro tickets 1; linking publishes 1 (2 with a retry) [burst 5, 10 per hour]; live bundles 1 (2 with a retry) [2] |
+| F07 revoke and timed rotation | 6 | challenges at most 1; Register at most 2 |
+| F08a recover | 2 | Register 1 |
+| F09 fingerprint | 8 | prekey fetches 1 [burst 5, 10 per hour per target] |
+| CLI chat | 9 | Register 2; intro tickets at most 2; prekey fetches 1 |
+| app run, two instances | 14 | open challenges at most 4; at most 3 requests per second per connection [10 per second, burst 20]; Register 2; intro tickets at most 4; prekey fetches of one account by the other 2; notify streams at most 1 per instance |
+
+Over a whole run (one source, one hour, every flow and both runs): 14 connections at the peak [16], Register at most
+16 [64], intro tickets at most 10 [20], linking publishes at most 2 [5], live bundles at most 2 [2], prekey fetches
+per target at most 4 [5], directory publishes in flight at most 2 [2]. The CLI flows, the chat and the app run never
+overlap on one set of nodes (one at a time per `up`): the peak of 14 and the cap of 16 assume it. Two accounts created
+within one minute from one address pass by count (one Register each); start the second creation after the first
+has left its publishing step and run no third client in parallel.
+
+**Residual.** An IP allowlist, not authentication; a LAN host taking the client address passes; bound: throwaway nodes
+and seed, run window only. The relay carries only TLS ciphertext between the client and a node, so a LAN host that
+passes the allowlist reaches throwaway nodes and nothing else. The host firewall is not edited by any of this.
+
+**Environment.**
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PLATFORM_NODE_IMAGE` | `$E2E_IMAGE`, else `pigeon-node:e2e` | node image; `up` builds it when missing and refuses one that does not carry this tree's digest |
+| `PLATFORM_RELAY_IMAGE` | `pigeon-e2e-platform-relay:e2e` | relay image (`platform/relay/Dockerfile`), built by `up` |
+| `PLATFORM_INT_SUBNET` | `10.231.78.0/24` | internal subnet (also the capture filter) |
+| `PLATFORM_EDGE_SUBNET` | `10.231.79.0/24` | edge subnet; fixed in `rehearsal` |
+| `E2E_ARTIFACTS` | `e2e/artifacts` | output dir: `platform-<prefix>/` (relay logs, capture, probe output, the 0600 override with the published ports) |
 
 ## Environment
 

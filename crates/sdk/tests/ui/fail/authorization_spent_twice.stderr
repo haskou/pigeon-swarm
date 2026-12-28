@@ -1,11 +1,11 @@
 error[E0382]: use of moved value: `authorization`
-  --> tests/ui/fail/authorization_spent_twice.rs:20:36
+  --> tests/ui/fail/authorization_spent_twice.rs:17:37
    |
-13 |     authorization: UserAuthorization,
+11 |     authorization: UserAuthorization,
    |     ------------- move occurs because `authorization` has type `UserAuthorization`, which does not implement the `Copy` trait
 ...
-17 |         .publish_device_revocation(authorization, directory, key)
-   |                                    ------------- value moved here
+14 |         .revoke_own_key_in_networks(authorization, connector, nodes)
+   |                                     ------------- value moved here
 ...
-20 |         .publish_device_revocation(authorization, directory, key)
-   |                                    ^^^^^^^^^^^^^ value used here after move
+17 |         .revoke_own_key_in_networks(authorization, connector, nodes)
+   |                                     ^^^^^^^^^^^^^ value used here after move

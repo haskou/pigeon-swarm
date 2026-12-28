@@ -2,7 +2,7 @@
 //! The counter of what the device signed (`publication.signed.v1`): its frozen
 //! layout, its strict reader and the rule that it only goes up.
 
-use super::{FIRST_SIGNED, FORMAT, LayoutError, RECORD_BYTES, SignedFloor, SignedFloorError};
+use super::{FORMAT, LayoutError, RECORD_BYTES, SignedFloor, SignedFloorError};
 use crate::registration::FIRST_VERSION;
 
 const fn floor(bundle_version: u64, batch_sequence: u64) -> SignedFloor {
@@ -92,8 +92,7 @@ fn raising_takes_the_larger_of_each_number_and_never_lowers_one() {
 }
 
 #[test]
-fn nothing_is_signed_at_zero_and_the_first_signature_is_at_the_first_version() {
+fn nothing_signed_is_zero_and_the_first_version_is_the_number_above_it() {
     assert_eq!(SignedFloor::NOTHING, floor(0, 0));
-    assert_eq!(FIRST_SIGNED, floor(FIRST_VERSION, FIRST_VERSION));
     assert_eq!(FIRST_VERSION, 1);
 }

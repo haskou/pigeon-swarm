@@ -24,7 +24,7 @@ pub(super) fn open_and_read_times(
     party
         .profile
         .inbox(clock())
-        .open_handing(&party.account, sealed, source)
+        .read_handing(&party.account, sealed, source)
         .unwrap();
     seen.borrow().clone()
 }
@@ -34,6 +34,7 @@ async fn a_text_is_sealed_with_the_time_it_is_given_and_the_receiver_reads_it_ba
     let alice = party("alice", 3).await;
     let mut bob = party("bob", 3).await;
     let (peer, device_id) = (bob.account_id(), bob.account.device_id());
+    alice.holds_the_contact(&bob);
     let handle = alice.profile.device_account().unwrap();
 
     let sealed = alice
@@ -45,7 +46,7 @@ async fn a_text_is_sealed_with_the_time_it_is_given_and_the_receiver_reads_it_ba
             SdkDeviceId::from_crypto(device_id),
             b"hello bob",
             SENT_MS,
-            &SdkNetworkId::from_proto(public()),
+            &alice.profile.use_for_tests(b"public"),
             SdkSizeClass::MailboxPut,
             clock(),
             None,

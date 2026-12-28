@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The paths planted in `workspace/client-log-sinks/src/forms.rs`, one per line: the test compares them with the rows
+# of the `log sink bans` block of `apps/client` (the member configuration) in both directions (a row without a plant
+# and a plant without a row each fail) and requires each to be reported exactly once by the real linter.
+tracing::subscriber::set_default
+tracing::dispatcher::set_global_default
+tracing::dispatcher::set_default
+tracing_subscriber::util::SubscriberInitExt::init
+tracing_subscriber::util::SubscriberInitExt::try_init
+tracing_subscriber::util::SubscriberInitExt::set_default
+tracing_subscriber::fmt::init
+tracing_subscriber::fmt::try_init
+tracing_subscriber::fmt::SubscriberBuilder::init
+tracing_subscriber::fmt::SubscriberBuilder::try_init
+tracing_log::LogTracer::init
+tracing_log::LogTracer::init_with_filter
+tracing::dispatcher::with_default
+tracing_log::log_tracer::Builder::init
+log::set_logger
+log::set_boxed_logger

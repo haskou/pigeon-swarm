@@ -62,8 +62,9 @@ fn owed_value(first_seen: u64) -> Vec<u8> {
         first_seen * 1_000,
         [9; DEVICE_ADDRESS_HASH_LEN],
         DeviceId::new(4).expect("device"),
+        vec![1],
     ))
-    .to_vec()
+    .expect("owed")
 }
 
 #[test]
@@ -86,11 +87,11 @@ fn a_shown_value_of_any_other_length_or_format_is_malformed_never_not_seen() {
 fn an_owed_value_of_any_other_length_or_format_is_malformed_never_not_seen() {
     let (_directory, database) = database();
     let valid = owed_value(5);
-    for length in (0..=54).filter(|length| *length != valid.len()) {
+    for length in 0..=54 {
         plant(&database, Form::Owed, 1, &vec![0x01; length]);
         assert!(is_malformed(&lookup(&database, 1)), "length {length}");
     }
-    for format in (0..=u8::MAX).filter(|format| *format != 0x02) {
+    for format in (0..=u8::MAX).filter(|format| *format != 0x03) {
         let mut value = valid.clone();
         value[0] = format;
         plant(&database, Form::Owed, 1, &value);
@@ -215,7 +216,7 @@ fn a_settle_or_an_owe_of_a_malformed_entry_is_an_error_and_changes_nothing() {
         SeenMessageError::SeenMessageMalformed,
     ));
     assert_eq!(
-        database.transaction(|transaction| settle_in(transaction, &account, &id(1))),
+        database.transaction(|transaction| settle_in(transaction, &account, &id(1), &[1])),
         malformed
     );
     assert_eq!(
@@ -224,7 +225,8 @@ fn a_settle_or_an_owe_of_a_malformed_entry_is_an_error_and_changes_nothing() {
             &account,
             &id(2),
             [1; DEVICE_ADDRESS_HASH_LEN],
-            DeviceId::new(1).expect("device")
+            DeviceId::new(1).expect("device"),
+            &[1],
         )),
         malformed
     );
@@ -330,6 +332,7 @@ fn floor_after_an_insert_that_met_a_malformed_row(owed: bool) -> Option<u64> {
                         9_000_000,
                         [3; 32],
                         DeviceId::new(2).expect("device"),
+                        vec![1],
                     ),
                 )
             } else {

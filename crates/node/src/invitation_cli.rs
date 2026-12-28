@@ -156,7 +156,8 @@ pub fn run(
             .map_err(InvitationCliError::NotMade)?;
         return hand_over(request, &invitation, None, out);
     }
-    let issued = admission_cli::issue_token(config, &mut lock, registry_file, clock, request.ttl)?;
+    let issued =
+        admission_cli::issue_token(config, &mut lock, None, registry_file, clock, request.ttl)?;
     let handed = Invitation::new(
         issued.expires_at_ms,
         // Every entry is this node, so the first is as good an issuer as any.

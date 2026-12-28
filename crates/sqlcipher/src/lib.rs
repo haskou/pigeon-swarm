@@ -22,6 +22,12 @@
 //! `Handle::close().await` of `pigeon-sdk`), and no root calls
 //! `std::process::exit` while such a thread lives (ADR 0028 section 2.9,
 //! "Shutdown and drop order", with the table of the roots).
+//!
+//! The exit handler of `OpenSSL` is never switched off: no
+//! `OPENSSL_INIT_NO_ATEXIT`, no `no-atexit` build and no early
+//! `openssl_sys::init()`. `SQLCipher` would then write pages under a wrong key
+//! at a process end, and the database could not be opened again; `deny.toml`
+//! lets only `libsqlite3-sys` depend on `openssl-sys` (same section).
 
 mod backend;
 mod checked;

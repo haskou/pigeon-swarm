@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/mailbox_key_sign_byte_string_domain.rs:8:36
+  |
+8 |         let _ = key.sign_for_tests(b"pigeon.mailbox-read.v1", b"fields");
+  |                     -------------- ^^^^^^^^^^^^^^^^^^^^^^^^^ expected `SigningDomain<MailboxKey>`, found `&[u8; 22]`
+  |                     |
+  |                     arguments to this method are incorrect
+  |
+  = note: expected struct `pigeon_proto::signing_domain::SigningDomain<pigeon_proto::signing_domain::MailboxKey>`
+          found reference `&'static [u8; 22]`
+note: method defined here
+ --> src/mailbox_key.rs
+  |
+  |     pub fn sign_for_tests(
+  |            ^^^^^^^^^^^^^^

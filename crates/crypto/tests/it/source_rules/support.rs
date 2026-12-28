@@ -86,7 +86,7 @@ pub(super) fn replaced(source: &str, from: &str, to: &str) -> String {
 pub(super) const CAPABILITY_MANIFEST: &str = include_str!("../../capability_files.txt");
 
 /// The capability files as (manifest path, exact bytes).
-pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 31] = [
+pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 32] = [
     (
         "src/creation.rs",
         include_bytes!("../../../src/creation.rs"),
@@ -229,5 +229,11 @@ pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 31] = [
     (
         "src/local_protection/record_tag.rs",
         include_bytes!("../../../src/local_protection/record_tag.rs"),
+    ),
+    // ADR 0013 row 46: the lasting id of a history row is a child of `random.rs` that draws
+    // through it, held for the same reason as the id of a copy.
+    (
+        "src/random/history_row_id.rs",
+        include_bytes!("../../../src/random/history_row_id.rs"),
     ),
 ];

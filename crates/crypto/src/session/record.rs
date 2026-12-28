@@ -222,6 +222,15 @@ impl<'address> StoredAddressKey<'address> {
         self.key_prefix.get(..SHA256_HEX_LEN).unwrap_or_default()
     }
 
+    /// The device key hash of this address, in hex: the hash
+    /// `DeviceAuthPublicKey::device_address_hash` gives for the key.
+    #[must_use]
+    pub fn key_hash_part(&self) -> &'address str {
+        self.key_prefix
+            .get(SHA256_HEX_LEN + 1..ADDRESS_NAME_BYTES)
+            .unwrap_or_default()
+    }
+
     /// The text of the [`SessionRecordKeyPrefix`] of this address's account and
     /// key, with its ending separator.
     #[must_use]
@@ -557,6 +566,11 @@ mod stored_address_key_tests {
             let parsed = StoredAddressKey::parse(&text).expect("a canonical address");
             assert_eq!(parsed.key_prefix(), prefix.as_str(), "id {id}");
             assert_eq!(parsed.account_part(), ACCOUNT_A_HEX, "id {id}");
+            assert_eq!(
+                parsed.key_hash_part(),
+                hex::encode(&key.device_address_hash()),
+                "id {id}"
+            );
         }
     }
 

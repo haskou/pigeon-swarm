@@ -40,7 +40,7 @@ fn plant_refusing_trigger(connection: &Connection, name: &str, table: &str) {
 
 /// A node over a fresh file with Alice's `IdentityDoc` stored and room for it.
 fn node_with_alices_document() -> Directory {
-    let node = Directory::with_admission(open_admission(1, &["public"]));
+    let node = Directory::with_admission(open_admission(1, "public"));
     assert_eq!(
         node.docs
             .publish_from_client(&node.alice.doc(1, &["public"]))
@@ -140,7 +140,7 @@ fn a_profile_with_the_product_trigger_in_place_is_accepted_as_the_twin_of_the_pl
 fn an_identity_doc_aborted_by_a_guard_trigger_stays_an_error_and_stores_nothing() {
     // `IdentityDocPublication` has no `missing_account`, so the default answers
     // `None` and the abort of the guard is returned as the error it is.
-    let node = Directory::with_admission(open_admission(1, &["public"]));
+    let node = Directory::with_admission(open_admission(1, "public"));
     let account = node.alice.account_id_bytes();
     let document = node.alice.doc(1, &["public"]);
     plant_refusing_trigger(

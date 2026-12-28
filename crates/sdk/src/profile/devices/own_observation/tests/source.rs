@@ -324,7 +324,7 @@ fn arity_counts_top_level_arguments_only() {
 // ---- who calls `observe_verified` and `observe_received` ----
 
 #[test]
-fn observe_verified_is_called_by_the_keep_and_by_no_other_product_file() {
+fn observe_verified_is_called_by_the_observation_module_and_by_no_other_product_file() {
     let callers: Vec<String> = source_files()
         .into_iter()
         .filter(|(_, code)| code.contains("observe_verified"))
@@ -338,17 +338,23 @@ fn observe_verified_is_called_by_the_keep_and_by_no_other_product_file() {
 }
 
 #[test]
-fn the_one_observe_verified_call_sits_in_the_keep_function() {
+fn the_two_observe_verified_calls_sit_in_the_keep_and_in_the_learning_exit() {
     let files = source_files();
     let code = code_of(&files, "profile/devices/own_observation.rs");
     let sites = calls(code, "ObservedTransition::observe_verified");
     let functions = functions(code);
 
-    assert_eq!(sites.len(), 1);
-    assert_eq!(
-        enclosing(&functions, sites[0].0).unwrap().name,
-        "observe_bytes_kept"
-    );
+    let callers: Vec<&str> = sites
+        .iter()
+        .map(|(at, _)| enclosing(&functions, *at).unwrap().name.as_str())
+        .collect();
+    assert_eq!(callers, ["observe_served_list_in", "observe_bytes_kept"]);
+    let learning: Vec<String> = files
+        .iter()
+        .filter(|(_, code)| code.contains(".observe_served_list_in("))
+        .map(|(path, _)| path.clone())
+        .collect();
+    assert_eq!(learning, ["profile/devices/own_observation/adopt.rs"]);
 }
 
 #[test]

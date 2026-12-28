@@ -1,0 +1,10 @@
+error[E0624]: associated function `synthesized` is private
+ --> tests/ui/fail/messaging_target_synthesized_is_crate_private.rs:8:22
+  |
+8 |     MessagingTarget::synthesized(account, "/dns4/node/tcp/1").unwrap()
+  |                      ^^^^^^^^^^^ private associated function
+  |
+ ::: src/messaging_target.rs
+  |
+  |     pub(crate) fn synthesized(account: &AccountId, node: &str) -> Result<Self, SdkError> {
+  |     ------------------------------------------------------------------------------------ private associated function defined here

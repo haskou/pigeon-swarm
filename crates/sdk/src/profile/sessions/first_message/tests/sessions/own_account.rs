@@ -33,7 +33,7 @@ async fn an_active_sibling_is_accepted_and_the_own_account_gets_no_contact_row()
     let received = open(&siblings.one, &first).unwrap();
 
     assert!(
-        matches!(received, Received::Control),
+        matches!(*received, Received::Control),
         "a grant batch is a control message"
     );
     assert_eq!(siblings.one.session_row_count(), 1, "the session is stored");
@@ -45,7 +45,7 @@ async fn a_sibling_is_accepted_on_its_first_message_and_on_an_established_one() 
     let mut siblings = siblings().await;
     let first = first_message_to(&siblings.two, &mut siblings.one).await;
     assert!(matches!(
-        open(&siblings.one, &first).unwrap(),
+        *open(&siblings.one, &first).unwrap(),
         Received::Control
     ));
     // The reply opens a state of the other device; the next message of the
@@ -54,7 +54,7 @@ async fn a_sibling_is_accepted_on_its_first_message_and_on_an_established_one() 
         .await
         .unwrap();
     assert!(matches!(
-        open(&siblings.two, &reply).unwrap(),
+        *open(&siblings.two, &reply).unwrap(),
         Received::Control
     ));
     let established = sibling_send(&siblings.two, &mut siblings.one)
@@ -65,7 +65,7 @@ async fn a_sibling_is_accepted_on_its_first_message_and_on_an_established_one() 
     let received = open(&siblings.one, &established).unwrap();
 
     assert!(
-        matches!(received, Received::Control),
+        matches!(*received, Received::Control),
         "a grant batch is a control message"
     );
     assert_no_own_contact_or_trust(&siblings.one);
@@ -115,13 +115,13 @@ async fn a_first_message_from_a_sibling_revoked_only_by_a_learned_list_is_refuse
 /// the joint list.
 fn full_list_without_the_second(siblings: &Siblings, floor: u64) -> Vec<u8> {
     let account = &siblings.one.account;
-    crate::test_signing::checkpoint_list(
+    crate::test_support::signing::checkpoint_list(
         &account.identity().unwrap(),
         &account.identity_pq().unwrap(),
         50,
         floor,
         1,
-        &[crate::test_signing::live(
+        &[crate::test_support::signing::live(
             account.device_id().get(),
             key_of(&siblings.one),
             1,

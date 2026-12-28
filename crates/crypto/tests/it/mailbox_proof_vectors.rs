@@ -30,6 +30,7 @@ use pigeon_crypto::session::Session;
 use pigeon_crypto::write_grant::WriteGrant;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_id::MailboxId;
+use pigeon_proto::mailbox_v1::{INTRO_READ_DOMAIN, MAILBOX_PUT_DOMAIN, MAILBOX_READ_DOMAIN};
 use serde_json::Value;
 use support::{Peer, SEED_V1, SEED_V2, from_hex};
 
@@ -43,7 +44,7 @@ const VECTORS_PATH: &str = concat!(
 const WRITE_NEGATIVE_COUNT: usize = 11;
 const READ_NEGATIVE_COUNT: usize = 12;
 const INTRO_NEGATIVE_COUNT: usize = 12;
-const GRANT_NEGATIVE_COUNT: usize = 17;
+const GRANT_NEGATIVE_COUNT: usize = 22;
 
 fn vector_file() -> Value {
     let text = std::fs::read_to_string(VECTORS_PATH).expect("the vector file is checked in");
@@ -107,7 +108,11 @@ fn every_write_proof_vector_has_the_oracle_bytes_and_verifies() {
         );
         let timestamp = entry["timestamp_ms"].as_u64().expect("timestamp");
         assert_eq!(
-            MailboxWriteProof::signed_bytes(&mailbox, timestamp, &digest).as_slice(),
+            [
+                MAILBOX_PUT_DOMAIN.as_bytes(),
+                &MailboxWriteProof::signed_fields(&mailbox, timestamp, &digest)
+            ]
+            .concat(),
             bytes(entry, "signed_bytes"),
             "{id}"
         );
@@ -172,7 +177,11 @@ fn every_read_proof_vector_has_the_oracle_bytes_and_verifies() {
             "{id}"
         );
         assert_eq!(
-            MailboxReadProof::signed_bytes(&peer, &key.mailbox_id(), &nonce).expect("bytes"),
+            [
+                MAILBOX_READ_DOMAIN.as_bytes(),
+                &MailboxReadProof::signed_fields(&peer, &key.mailbox_id(), &nonce).expect("bytes")
+            ]
+            .concat(),
             bytes(entry, "signed_bytes"),
             "{id}"
         );
@@ -248,9 +257,11 @@ fn every_intro_read_proof_vector_has_the_oracle_bytes_and_verifies() {
     for entry in entries(&file, "intro_proofs") {
         let id = text(entry, "id");
         let parts = intro_parts(entry);
+        let fields =
+            IntroReadProof::signed_fields(&parts.peer, &parts.account, parts.device, &parts.nonce)
+                .expect("bytes");
         assert_eq!(
-            IntroReadProof::signed_bytes(&parts.peer, &parts.account, parts.device, &parts.nonce)
-                .expect("bytes"),
+            [INTRO_READ_DOMAIN.as_bytes(), &fields].concat(),
             bytes(entry, "signed_bytes"),
             "{id}"
         );
@@ -406,7 +417,7 @@ fn established() -> (Session, Session) {
 #[test]
 fn every_grant_vector_parses_to_the_oracle_fields_and_exports_the_same_record() {
     let file = vector_file();
-    assert_eq!(file["lengths"]["grant_max"], 329);
+    assert_eq!(file["lengths"]["grant_max"], 585);
     let (mut at_alice, mut at_bob) = established();
     for entry in entries(&file, "grants") {
         let id = text(entry, "id");
@@ -427,6 +438,7 @@ fn every_grant_vector_parses_to_the_oracle_fields_and_exports_the_same_record() 
             entry["registration_version"].as_u64().expect("version"),
             "{id}"
         );
+        assert_eq!(grant.node().as_bytes(), bytes(entry, "node"), "{id}");
         assert_eq!(
             grant
                 .write_key()

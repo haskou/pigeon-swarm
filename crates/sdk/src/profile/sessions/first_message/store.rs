@@ -17,16 +17,27 @@
 //! account on its id and sender time, inside that transaction (`seen_verdict.rs`; ADR 0021
 //! section 2.6.2, "Seen message ids (receiver)"). A hit or a refusal commits the transaction
 //! whole (the contact, the spent prekey, the base key and the session are stored) and is
-//! reported in [`Committed`]; nothing is shown or recorded for it. A stored record that does not
-//! read back rolls the transaction back. A message of a sibling records no id.
+//! reported in [`Committed`]; nothing is shown or recorded for it. The one exception is the first
+//! sight of a message request: a text already shown, a text whose time is refused, or a message
+//! with no text, rolls the whole commit back and builds no request (`store/requests.rs`, ADR 0021
+//! section 2.7). A new text of an account that is no correspondent is kept with its request here
+//! (`store/request_text.rs`). A stored record that does not read back rolls the transaction back.
+//! A message of a sibling records no id.
+//!
+//! A contact's message that starts a state also makes every text for its device that waits for a
+//! first new seal due, in the same transaction: the device may have lost the session the texts were
+//! sealed on (ADR 0021 section 2.6.2, "Re-seal"). A message on a known state changes no such text.
 
 use pigeon_core::inbox::{BoundMessage, Inbox, OpenOutcome};
 use pigeon_core::time::seconds_of;
-use pigeon_crypto::session::seen_base_key::SeenBaseKey;
+use pigeon_crypto::session::{record::SessionRecordAddress, seen_base_key::SeenBaseKey};
 use pigeon_crypto::{account::AccountId, identity_records::device_list::RemoteDevice};
-use pigeon_store::{database::Transaction, error::StoreError, sessions::SessionRows};
+use pigeon_store::{
+    database::Transaction, error::StoreError, outbox::make_due_in, sessions::SessionRows,
+};
 
 mod base_keys;
+mod request_text;
 mod requests;
 
 #[cfg(test)]
@@ -36,10 +47,11 @@ use self::base_keys::list_fresh_state_in;
 pub(super) use self::requests::check_established_request_in;
 #[cfg(test)]
 pub(super) use self::requests::request_cap;
-use self::requests::{RequestCommit, StepError};
+use self::requests::{RequestCommit, RequestStanding, StepError, refuse_replayed_request};
 use super::{Failure, ProfileInbox, ReceiveError, before_contact_store, before_swap, contention};
 use crate::{
     contacts::StoredContact,
+    error::SdkError,
     profile::{
         directory::stored_contacts::ReadContact,
         sessions::{
@@ -55,8 +67,8 @@ pub(super) enum CommitScope<'a> {
     /// A message of a contact: the contact the attached records make is stored
     /// with a compare-and-swap of the record `read` came from.
     Contact {
-        /// The account the message names.
-        account_id: &'a AccountId,
+        /// The device the message was bound to.
+        sender: &'a RemoteDevice,
         /// The contact row as it was read at the start of the open.
         read: Option<&'a ReadContact>,
         /// The contact the acceptance made.
@@ -76,17 +88,31 @@ impl CommitScope<'_> {
     /// of a contact's message, the own account for a sibling's.
     fn list_account(&self) -> &AccountId {
         match self {
-            Self::Contact { account_id, .. } => account_id,
+            Self::Contact { sender, .. } => sender.account_id(),
             Self::Own { holder } => holder.account_id(),
         }
     }
 
-    /// The account whose seen ids the message is looked up in: the sender of a
-    /// contact's message, none for a sibling's.
-    const fn sender_account(&self) -> Option<&AccountId> {
+    /// The device of a contact's message, whose account the seen ids are looked up
+    /// in; none for a sibling's.
+    const fn contact_sender(&self) -> Option<&RemoteDevice> {
         match self {
-            Self::Contact { account_id, .. } => Some(*account_id),
+            Self::Contact { sender, .. } => Some(*sender),
             Self::Own { .. } => None,
+        }
+    }
+
+    /// The account of [`CommitScope::contact_sender`].
+    fn sender_account(&self) -> Option<&AccountId> {
+        self.contact_sender().map(RemoteDevice::account_id)
+    }
+
+    /// Whether the profile held a contact row of the sender when the open started; never for a
+    /// sibling, which has none.
+    const fn contact_held(&self) -> bool {
+        match self {
+            Self::Contact { read, .. } => read.is_some(),
+            Self::Own { .. } => false,
         }
     }
 
@@ -107,6 +133,9 @@ pub(super) struct Committed {
     /// What the seen ids of the sender say of the id and the sender time of its
     /// text.
     pub(super) verdict: SeenVerdict,
+    /// Whether the message brought a new text to a message request, which it may have made: the
+    /// text was kept with the request or was over its bound, and is not handed out.
+    pub(super) request: bool,
 }
 
 /// Runs between the bind and the commit with the base key the commit will
@@ -203,22 +232,35 @@ impl ProfileInbox<'_> {
             .sender_account()
             .map(|_| self.profile.verdict_clock_ms())
             .transpose()?;
+        let restarted = match (scope.contact_sender(), now_ms) {
+            (Some(sender), Some(now_ms)) if fresh_state.is_some() => {
+                let address = SessionRecordAddress::of(sender).map_err(SdkError::from)?;
+                Some((address, seconds_of(now_ms)))
+            }
+            _ => None,
+        };
         let mut committed = None;
         self.transact_in_scope(scope, |writes, tombstone_removed| {
+            self.use_lasts_in(writes)?;
             list_fresh_state_in(writes, scope.list_account(), fresh_state.as_ref())?;
+            if let Some((address, now)) = &restarted {
+                make_due_in(writes, address, None, *now)?;
+            }
             let outcome = bound
                 .commit(&mut SessionRows::new(writes))
                 .map_err(session_commit_error)?;
-            if let (Some(account), Some(now_ms)) = (scope.sender_account(), now_ms) {
-                self.keep_request_in(
+            let standing = match (scope.sender_account(), now_ms) {
+                (Some(account), Some(now_ms)) => Some(self.keep_request_in(
                     writes,
                     &RequestCommit {
                         account,
                         tombstone_removed,
+                        contact_held: scope.contact_held(),
                         now: seconds_of(now_ms),
                     },
-                )?;
-            }
+                )?),
+                _ => None,
+            };
             let verdict = match (
                 scope.sender_account(),
                 outcome.message_id(),
@@ -236,7 +278,22 @@ impl ProfileInbox<'_> {
                 }
                 _ => SeenVerdict::Unseen,
             };
-            committed = Some(Committed { outcome, verdict });
+            if let Some(standing) = standing {
+                refuse_replayed_request(standing, outcome.message_id().is_some(), &verdict)?;
+            }
+            let request = match (scope.contact_sender(), standing, now_ms) {
+                (
+                    Some(sender),
+                    Some(RequestStanding::New | RequestStanding::Open),
+                    Some(now_ms),
+                ) => self.keep_request_text_in(writes, sender, &outcome, &verdict, now_ms)?,
+                _ => false,
+            };
+            committed = Some(Committed {
+                outcome,
+                verdict,
+                request,
+            });
             Ok(also(writes)?)
         })?;
         committed.ok_or(ReceiveError::Contended)
@@ -251,12 +308,12 @@ impl ProfileInbox<'_> {
     ) -> Result<(), ReceiveError> {
         match scope {
             CommitScope::Contact {
-                account_id,
+                sender,
                 read,
                 contact,
             } => self
                 .profile
-                .store_contact_flagged(account_id, *read, contact, writes)
+                .store_contact_flagged(sender.account_id(), *read, contact, writes)
                 .map(drop)
                 .map_err(StepError::of_contact_commit),
             CommitScope::Own { holder } => self

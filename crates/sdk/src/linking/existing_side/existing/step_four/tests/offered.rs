@@ -6,7 +6,7 @@
 //! key the failed list offered. Each test names the behaviour it holds.
 
 use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
-use crate::test_signing::listing_grant;
+use crate::test_support::signing::listing_grant;
 use std::time::Duration;
 
 use pigeon_crypto::clock::timeout;

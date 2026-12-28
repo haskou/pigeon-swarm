@@ -14,12 +14,16 @@ use pigeon_proto::directory::{
     RecordKind,
 };
 
+use super::net::Gate;
 use crate::{
     error::TransportError,
     linking::ListNode,
     port::{DirectoryNode, ViaClient},
-    scripted::kind_key,
+    test_support::mesh::kind_key,
 };
+
+/// Code of a test that the node runs once while it answers.
+type Hook = Box<dyn FnOnce() + Send>;
 
 #[derive(Default)]
 struct State {
@@ -31,6 +35,10 @@ struct State {
     records: HashMap<([u8; 32], u8), Vec<u8>>,
     /// The kinds of the requests received, in order.
     requests: Vec<&'static str>,
+    /// How many requests are left to the one that runs the hook, and the hook.
+    hook: Option<(usize, Hook)>,
+    /// A batch of prekeys waits here for its answer.
+    prekeys_gate: Option<Arc<Gate>>,
 }
 
 /// What the node of one test keeps.
@@ -40,6 +48,26 @@ pub(super) struct Names(Mutex<State>);
 impl Names {
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.lock().expect("names node state")
+    }
+
+    /// Every batch of prekeys waits at `gate` for its answer.
+    pub(super) fn hold_prekeys(&self, gate: &Arc<Gate>) {
+        self.state().prekeys_gate = Some(Arc::clone(gate));
+    }
+
+    /// A slow answer to `request`, when the test asked for one.
+    async fn wait_for(&self, request: &DirectoryRequest) {
+        let gate = {
+            let mut state = self.state();
+            match (request, state.prekeys_gate.clone()) {
+                (DirectoryRequest::PublishPrekeys(_), Some(gate)) => {
+                    state.requests.push("held prekeys");
+                    gate
+                }
+                _ => return,
+            }
+        };
+        gate.pass().await;
     }
 
     /// The next publishes are answered with `answers`, in order.
@@ -64,9 +92,29 @@ impl Names {
         self.state().published.len()
     }
 
-    /// The kinds of the requests received, in order: `publish`, `lookup`, `search`, `fetch`.
+    /// The kinds of the requests received, in order: `publish`, `lookup`, `search`, `fetch` and
+    /// `prekeys` for a batch of prekeys, which it refuses.
     pub(super) fn requests(&self) -> Vec<&'static str> {
         self.state().requests.clone()
+    }
+
+    /// The request number `number` from now on (1 is the next) is answered at once, after `hook` ran:
+    /// what the hook does is there at the same poll as the answer.
+    pub(super) fn before_the_answer(&self, number: usize, hook: impl FnOnce() + Send + 'static) {
+        self.state().hook = Some((number, Box::new(hook)));
+    }
+
+    fn run_the_hook(&self) {
+        let due = {
+            let mut state = self.state();
+            if let Some((left, _)) = &mut state.hook {
+                *left -= 1;
+            }
+            state.hook.take_if(|(left, _)| *left == 0)
+        };
+        if let Some((_, hook)) = due {
+            hook();
+        }
     }
 
     fn answer(&self, request: DirectoryRequest) -> DirectoryResponse {
@@ -111,6 +159,10 @@ impl Names {
                         },
                     )
             }
+            DirectoryRequest::PublishPrekeys(_) => {
+                state.requests.push("prekeys");
+                DirectoryResponse::error(ErrorCode::Invalid)
+            }
             _ => DirectoryResponse::error(ErrorCode::Invalid),
         }
     }
@@ -152,7 +204,11 @@ impl DirectoryNode for Directory {
     ) -> Result<DirectoryResponse, TransportError> {
         match self {
             Self::List(node) => node.request(request, via).await,
-            Self::Names(names) => Ok(names.answer(request)),
+            Self::Names(names) => {
+                names.run_the_hook();
+                names.wait_for(&request).await;
+                Ok(names.answer(request))
+            }
         }
     }
 }

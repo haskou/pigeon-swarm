@@ -206,12 +206,6 @@ impl MailboxSchedule {
         self.rotated_for.values()
     }
 
-    /// Whether a rotation has been done for `key`.
-    #[must_use]
-    pub fn is_rotated_for(&self, key: &DeviceAuthPublicKey) -> bool {
-        self.rotated_for.contains_key(&key.serialize())
-    }
-
     /// The rounds that are not completed, in the order they were written.
     #[must_use]
     pub fn rounds(&self) -> &[Round] {

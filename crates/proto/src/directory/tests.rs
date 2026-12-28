@@ -13,6 +13,21 @@ use super::limits::{
 };
 use super::*;
 
+/// The whole message the device key signs for `bundle`.
+fn bundle_message(bundle: &DeviceBundle) -> Vec<u8> {
+    [DEVICE_BUNDLE_DOMAIN.as_bytes(), &bundle.signed_fields()].concat()
+}
+
+/// The whole message the device key signs for `batch` at `node_peer_id`.
+fn batch_message(
+    batch: &PrekeyBatch,
+    node_peer_id: &[u8],
+) -> Result<Vec<u8>, DirectoryEncodingError> {
+    batch
+        .signed_fields(node_peer_id)
+        .map(|fields| [PREKEY_BATCH_DOMAIN.as_bytes(), &fields].concat())
+}
+
 fn bundle() -> DeviceBundle {
     let mut kyber = Box::new([0x22_u8; KYBER_PREKEY_BYTES]);
     kyber[0] = 0x0A;
@@ -180,7 +195,7 @@ fn values_with_an_invalid_device_id_cannot_be_encoded_or_signed() {
     let mut batch = batch(1);
     batch.device_id = 0;
     assert_eq!(
-        batch.signed_message(b"node"),
+        batch.signed_fields(b"node"),
         Err(DirectoryEncodingError::InvalidDeviceId(0))
     );
 }
@@ -416,10 +431,10 @@ fn the_bundle_signed_message_is_the_adr_layout() {
     expected.extend_from_slice(&[0x00, 0x12, 0x34, 0x56]);
     expected.extend_from_slice(bundle.kyber_prekey.public_key.as_slice());
     expected.extend_from_slice(&[0x33; 64]);
-    assert_eq!(bundle.signed_message(), expected);
+    assert_eq!(bundle_message(&bundle), expected);
     assert_eq!(
         expected.len(),
-        DEVICE_BUNDLE_DOMAIN.len() + DEVICE_BUNDLE_CONTENT_BYTES - SIGNATURE_BYTES
+        DEVICE_BUNDLE_DOMAIN.as_bytes().len() + DEVICE_BUNDLE_CONTENT_BYTES - SIGNATURE_BYTES
     );
 }
 
@@ -427,7 +442,7 @@ fn the_bundle_signed_message_is_the_adr_layout() {
 fn the_bundle_signature_is_not_part_of_its_signed_message() {
     let mut other = bundle();
     other.signature = [0x99; 64];
-    assert_eq!(other.signed_message(), bundle().signed_message());
+    assert_eq!(bundle_message(&other), bundle_message(&bundle()));
 }
 
 #[test]
@@ -444,20 +459,20 @@ fn the_batch_signed_message_is_the_adr_layout() {
         expected.extend_from_slice(&id.to_be_bytes());
         expected.extend_from_slice(&[0x05; 33]);
     }
-    assert_eq!(batch.signed_message(b"node"), Ok(expected));
+    assert_eq!(batch_message(&batch, b"node"), Ok(expected));
 }
 
 #[test]
 fn a_batch_signed_for_one_node_differs_from_the_same_batch_for_another() {
     let batch = batch(1);
     assert_ne!(
-        batch.signed_message(b"node-a").expect("valid"),
-        batch.signed_message(b"node-b").expect("valid")
+        batch.signed_fields(b"node-a").expect("valid"),
+        batch.signed_fields(b"node-b").expect("valid")
     );
     // The length prefix keeps a peer id from absorbing the account id.
     assert_ne!(
-        batch.signed_message(b"node").expect("valid"),
-        batch.signed_message(b"node\xa0").expect("valid")
+        batch.signed_fields(b"node").expect("valid"),
+        batch.signed_fields(b"node\xa0").expect("valid")
     );
 }
 
@@ -465,7 +480,7 @@ fn a_batch_signed_for_one_node_differs_from_the_same_batch_for_another() {
 #[test]
 fn a_batch_message_for_a_node_peer_id_of_256_bytes_is_refused() {
     assert_eq!(
-        batch(1).signed_message(&[1; 256]),
+        batch(1).signed_fields(&[1; 256]),
         Err(DirectoryEncodingError::FieldLength {
             field: DirectoryField::NodePeerId,
             len: 256
@@ -475,8 +490,8 @@ fn a_batch_message_for_a_node_peer_id_of_256_bytes_is_refused() {
 
 #[test]
 fn the_domains_are_the_registered_strings() {
-    assert_eq!(DEVICE_BUNDLE_DOMAIN, b"pigeon.device-bundle.v1");
-    assert_eq!(PREKEY_BATCH_DOMAIN, b"pigeon.prekey-batch.v1");
+    assert_eq!(DEVICE_BUNDLE_DOMAIN.as_bytes(), b"pigeon.device-bundle.v1");
+    assert_eq!(PREKEY_BATCH_DOMAIN.as_bytes(), b"pigeon.prekey-batch.v1");
 }
 
 /// A record one byte over the one record cap, or one that fits the whole

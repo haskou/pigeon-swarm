@@ -11,6 +11,7 @@ use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_store::contacts::{
     ContactRecord, KeyAddedAt, PlantedRow, RevokedKey, load, plant_row_for_a_test, replace,
+    shows_a_removed_device_in,
 };
 use pigeon_store::error::{ContactError, StoreError};
 
@@ -116,6 +117,58 @@ fn a_planted_row_is_stored_as_written_and_judged_by_the_load_path() {
     let broken = PlantedRow { floor: 0, ..row };
     plant_row_for_a_test(&profile.database, &alice, &broken).unwrap();
     assert!(matches!(load(&profile.database, &alice), Err(error) if error == MALFORMED));
+}
+
+#[test]
+fn a_contact_shows_a_removed_device_by_a_revoked_key_or_by_its_floor() {
+    let (alice, pin) = account_of(ALICE_SEED);
+    let keys = Keys::new();
+    let fresh = || contact(&pin, (1, b"doc"), (20, b"list"));
+    let pairs_only = Holding::of(&fresh()).guard(vec![keys.l], vec![keys.p]);
+    let floor_only = Holding::of(&fresh()).checkpoint(15, 1, Vec::new());
+    let cases = [
+        ("a list of active devices only", fresh(), false),
+        (
+            "known keys and none revoked",
+            pairs_only.on(fresh()).unwrap(),
+            false,
+        ),
+        (
+            "a revoked key and no floor",
+            Holding::revoking(vec![keys.j]).on(fresh()).unwrap(),
+            true,
+        ),
+        (
+            "a floor and no revoked key",
+            floor_only.on(fresh()).unwrap(),
+            true,
+        ),
+    ];
+    for (case, record, expected) in cases {
+        let profile = Profile::new();
+        let shown = || {
+            profile
+                .database
+                .transaction(|transaction| shows_a_removed_device_in(transaction, &alice))
+        };
+        assert_eq!(shown(), Ok(false), "no contact");
+        replace(&profile.database, &alice, None, &record).unwrap();
+
+        assert_eq!(shown(), Ok(expected), "{case}");
+    }
+}
+
+#[test]
+fn a_damaged_contact_does_not_say_whether_a_device_was_removed() {
+    let profile = Profile::new();
+    let (alice, _) = account_of(ALICE_SEED);
+    plant_contact_row(&profile.database, &record_name(&alice), b"no contact");
+
+    let shown = profile
+        .database
+        .transaction(|transaction| shows_a_removed_device_in(transaction, &alice));
+
+    assert_eq!(shown, Err(MALFORMED));
 }
 
 #[test]

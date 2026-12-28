@@ -3,7 +3,8 @@
 //! send queues, keeps or hands to a node, and a clock the test moves. A conversation with a queued
 //! or pending copy keeps every row, an awaiting copy keeps its row and the ones after it, setting
 //! retention on or lower prunes at once, and the schedule runs the prune again after a day. The
-//! chunk and the verdict are tested in `pigeon-store` and `pigeon-core`.
+//! chunk and the verdict are tested in `pigeon-store` and `pigeon-core`; what may happen between two
+//! parts of a run is in `parts`.
 
 use std::time::Duration;
 
@@ -12,11 +13,14 @@ use pigeon_core::outbox::state::Trigger;
 use pigeon_store::history;
 
 use super::{
+    outbox_paths::PostMode,
     outbox_resend::refusal,
     pending_scene::{Kept, parties, start},
     *,
 };
 use crate::{DeliveryState, messenger::Delivery};
+
+mod parts;
 
 const DAY: Duration = Duration::from_hours(24);
 
@@ -231,6 +235,72 @@ async fn an_awaiting_copy_keeps_its_row_and_every_row_after_it() {
             .unwrap()
             .is_some()
     );
+}
+
+#[tokio::test]
+async fn an_awaiting_copy_past_the_age_limit_of_its_text_holds_no_row_and_a_clock_with_no_time_prunes_nothing()
+ {
+    let clock = start();
+    let (alice, bob, node) = parties(&clock).await;
+    let mut run = Kept::stored(&alice, &bob, node, clock.clone()).await;
+    let id = run.send(b"awaiting text").await.unwrap().copies()[0].id;
+    fill(&alice, &bob, 130);
+    alice
+        .profile
+        .set_history_retention(Some(setting(100)))
+        .unwrap();
+    assert_eq!(
+        rows(&alice, &bob),
+        131,
+        "the copy may still be sealed again"
+    );
+    let before_1970 =
+        clock.now().duration_since(std::time::UNIX_EPOCH).unwrap() + Duration::from_secs(1);
+    clock.set_back(before_1970);
+    alice.profile.set_history_retention(None).unwrap();
+
+    alice
+        .profile
+        .set_history_retention(Some(setting(100)))
+        .unwrap();
+
+    assert_eq!(rows(&alice, &bob), 131, "no time: no copy is called old");
+    clock.advance(before_1970);
+    run.pass(DAY * 7);
+    alice.profile.prune_history_when_due();
+    assert_eq!(rows(&alice, &bob), 100);
+    assert_eq!(
+        run.state(&id),
+        Some(DeliveryState::Sent),
+        "the prune ends no copy"
+    );
+}
+
+#[tokio::test]
+async fn a_new_open_deletes_the_old_rows_although_its_node_refuses_every_read_of_the_mailbox() {
+    let clock = start();
+    let (mut alice, bob, node) = parties(&clock).await;
+    let parts = (node.mesh.clone(), std::sync::Arc::clone(&node.directory));
+    {
+        let _run = Kept::stored(&alice, &bob, node, clock.clone()).await;
+        alice
+            .profile
+            .set_history_retention(Some(setting(100)))
+            .unwrap();
+        fill(&alice, &bob, 150);
+    }
+    alice.restart();
+    let node = super::history::OneNode {
+        mesh: parts.0,
+        directory: parts.1,
+    };
+    let mut run = Kept::stored(&alice, &bob, node, clock).await;
+    run.post.set_mode(PostMode::Refuses);
+
+    assert!(run.inbox.poll().await.unwrap().is_none());
+
+    assert!(run.inbox.last_mailbox_error().is_some());
+    assert_eq!(rows(&alice, &bob), 100);
 }
 
 #[tokio::test]

@@ -11,17 +11,19 @@ use std::{any::Any, path::PathBuf};
 use clap::{ArgMatches, error::ErrorKind, parser::MatchesError};
 use pigeon_platform::error_chain::chain_text;
 use pigeon_sdk::{
-    DeviceId, NoticeAnswer, RetentionSetting,
+    ContactDeviceChangeKind, DeviceId, NoticeAnswer, RetentionSetting,
     node_address::{NodeEndpoint, ThirdPartyAddresses},
     profile::FirstRunChoice,
 };
 
 use super::{
-    AcceptInvitationArgs, AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs,
-    Command, CreateIdentityArgs, DeleteHistoryArgs, DevicesArgs, DialArgs,
-    ForgetKeyStoreAttemptsArgs, HistoryRetentionArgs, LinkDeviceArgs, NetworkIdBytes, NodeIdArgs,
-    ProfileArgs, PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs,
-    RevokeDeviceArgs, SendArgs, TrustArgs, UnlockArgs,
+    AcceptInvitationArgs, AccountIdBytes, AddContactArgs, AnswerChangeArgs, ApproveLinkArgs,
+    ChangePasswordArgs, Command, ContactDevicesArgs, CreateIdentityArgs, DeleteHistoryArgs,
+    DevicesArgs, DialArgs, EndNetworkArgs, ForgetKeyStoreAttemptsArgs, HistoryRetentionArgs,
+    JoinNetworkArgs, LinkDeviceArgs, ListNetworksArgs, NetworkIdBytes, NodeIdArgs, ProfileArgs,
+    PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs,
+    ResendFirstPublicationArgs, RevokeDeviceArgs, SeenChange, SendArgs, TrustArgs, UnlockArgs,
+    UseNetworkArgs,
     definition::{self, id},
 };
 
@@ -92,6 +94,15 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
         "receive" => receive(&mut matches).map(Command::Receive),
         "add-contact" => add_contact(&mut matches).map(Command::AddContact),
         "accept-invitation" => accept_invitation(&mut matches).map(Command::AcceptInvitation),
+        "end-network" => Ok(Command::EndNetwork(EndNetworkArgs {
+            profile: profile(&mut matches)?,
+            network: required::<NetworkIdBytes>(&mut matches, id::NETWORK)?,
+            even_if_revocation_waits: switch(&mut matches, id::EVEN_IF_REVOCATION_WAITS)?,
+        })),
+        "use-network" => Ok(Command::UseNetwork(UseNetworkArgs {
+            profile: profile(&mut matches)?,
+            network: required::<NetworkIdBytes>(&mut matches, id::NETWORK)?,
+        })),
         "verify" => trust(&mut matches).map(Command::Verify),
         "reconfirm" => trust(&mut matches).map(Command::Reconfirm),
         "delete-history" => delete_history(&mut matches).map(Command::DeleteHistory),
@@ -106,10 +117,31 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
         "devices" => Ok(Command::Devices(DevicesArgs {
             profile: profile(&mut matches)?,
         })),
+        "contact-devices" => contact_devices(&mut matches).map(Command::ContactDevices),
         "revoke-device" => revoke_device(&mut matches).map(Command::RevokeDevice),
+        "resend-first-publication" => Ok(Command::ResendFirstPublication(
+            ResendFirstPublicationArgs {
+                profile: profile(&mut matches)?,
+                node: optional::<String>(&mut matches, id::NODE)?,
+                dial: dial(&mut matches)?,
+            },
+        )),
+        "list-networks" => Ok(Command::ListNetworks(ListNetworksArgs {
+            profile: profile(&mut matches)?,
+            node: required::<String>(&mut matches, id::NODE)?,
+            dial: dial(&mut matches)?,
+        })),
+        "join-network" => Ok(Command::JoinNetwork(JoinNetworkArgs {
+            profile: profile(&mut matches)?,
+            node: required::<String>(&mut matches, id::NODE)?,
+            network: required::<NetworkIdBytes>(&mut matches, id::NETWORK)?,
+            member_file: required::<PathBuf>(&mut matches, id::MEMBER_FILE)?,
+            dial: dial(&mut matches)?,
+        })),
         "publish-device-list" => Ok(Command::PublishDeviceList(PublishDeviceListArgs {
             profile: profile(&mut matches)?,
             node: required::<String>(&mut matches, id::NODE)?,
+            network: required::<NetworkIdBytes>(&mut matches, id::NETWORK)?,
             dial: dial(&mut matches)?,
         })),
         "link-device" => Ok(Command::LinkDevice(LinkDeviceArgs {
@@ -181,6 +213,7 @@ fn add_contact(matches: &mut ArgMatches) -> Result<AddContactArgs, ExtractError>
     Ok(AddContactArgs {
         profile: profile(matches)?,
         card: required::<PathBuf>(matches, id::CARD)?,
+        network: required::<NetworkIdBytes>(matches, id::NETWORK)?,
         dial: dial(matches)?,
     })
 }
@@ -291,6 +324,30 @@ fn answer_change(matches: &mut ArgMatches) -> Result<AnswerChangeArgs, ExtractEr
         profile: profile(matches)?,
         change: required::<u64>(matches, id::CHANGE)?,
         answer,
+    })
+}
+
+/// `--got-it` and `--count` come together or not at all (the definition), so one without the
+/// other is a miss of the definition.
+fn contact_devices(matches: &mut ArgMatches) -> Result<ContactDevicesArgs, ExtractError> {
+    let count = optional::<u32>(matches, id::COUNT)?;
+    let kind = match optional::<String>(matches, id::GOT_IT)?.as_deref() {
+        None => None,
+        Some(definition::GOT_IT_REMOVED) => Some(ContactDeviceChangeKind::Removed),
+        Some(definition::GOT_IT_ADDED) => Some(ContactDeviceChangeKind::Added),
+        // The value parser admits the words above and no other.
+        Some(_) => return Err(ExtractError::Missing(id::GOT_IT)),
+    };
+    let got_it = match (kind, count) {
+        (None, None) => None,
+        (Some(kind), Some(count)) => Some(SeenChange { kind, count }),
+        (Some(_), None) => return Err(ExtractError::Missing(id::COUNT)),
+        (None, Some(_)) => return Err(ExtractError::Missing(id::GOT_IT)),
+    };
+    Ok(ContactDevicesArgs {
+        profile: profile(matches)?,
+        account: required::<AccountIdBytes>(matches, id::ACCOUNT)?,
+        got_it,
     })
 }
 

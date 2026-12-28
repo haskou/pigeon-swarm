@@ -6,6 +6,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod ways;
+
+use crate::history::support::store_contact;
 use crate::mailbox_common;
 use crate::shared::plant_contact_row;
 
@@ -14,11 +17,10 @@ use pigeon_crypto::account::AccountId;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::mothers;
 use pigeon_crypto::seed::Seed;
-use pigeon_store::contacts::{ContactRecord, SignedRecord, replace};
 use pigeon_store::correspondents::{
-    accepted_account_ids, add, add_carried_in, add_in, contains, contains_in,
+    accepted_account_ids, accepted_account_ids_in, add_carried_in, add_for_a_test, add_in,
+    contains, contains_in, plant_row_for_a_test,
 };
-use pigeon_store::database::Database;
 use pigeon_store::error::{ContactError, StoreError};
 
 const SEED_ONE: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -46,7 +48,7 @@ fn a_correspondent_record_round_trips() {
     let (path, database) = new_database(&directory, &database_key);
     let accepted = account_of(SEED_ONE);
 
-    add(&database, &accepted).unwrap();
+    add_for_a_test(&database, &accepted).unwrap();
     drop(database);
 
     let database = reopen(&path, &root_key, &wrapped);
@@ -57,8 +59,8 @@ fn a_correspondent_record_round_trips() {
             .unwrap()
             .unwrap()
             .as_slice(),
-        [1_u8].as_slice(),
-        "the record is the one format byte under the lower-case hex name"
+        [2_u8, 4].as_slice(),
+        "the record is the format byte and the way under the lower-case hex name"
     );
 }
 
@@ -67,7 +69,7 @@ fn an_account_never_added_is_not_a_correspondent() {
     let (_, database_key, _) = real_keys(PASSWORD);
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
-    add(&database, &account_of(SEED_ONE)).unwrap();
+    add_for_a_test(&database, &account_of(SEED_ONE)).unwrap();
 
     assert!(!contains(&database, &account_of(SEED_TWO)).unwrap());
 }
@@ -78,9 +80,9 @@ fn adding_a_correspondent_twice_changes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     let accepted = account_of(SEED_ONE);
-    add(&database, &accepted).unwrap();
+    add_for_a_test(&database, &accepted).unwrap();
 
-    add(&database, &accepted).unwrap();
+    add_for_a_test(&database, &accepted).unwrap();
 
     assert!(contains(&database, &accepted).unwrap());
     assert_eq!(
@@ -98,7 +100,7 @@ fn a_correspondent_record_with_a_trailing_byte_is_refused_whole() {
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     let damaged = account_of(SEED_ONE);
-    database.put(&record_name(&damaged), &[1, 0]).unwrap();
+    plant_row_for_a_test(&database, &damaged, &[2, 1, 0]).unwrap();
 
     assert_eq!(
         contains(&database, &damaged),
@@ -106,7 +108,7 @@ fn a_correspondent_record_with_a_trailing_byte_is_refused_whole() {
         "a damaged record is never read as not a correspondent"
     );
     assert_eq!(
-        add(&database, &damaged),
+        add_for_a_test(&database, &damaged),
         Err(StoreError::Contact(ContactError::CorrespondentMalformed))
     );
     assert_eq!(
@@ -115,7 +117,7 @@ fn a_correspondent_record_with_a_trailing_byte_is_refused_whole() {
             .unwrap()
             .unwrap()
             .as_slice(),
-        [1_u8, 0].as_slice(),
+        [2_u8, 1, 0].as_slice(),
         "nothing is written over a damaged record"
     );
 }
@@ -127,8 +129,8 @@ fn a_correspondent_record_of_an_unknown_format_is_refused() {
     let (_, database) = new_database(&directory, &database_key);
     let unknown = account_of(SEED_ONE);
     let empty = account_of(SEED_TWO);
-    database.put(&record_name(&unknown), &[2]).unwrap();
-    database.put(&record_name(&empty), &[]).unwrap();
+    plant_row_for_a_test(&database, &unknown, &[2]).unwrap();
+    plant_row_for_a_test(&database, &empty, &[]).unwrap();
 
     assert_eq!(
         contains(&database, &unknown),
@@ -184,7 +186,7 @@ fn a_carried_account_is_the_record_of_its_account() {
             .unwrap()
             .unwrap()
             .as_slice(),
-        [1_u8].as_slice(),
+        [2_u8, 4].as_slice(),
         "the same name and the same value as `add_in`"
     );
     assert!(!contains(&database, &account_of(SEED_TWO)).unwrap());
@@ -196,7 +198,7 @@ fn a_carried_account_that_is_already_a_correspondent_changes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     let accepted = account_of(SEED_ONE);
-    add(&database, &accepted).unwrap();
+    add_for_a_test(&database, &accepted).unwrap();
 
     database
         .transaction(|transaction| add_carried_in(transaction, accepted.as_bytes()))
@@ -236,7 +238,7 @@ fn add_carried_in_refuses_a_malformed_stored_record_and_keeps_it() {
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     let damaged = account_of(SEED_ONE);
-    database.put(&record_name(&damaged), &[1, 0]).unwrap();
+    plant_row_for_a_test(&database, &damaged, &[2, 1, 0]).unwrap();
 
     let refused =
         database.transaction(|transaction| add_carried_in(transaction, damaged.as_bytes()));
@@ -251,25 +253,9 @@ fn add_carried_in_refuses_a_malformed_stored_record_and_keeps_it() {
             .unwrap()
             .unwrap()
             .as_slice(),
-        [1_u8, 0].as_slice(),
+        [2_u8, 1, 0].as_slice(),
         "nothing is written over a damaged record"
     );
-}
-
-/// Stores a contact of the account of `seed`: its real identity document, pinned to its own key.
-fn store_contact(database: &Database, seed: &[u8]) -> AccountId {
-    let seed = Seed::from_provisioning(seed).unwrap();
-    let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
-    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    let account = *signer.keys().account_id();
-    let record = ContactRecord::new(
-        &account,
-        signer.keys().identity_pq_public_key().clone(),
-        SignedRecord::new(1, signer.identity_doc(1, Vec::new(), None).unwrap()).unwrap(),
-        SignedRecord::new(1, b"list".to_vec()).unwrap(),
-    );
-    replace(database, &account, None, &record).unwrap();
-    account
 }
 
 fn contact_row_name(account_id: &AccountId) -> String {
@@ -282,10 +268,10 @@ fn the_listing_holds_the_accepted_correspondents_that_have_a_contact_and_no_othe
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     let accepted = store_contact(&database, SEED_ONE);
-    add(&database, &accepted).unwrap();
+    add_for_a_test(&database, &accepted).unwrap();
     let stranger = store_contact(&database, SEED_TWO);
     let no_contact = account_of(mothers::provisioning_c());
-    add(&database, &no_contact).unwrap();
+    add_for_a_test(&database, &no_contact).unwrap();
     // The row of a stranger is never read: damaged, it changes nothing.
     plant_contact_row(&database, &contact_row_name(&stranger), b"not a contact");
 
@@ -301,23 +287,40 @@ fn a_damaged_correspondent_record_or_contact_row_is_skipped_and_counted() {
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     let sound = store_contact(&database, SEED_ONE);
-    add(&database, &sound).unwrap();
+    add_for_a_test(&database, &sound).unwrap();
     let damaged_contact = store_contact(&database, SEED_TWO);
-    add(&database, &damaged_contact).unwrap();
+    add_for_a_test(&database, &damaged_contact).unwrap();
     plant_contact_row(
         &database,
         &contact_row_name(&damaged_contact),
         b"not a contact",
     );
     let damaged_record = store_contact(&database, mothers::provisioning_c());
-    database
-        .put(&record_name(&damaged_record), &[1, 0])
-        .unwrap();
+    plant_row_for_a_test(&database, &damaged_record, &[2, 1, 0]).unwrap();
 
     let listed = accepted_account_ids(&database).unwrap();
 
     assert_eq!(listed.accounts, vec![sound]);
     assert_eq!(listed.skipped, 2, "each damaged record is counted");
+}
+
+#[test]
+fn the_listing_inside_a_transaction_sees_what_that_transaction_wrote() {
+    let (_, database_key, _) = real_keys(PASSWORD);
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let account = store_contact(&database, SEED_ONE);
+
+    let (before, after) = database
+        .transaction(|transaction| {
+            let before = accepted_account_ids_in(transaction)?;
+            add_in(transaction, &account)?;
+            Ok::<_, StoreError>((before, accepted_account_ids_in(transaction)?))
+        })
+        .unwrap();
+
+    assert_eq!(before.accounts, Vec::<AccountId>::new());
+    assert_eq!(after.accounts, vec![account]);
 }
 
 #[test]
@@ -367,8 +370,8 @@ fn contains_in_refuses_a_record_that_does_not_read_back() {
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     let accepted = account_of(SEED_ONE);
-    add(&database, &accepted).unwrap();
-    database.put(&record_name(&accepted), &[1, 0]).unwrap();
+    add_for_a_test(&database, &accepted).unwrap();
+    plant_row_for_a_test(&database, &accepted, &[2, 1, 0]).unwrap();
 
     let read = database.transaction(|transaction| contains_in(transaction, &accepted));
 

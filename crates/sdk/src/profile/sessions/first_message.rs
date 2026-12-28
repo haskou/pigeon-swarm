@@ -13,13 +13,15 @@
 //! (`established.rs`, step 2) and the transaction of step 6 (`store.rs`); the
 //! claimed account of step 1 is read in `open_once`. The contact branch is
 //! `contact.rs` (acceptance of the attached records, `commit.rs`); the own
-//! branch is `own_account.rs`.
+//! branch is `own_account.rs`. The setting that refuses strangers is asked
+//! before any of them (`strangers.rs`).
 
 use std::sync::Arc;
 
+use crate::error::StoreCause;
 use crate::profile::devices::grants::gate::{Held, IntroAnswer};
 use crate::profile::transaction::SWAP_ROUNDS;
-use crate::profile::{AckDue, Profile};
+use crate::profile::{AckDue, Profile, UseOfNetwork};
 use pigeon_core::{
     account::Account,
     inbox::{
@@ -30,6 +32,7 @@ use pigeon_core::{
     seen_messages::SenderTimeRefusal,
 };
 use pigeon_crypto::{account::AccountId, clock::Clock};
+use pigeon_store::{database::Transaction, error::StoreError};
 
 mod begin;
 mod commit;
@@ -38,11 +41,17 @@ mod error;
 mod established;
 mod list_due;
 mod own_account;
+#[cfg(test)]
+mod read_for_tests;
 mod received;
 mod store;
+mod strangers;
 
 pub use error::ReceiveError;
 use error::contention;
+pub(crate) use list_due::ContactListFetch;
+#[cfg(test)]
+pub(crate) use read_for_tests::Read;
 pub(crate) use received::{ContactListLearner, Received, ReceiverDirectory};
 
 /// What an open hands out: the text or control message, and what the receiver
@@ -94,12 +103,19 @@ pub struct ProfileInbox<'profile> {
     /// The account of the device whose message the last open refused with
     /// [`ReceiveError::ContactListDue`], assigned by every open.
     list_due: Option<AccountId>,
+    /// The use of the network whose mailbox and intro queue the blobs come from
+    /// ([`ProfileInbox::reading`]): the acknowledgement of a text goes out there and nowhere else,
+    /// and no message is opened once the use is over. `None` for a reader that does not say, whose
+    /// texts are never acknowledged.
+    used: Option<UseOfNetwork>,
 }
 
 impl Profile {
     /// A receiving side over the private prekeys this profile holds. It reads
     /// the record at the first open, so a profile that holds none is refused
-    /// there ([`ReceiveError::NoHeldPrekeys`]).
+    /// there ([`ReceiveError::NoHeldPrekeys`]). A text it opens is not acknowledged to its sender:
+    /// the network the blob came in is not known here, and an acknowledgement never goes out in
+    /// another one. A [`Receiver`](crate::Receiver) reads one network and acknowledges.
     #[must_use]
     pub fn inbox(&self, clock: Arc<dyn Clock>) -> ProfileInbox<'_> {
         ProfileInbox {
@@ -109,6 +125,7 @@ impl Profile {
             duplicate_ack: None,
             asks_for_contact_lists: false,
             list_due: None,
+            used: None,
         }
     }
 }
@@ -149,11 +166,12 @@ impl ProfileInbox<'_> {
     /// for a control message, once the records no longer hold anything the blob
     /// spent. The text names its sender only when a list served in this open
     /// confirmed the device, else it is [`Received::Unconfirmed`]: after a lock
-    /// the profile has fetched no list yet, so a message of a held contact is
+    /// the profile has fetched no list yet, so a message of an accepted contact is
     /// unconfirmed here until a send or an accept fetched the contact's list in
     /// this open, or the inbox is read by a receiver that fetches it
-    /// ([`ProfileInbox::asking_for_contact_lists`], once per contact per open,
-    /// ADR 0002 section 2.10, R7 receive side). A grant goes
+    /// ([`ProfileInbox::asking_for_contact_lists`], ADR 0002 section 2.10, R7
+    /// receive side). A text of a message request is kept
+    /// with it and is never handed out ([`Received::Request`]). A grant goes
     /// to the gate, never out. Crate-private (ADR 0025 section 2.8.4, rule A1).
     pub(crate) fn open(
         &mut self,
@@ -182,13 +200,18 @@ impl ProfileInbox<'_> {
     }
 
     /// [`ProfileInbox::open_from`] with the replies the open minted, for the
-    /// receiver ([`Opened`]).
+    /// receiver ([`Opened`]). The left-over rows of every contact are swept
+    /// before the first one of this open; a sweep that fails is the error of this
+    /// receive, which leaves the blob to be read again.
     pub(crate) fn open_handing(
         &mut self,
         account: &Account,
         blob: &[u8],
         source: BlobSource,
     ) -> Result<Opened, ReceiveError> {
+        self.profile
+            .sweep_contacts()
+            .map_err(|error| ReceiveError::Store(StoreCause(error)))?;
         for _ in 0..SWAP_ROUNDS {
             match self.open_once(account, blob, source) {
                 Err(ReceiveError::Contended) => {}
@@ -214,6 +237,7 @@ impl ProfileInbox<'_> {
         // up: the own account has its own branch, and a foreign claim under
         // the own key is refused here (spec section 3.11.3 step 1).
         let branch = route::route(account, &claimed)?;
+        self.refuse_stranger(branch, &claimed.account_id)?;
         let starts_session = Inbox::starts_session(blob)?;
         // A session-starting blob is opened on the held set as the store has it
         // now (ADR 0014 section 2.6.1): a key another handle added opens, and one
@@ -291,12 +315,32 @@ impl ProfileInbox<'_> {
     }
 
     /// This inbox, read by a receiver that fetches the list of a held contact: a message of
-    /// an accepted correspondent that no list of this open confirms is then refused once per
-    /// contact per open with [`ReceiveError::ContactListDue`] (`list_due.rs`).
+    /// an accepted correspondent that no list of this open confirms is then refused with
+    /// [`ReceiveError::ContactListDue`] while its list is due or it is held (`list_due.rs`).
     #[must_use]
     pub(crate) const fn asking_for_contact_lists(mut self) -> Self {
         self.asks_for_contact_lists = true;
         self
+    }
+
+    /// This inbox, for the blobs of the mailbox and the intro queue of the network of `used`.
+    #[must_use]
+    pub(crate) fn reading(mut self, used: &UseOfNetwork) -> Self {
+        self.used = Some(used.clone());
+        self
+    }
+
+    /// Refuses the open of a message whose network this device stopped using since the reader
+    /// began, inside the transaction of the open: the ratchet step rolls back and the blob stays at
+    /// the node, unconfirmed, for a later use.
+    ///
+    /// # Errors
+    /// As [`Profile::in_use_in`].
+    fn use_lasts_in(&self, transaction: &Transaction<'_>) -> Result<(), StoreError> {
+        match &self.used {
+            Some(used) => self.profile.in_use_in(transaction, used),
+            None => Ok(()),
+        }
     }
 
     /// An inbox over the record as it is now.

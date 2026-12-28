@@ -9,10 +9,14 @@
 //! remove.
 
 use super::{NEW_PASSWORD, Scene, memory_slot, shown_code, up_to_the_account_numbers};
-use pigeon_test_support::files;
+use pigeon_test_support::{files, login_keychain};
 
 #[test]
 fn a_link_whose_activation_cannot_remove_old_files_tells_the_user_which_files_remain() {
+    if login_keychain::is_the_key_store_of(std::env::consts::OS) {
+        eprintln!("{}", login_keychain::NOT_RUN);
+        return;
+    }
     let scene = Scene::new();
     let profile = &scene.new_profile;
     let directory = profile.parent().unwrap();

@@ -335,6 +335,7 @@ fn own_grant(existing: &Existing, network: Vec<u8>) -> CarriedGrant {
             MailboxId::new([7; 32]),
             &write_key,
             1,
+            crate::grant_node::node_for_tests(1),
         ),
     )
 }

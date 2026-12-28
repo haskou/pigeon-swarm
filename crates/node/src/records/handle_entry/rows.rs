@@ -11,7 +11,7 @@
 
 use pigeon_crypto::handle::index_key::IndexKind;
 use pigeon_proto::directory::handle_limits::HANDLE_INDEX_KEY_BYTES;
-use pigeon_proto::handle_entry::{HANDLE_ENTRY_LIFETIME_SECONDS, SignedHandleEntry};
+use pigeon_proto::handle_entry::{HANDLE_ENTRY_LIFETIME_SECONDS, HandleKind, SignedHandleEntry};
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 
@@ -48,11 +48,12 @@ pub(super) fn column(value: u64) -> Result<i64, RecordStoreError> {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Held {
     pub(super) record: Vec<u8>,
+    pub(super) kind: HandleKind,
     pub(super) version: u64,
     pub(super) published_at: u64,
 }
 
-/// The live record of `account_id` under `slot`, with its version and
+/// The live record of `account_id` under `slot`, with its kind, version and
 /// `published_at` read back from its bytes.
 pub(super) fn held(
     connection: &Connection,
@@ -86,6 +87,7 @@ pub(super) fn held(
     }
     Ok(Some(Held {
         record,
+        kind: fields.kind,
         version: fields.version,
         published_at: fields.published_at,
     }))

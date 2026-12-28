@@ -85,7 +85,8 @@ pub enum IntroLimitsError {
     /// a prefix's share. When the budget is derived from a small network
     /// quota, the operator sets `--intro-budget-bytes` explicitly.
     #[error(
-        "--intro-budget-bytes (default: --max-total-bytes / 16) must be at least {MIN_BUDGET_BYTES} bytes"
+        "--intro-budget-bytes (default: --max-total-bytes / 16) must be at least {MIN_BUDGET_BYTES} bytes, \
+         and more with --private-network"
     )]
     BudgetBelowFloor,
     /// The linking reserve is below 4 x 256 KiB.
@@ -250,7 +251,7 @@ impl IntroLimits {
     }
 
     /// The budget when `--intro-budget-bytes` is not given: 1/16 of the
-    /// network quota.
+    /// network quota. A node with a private network can take more.
     #[must_use]
     pub const fn default_budget(network_quota_bytes: u64) -> u64 {
         network_quota_bytes / BUDGET_DIVISOR

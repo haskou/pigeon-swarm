@@ -27,7 +27,7 @@ use crate::{
 
 /// The account of a seed other than the one the tests link.
 fn account_of(seed_text: &[u8; 64]) -> AccountId {
-    let seed = crate::test_seed::from_provisioning(seed_text).expect("a canonical seed");
+    let seed = crate::test_support::seed::from_provisioning(seed_text).expect("a canonical seed");
     activation_account_of(&seed)
 }
 
@@ -221,9 +221,7 @@ fn a_correspondent_the_store_refuses_rolls_the_grants_back() {
     let accounts = [*friend.as_bytes()];
     let directory = tempfile::tempdir().unwrap();
     let (database, draft) = staging_database(&directory);
-    database
-        .put(&correspondents::record_name(&friend), &[7])
-        .unwrap();
+    correspondents::plant_row_for_a_test(&database, &friend, &[7]).unwrap();
     let records = ActivationRecords::of(LISTED_VERSION, INITIATOR, 9, grants.len());
     let secrets = locked(&draft.items);
 

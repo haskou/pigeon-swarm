@@ -21,7 +21,7 @@
 #   E2E_KEYRING_IMAGE=pigeon-e2e-secret-service:e2e   tag of the sidecar image.
 #   E2E_SKIP_BUILD=1, E2E_ALLOW_STALE_IMAGES=1, E2E_IMAGE, E2E_CLI_IMAGE,
 #   E2E_ARTIFACTS, E2E_RUN_ID, E2E_CAPTURE_GRACE: as in
-#   e2e/flows/f01_create_identity/run.sh.
+#   e2e/flows/f01_create_identity/solo.sh.
 # Exit code: 0 all checks passed, 1 a check failed, 2 setup problem.
 set -eu
 

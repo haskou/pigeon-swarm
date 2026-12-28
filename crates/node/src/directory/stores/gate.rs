@@ -34,7 +34,8 @@ impl GateOwner for DirectoryGate {
 pub type NodeGate = Arc<VerificationGate<DirectoryGate>>;
 
 /// The one gate of the node, with the sizes of its validated configuration. Only
-/// `DirectoryStores::open_for` calls it.
+/// `DirectoryStores::open_for` and `open_member_register` call it, each once and in
+/// a process of its own.
 pub(super) fn node_gate(limits: &VerificationLimits) -> NodeGate {
     Arc::new(VerificationGate::new(
         DirectoryCharter(()),

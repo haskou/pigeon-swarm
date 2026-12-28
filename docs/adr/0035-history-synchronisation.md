@@ -19,6 +19,9 @@
   repair horizon), ADR 0022 (the seal) and ADR 0025 section 10 (linking and revoking); threat model sections 2.1, 2.6
   and 2.12.
 - Date: 2026-12-10
+- Amended 2026-12-22: the history objects are the only source of a chat row between the devices of one account (section
+  2.3 item 12); account-state items 6 (conversation cuts) and 7 (read places); item 5 holds every accepted
+  correspondent; the key of a history entry is fixed.
 
 ## 1. Context
 
@@ -159,22 +162,51 @@ section 2.11, "Decided 2026-12-10", is the home of 1 048 281 bytes as the larges
    | 2 | The chosen name and the signed username records kept for a retry | last (stamp, bytes) wins | The chosen name even where it is not published; the signed records are public once published | Change the name field. The records are signed by the identity key, so it adds no power a seed holder lacks |
    | 3 | The networks where the account is an administrator and the addresses of the nodes it owns | last (stamp, bytes) wins | Where its owned nodes run and which networks it administers: targets for denial of service. No signing power: node and administration keys are not in the state | Name an address it runs. **Bound:** the endpoint rule of type 1 applies to owned-node addresses too |
    | 4 | The governance vote record: network, height, round and message id of each approval | union, the `N` greatest by stamp | Which operations the account approved and at which round; the log shows approvals to members anyway | Add an entry. It has the effect of the same approval signed with the identity key, which a seed holder can sign anyway (governance vote rules) |
-   | 5 | The correspondents whose message request the account accepted | union, the `N` greatest by stamp | The set of accepted correspondents: part of the social graph, never a message or a key | Add its own account: the request screen is skipped for it on every device. **Bound:** its messages pass every other check of a message from a contact, and the accepted list shows it |
-   | | The message entries of the history segments (kind 3) | pairs by rule (d) | Every message, as ADR 0019 section 2.10 says | Write an entry that shows as received from any correspondent. **Bound:** an entry read from the swarm is the account's own record, shown as restored history and never as a message verified from the correspondent (it holds no signature of the contact) |
+   | 5 | Accepted correspondents (added, written to or accepted by the user), the set of [ADR 0021 section 2.5.1](0021-mailbox-write-permission.md#251-the-write-permission-holders-grants-accepting-a-grant-the-store-rules-values-and-rules) | union, the `N` greatest by stamp | The set of accepted correspondents: part of the social graph, never a message or a key | Add its own account: the request screen is skipped for it on every device. **Bound:** its messages pass every other check of a message from a contact, and the accepted list shows it |
+   | 6 | Conversation cuts (not built yet) | union, the `N` greatest by stamp; a cut too far ahead of the reader's clock stays out of the join (below) | Which chats were deleted, and when | Hide copies up to a cut from the devices that do not hold them; writers leave them out of the swarm copy, rule (i) does not bring them back, and nothing undoes a cut that entered a join. Push other cuts out of the `N`, so that a device that did not make them takes those copies again where a copy is left. **Bound:** no row that a device holds is deleted; a cut enters a join only at or below the clock of the reader plus one hour, so a cut planted for a later time ends with the key that wrote it; no more than its power to delete the swarm copy and to write entries, at the same visible cost |
+   | 7 | Read places (not built yet) | for each account the greatest (stamp, value bytes), then the `N` greatest by (stamp, then smaller `AccountId`) | Which chats were read, up to which received text, and when | Move a read place, so that rows which a device holds show as read. **Bound:** a device applies a read place only forward, and only when it names a received row that the device holds, so no entry marks a later message as read |
+   | | The message entries of the history segments (kind 3) | pairs by rule (d) | Every message, as ADR 0019 section 2.10 says | Write an entry that shows as received from, or sent to, any correspondent. **Bound:** an entry read from the swarm is the account's own record, shown as restored history and never as a message verified from the correspondent (it holds no signature of the contact) |
    | | The root itself: its pairs and causal context, its counter | join by rule (d) | How many segments exist and which device keys wrote | Remove references from every device's state (a context that covers dots it lists no pair for) and hold the account at `RootFull` within the bounds of R4 A2 and A2b. **Bound:** a join changes the swarm index, never the local history of a device; nothing is deleted at a node except by rule (f); a device that holds the plaintext lists it again (rule (i)) |
 
    Every write needs a key that a node serves as active in the `DeviceList`, so it has the visible cost of the residual
    "Reading history with the seed after a revoke" in the threat model (section 2.6).
 
-   **A union item** (types 4 and 5): its value is a list of entries `stamp (u64) ‖ entry`, strictly ascending by
+   **A union item** (types 4, 5 and 6): its value is a list of entries `stamp (u64) ‖ entry`, strictly ascending by
    `entry` bytes (the stamp is not in the order), each entry once, every stamp 1 to the counter of the root that
    references the state; the item stamp of a union item equals its greatest entry stamp. A union item with more than
    `N` entries (`N5 = 8 192` for type 5, 40 bytes per entry, 327 680 bytes; `N4 = 1 024` for type 4, at most 306 bytes
-   per entry, 313 344 bytes) is refused at the read, its count checked before any loop. Both at their caps take
-   641 024 bytes and leave 407 257 bytes of one 1 048 281-byte object for items 1 to 3 before a split. 8 192 accepted
-   requests is far above a person's count; a bot with more keeps the newest 8 192 in the swarm copy and all of them
-   locally. Votes are pruned below the last final height, so 1 024 open approvals is far above an honest count. The
-   join is rule (d) item 6.
+   per entry, 313 344 bytes; `N6 = 4 096` for type 6, 56 bytes per entry, 229 376 bytes) is refused at the read, its count checked before any loop. Types 4 and 5 at their caps take 641 024 bytes. 8 192 accepted correspondents is far above a person's count; a bot with more keeps the newest 8 192
+   in the swarm copy and all of them locally. Votes are pruned below the last final height, so 1 024 open approvals is
+   far above an honest count. The join is rule (d) item 6.
+
+   **Conversation cuts** (type 6, not built yet) are a union item: `stamp u64 ‖ AccountId (32) ‖ sent cut u64 ‖ received
+   cut u64`, at most 4 096 (`N6`), and one account may have several. A cut is a time in milliseconds. A delete of a chat
+   adds one entry, and no other act writes one.
+   - *What it does.* For each account and direction the greatest cut in the stored state, or of a delete made on this
+     device, counts. An entry whose sender time is at or below it is never taken from an object, and writers leave it
+     out at the next rewrite. A cut never deletes a row that a device holds. A device keeps the greatest cuts of its own
+     deletes beside the state, one record for each account, so they count also when the join leaves them out for room;
+     it never adds them again by itself.
+   - *Which cut enters a join.* Of a root that the device reads, only one whose two times are both at or below the clock of the reader plus `W` (3 600 s). The cut of the device's own delete enters its state without this check. The reader joins the root as if it did not hold a later one. It keeps the cuts that it left out of the
+     newest root of each asked key beside the state (at most `N6` for each key, 229 376 bytes), in none of its roots,
+     decides them again at each later pass, and drops them when it closes that key (rule (d) item 14) or the key is
+     retired (item 7). In a union a missing entry removes nothing, so a wrong clock only delays a cut. After the join
+     nothing reads the clock: a cut in the state counts also when the clock goes back.
+
+   **An item with one entry per account** (type 7, not built yet): its value is a list of entries, strictly ascending by
+   the `AccountId`, with the stamp rules of a union item. Read places: `stamp u64 ‖ AccountId (32) ‖ sender time u64 ‖
+   SHA-256(text) (32)`, at most 1 024 (`N7`). A read place names the last received row that was read, so it needs no
+   direction: the user's own rows are never unread. When the received cut of a delete made on this device is at or above
+   a read place whose hash is not zero, the device writes that entry again with that cut as the sender time and 32 zero
+   bytes as the hash, under the stamp of that write, and a device writes no read place for a row at or below a received cut that counts. So the hash of a deleted text leaves the state: the hash of a short text can be guessed. One such hash can stay until the next read place of that chat, when a device wrote it before it had the cut and the device that made the delete is gone. A device marks rows as read only up to a received row that it holds. An entry with 32 zero bytes names no row, and an entry whose row the device does not hold waits: neither marks a row as read, and neither holds back the next read place that the device writes.
+
+   The join takes for each account the entry with the greatest (stamp, value bytes), then keeps the `N7` greatest entries
+   by (stamp, then smaller `AccountId`). At one stamp the greater value bytes stay, not the smaller as in types 1 to 3,
+   because the value starts with a big-endian time: the later read place stays. The join of this item reads no clock. An
+   entry that it leaves out for room stays on the device, the device never writes it again by itself, and the item never
+   fails a write. An item over its cap is refused at the read, its count checked before any loop. Types 6 and 7 at their
+   caps take 311 296 bytes together; one object still holds items 1 to 7, with about 95 900 bytes for items 1 to 3
+   before a split.
 
 10. **Per-device secrets never go in.** The device authentication key, the device ML-DSA-87 key (ADR 0032), the
     libsignal sessions, the private prekeys, `HK`, the database key and the root key are per-device secrets, and so are
@@ -187,6 +219,10 @@ section 2.11, "Decided 2026-12-10", is the home of 1 048 281 bytes as the larges
     validates any input and acts on it only through its own checks: an endpoint is dialled only by the endpoint rule of
     the table and after the `PeerId` it names has authenticated, a signed record is verified before it is sent, a vote
     is counted only as the governance rules count it. A forged item is bounded by the "can do" column above.
+12. **One source of a chat row (not built yet; milestone M2.10).** Between the devices of one account the history
+    objects of a joined root are the only source of a chat row: no message from one own device to another creates,
+    changes or removes one, and a faster path, if one is built, carries the same entry under the same key and never
+    replaces the object.
 
 ### 2.4 Rule (d): root rollback and merge
 
@@ -231,9 +267,7 @@ padded, in the 1 MiB bucket; below 1 048 281) [D]. The context cap is the `Devic
    least `2^32 − 1` writes of its own above it (136 years at one root per second), so no served root and no clock
    exhausts a device. `W` is the largest clock skew any rule accepts (ADR 0021 section 2.6.2, "The ahead limit"; the
    skew range of ADR 0030 section 2.1): a root an honest device writes just after it joined a root at its own ceiling is
-   admitted within `2W` (7 200 s) by a reader whose clock lags the writer's by at most `W`. The clock decides only which
-   roots enter a join: the ratchet of item 2, the comparison of item 4 and the name of item 5 never read it, so a wrong
-   clock delays joins and changes no counter, order or state (R4 A10).
+   admitted within `2W` (7 200 s) by a reader whose clock lags the writer's by at most `W`. The clock decides only which roots, and which conversation cuts of a root (rule (c) item 9), enter a join: the ratchet of item 2, the comparison of item 4 and the name of item 5 never read it, so a wrong clock delays joins and changes no counter or order, and removes nothing from a state (R4 A10).
 2. **The ratchet and the stored state.** Each device keeps `accepted` (the highest counter of a root it joined), `allocated` (the highest counter it issued) and its **stored state** `S`, in records of the SQLCipher store
    under the record tag and the record-set sum of ADR 0002 section 2.12; a bad tag, or a partial restore of the file, is
    refused at the open. The counters only go up, and `S` only ever becomes `join(S, X)` for a verified root's state or
@@ -290,12 +324,11 @@ padded, in the 1 MiB bucket; below 1 048 281) [D]. The context cap is the `Devic
    not cover; the context takes per key the larger `max` (both sides carry the reader's `added_at`, item 3), the larger
    `retired` and the logical or of `closed`; a last-stamp item keeps the greater stamp and, at an equal stamp, the
    smaller value bytes; a union item (rule (c) item 9, entries `stamp ‖ entry`) takes per entry the greater stamp, then
-   the type's pruning rule (the governance rule for type 4, below the last final height; none for type 5), then keeps
-   the `N` greatest entries by (stamp, then smaller entry bytes): `N5 = 8 192` for type 5 and `N4 = 1 024` for type 4,
-   constants of schema version 1, the same on every device. Per-entry max is a join-semilattice, and "the `N` greatest
+   the type's pruning rule (the governance rule for type 4, below the last final height; none for types 5 and 6), then keeps
+   the `N` greatest entries by (stamp, then smaller entry bytes): `N5 = 8 192` for type 5, `N4 = 1 024` for type 4 and `N6 = 4 096` for type 6, constants of schema version 1, the same on every device (a conversation cut above the clock limit of rule (c) item 9 is not part of the join); the item of type 7 takes for each account the greatest (stamp, value bytes), then keeps the `N7 = 1 024` greatest entries by (stamp, then smaller `AccountId`) (rule (c) item 9). Per-entry max (for type 7 the greatest (stamp, value bytes) of each account) is a join-semilattice, and "the `N` greatest
    under a total order" satisfies `top(top(A ⊔ B) ⊔ C) = top(A ⊔ B ⊔ C)` (an entry cut from `A ⊔ B` is below `N` entries
-   that stay in every larger set, and a copy of it with a smaller stamp ranks lower still), so the join never brings a
-   pruned or cut entry back. An entry the join cuts is not removed from the device's local accepted set or vote record,
+   that stay in every larger set, and a copy of it with a smaller stamp ranks lower still, and one with the same stamp and smaller value bytes no higher), so the join never brings a
+   pruned or cut entry back. An entry the join cuts is not removed from the device's local accepted set, vote record, cuts of its own deletes or read places,
    and a device never re-adds a cut entry by itself: that would make honest devices evict each other in turn once the
    honest set passes `N`. For a reader that holds one list the join is **commutative, associative and idempotent**, so
    every order of joins gives one state: the retired keys only add one fixed set of covered dots to every context.
@@ -304,8 +337,7 @@ padded, in the 1 MiB bucket; below 1 048 281) [D]. The context cap is the `Devic
    a reference by dropping its pair and keeping its context; it **adds** one as a pair with its own new dot; a rewrite
    does both in one write (rule (g)). A pair leaves a join only when the other side saw its add and removed it, when its
    key is retired after the device re-added what it held (item 7), or when item 10a drops it. **Convergence is kept:**
-   the ceiling of item 1a, the asked keys and quorum of items 3a and 9, the cut of item 14 and the pause of item 10
-   decide only which roots enter a join and when, which a state-based CRDT tolerates in any order and with any delay. An
+   the ceiling of item 1a, the clock limit of a conversation cut, the asked keys and quorum of items 3a and 9, the cut of item 14 and the pause of item 10 decide only which roots and which conversation cuts enter a join and when, which a state-based CRDT tolerates in any order and with any delay. An
    honest root by an active key that `q` holders hold is joined by every device at its first complete pass after its
    list lists that key, or within `2W` of it when it followed a root at the ceiling (item 1a). The asked keys change
    only with the list: a key enters when the list lists it active, and leaves only by a tombstone (then the cut of item
@@ -322,9 +354,9 @@ padded, in the 1 MiB bucket; below 1 048 281) [D]. The context cap is the `Devic
 8. **When a device writes.** When it has a change, or when no root it joined **by a key its list lists active** holds
    `S`, or when the root by an active key that holds `S` was named by fewer than `q` holders of its locator's set in a
    complete pass (rule (i) item 3); it writes `S` joined with every root it joined and its change. Marking a key closed
-   (item 14) is a change. A held-back root (item 1a) never triggers a write. Nothing `S` holds is retired by reading
+   (item 14) is a change. A held-back root (item 1a) never triggers a write, and neither does a conversation cut that was left out of a join (rule (c) item 9). Nothing `S` holds is retired by reading
    (item 7), so a change is in every later `S` whatever roots, counters and order nodes served. A write that adds no
-   pair takes no dot, so two devices that join the same roots write equal states and stop.
+   pair takes no dot, so two devices that join the same roots write equal states and stop; when one of them left a conversation cut out, its state is part of the state of the other, and they stop too.
 9. **What a node can hide, and the root quorum.** A root enters a join (and counts toward `accepted`, or is held back)
    only when `q = min(2, ceil(s / 2))` distinct holders of its locator's computed holder set (`s` its size) named its
    head (id and hash) under the same asked key, each over a connection authenticated end to end to its `PeerId`, and its
@@ -856,7 +888,7 @@ This is the sentence of the claim row "Swarm node storing encrypted history" of 
 8. **What a device deletes, and when.** (a) After a rewrite (rule (g) item 2), each old id, once the root that drops it
    was accepted by the holders it sent that root to. (b) A root, once the device verified and joined it and a root of
    its own whose state holds that join was accepted by the same holder; so a root is deleted only after its state is
-   in a newer root (rule (d) item 9), and its own previous root at a holder, once its next root was accepted there. (c)
+   in a newer root (rule (d) item 9), and its own previous root at a holder, once its next root was accepted there. A root of which a conversation cut still waits outside the join (rule (c) item 9) is not deleted by this. (c)
    The confirmed delete of item 9. (d) **An abandoned write.** A device records the ids of the objects of each write with the ratchet records before their
    first upload, and drops them from that record in the commit of rule (d) item 2 that puts them in `S`. A confirmed
    device deletes, automatically as in (a) and (b) and with the device proof and the identity dual signature, at the
@@ -977,7 +1009,7 @@ name test areas; the crate of each piece is this table.
 | --- | --- | --- |
 | The locator derivation (rule (a)) and the open of a history object (built, `crypto/src/history`) | `pigeon-crypto` | The locator is an HKDF and the open is the AEAD of ADR 0019: only `crypto` depends on those libraries (ADR 0004 13.2) |
 | The payload codec (rule (c)) and a decoded root type that only its decoder builds from the bytes the open returned; the counter compare and `ceiling(now)` (now passed in; rule (d) items 1, 1a and 4); the join with the union top `N` (item 6); the predicate of rule (d) item 10a; the asked-key set, the heads quorum and the misbehaviour stop (items 3a and 9), the cut choice and its frozen members (item 14), the abandoned-write and cleanup predicates (rule (f) items 8 (d) and 9), the pause test (item 10) | `pigeon-core` | Client-only verdicts, pure functions over decoded values (ADR 0028 2.2 item 3); a node never reads a plaintext. The counter is a field of the root body, so it is checked where the root is decoded, by one parser; the AEAD authenticates bytes and mints no counter |
-| The ratchet records: `accepted`, `allocated`, `S`, held-back and verified heads, the ids of own roots, the write record of rule (f) item 8 (d), waiting cut members with their bytes | `pigeon-store` (the record layout), written by one commit in `pigeon-sdk` | A persistence invariant of one record set (ADR 0028 2.2 item 5); the commit is a transaction (item 4) |
+| The ratchet records: `accepted`, `allocated`, `S`, held-back and verified heads, the ids of own roots, the write record of rule (f) item 8 (d), waiting cut members with their bytes, the conversation cuts of own deletes and those left out of a join | `pigeon-store` (the record layout), written by one commit in `pigeon-sdk` | A persistence invariant of one record set (ADR 0028 2.2 item 5); the commit is a transaction (item 4) |
 | Reads, writes, the writer, first sight, the client audit and its deletes, the revocation push, and the client-side check of a root's stored proof (rule (d) item 3a), which calls the verifier of `pigeon-crypto` below with a holder from the device's joined list | `pigeon-sdk` | I/O, a transaction and a clock (ADR 0028 2.2 item 4); each calls the functions above and holds no rule of its own |
 | The two-stage verifier of ADR 0032 section 4.3 (`CarriedProof`, `bind_to_holder` with a `RemoteDevice`), and the revoked-entry holder of stage 2 (ADR 0032 section 4.3), made only by the verified-list code | `pigeon-crypto`, beside the device proof | A signature act; the result and the holder have private constructors, so the seal is Rust privacy (ADR 0028 2.2 item 2); a node and a client both run it (item 1) |
 | The gate join of section 2.7.4 item 1 (the directory join with the lowest-version step) | `pigeon-crypto`, `identity_records` | The device-list rules stay in `crypto` (ADR 0028 section 2.3); `node` runs it (ADR 0028 2.2 item 1) |
@@ -991,7 +1023,7 @@ restore**, **padding** (the padded form of ADR 0019 section 2.11), **node side**
 (the provisioning field of ADR 0025). Rows 31 to 63 come from rules (e), (f) and (h) and that field; rows 64 to 70
 come from the bounds of rule (d) and rule (f) item 8 (d) against R4 and from the hold of R15; rows 71 to 87 come
 from root admission by key, the cut, the pause, the root slots, the clock ceiling, the abandoned-write delete and the
-confirmed cleanup (rule (d) items 1a, 3a, 10, 11 and 14, rule (f) items 8 (d) and 9, section 2.7.1 item 2). "Work counter" is the
+confirmed cleanup (rule (d) items 1a, 3a, 10, 11 and 14, rule (f) items 8 (d) and 9, section 2.7.1 item 2). Row 88 comes from rule (c) item 9, types 6 and 7. "Work counter" is the
 operation count of `pigeon_crypto::work_count` that ADR 0021 section 2.5.2 uses for equal work.
 
 | # | Case | Expected | Owner |
@@ -1083,6 +1115,7 @@ operation count of `pigeon_crypto::work_count` that ADR 0021 section 2.5.2 uses 
 | 85 | The revoked-entry holder of stage 2: made from bytes; passed where an active holder is expected; on a node path; its stage-2 result passed where the active result is expected | Cannot be made outside the verified-list code (compile-fail or visibility fact); type error; no node API takes it; type error | crypto |
 | 86 | A heads read with each field of `M` changed (as row 31); by a revoked, standby or never-listed key | `DENIED`; no row read | node side |
 | 87 | The confirmed cleanup: with and without confirmation; while paused, unconfirmed, holding back a root, holding a key open | Deletes only ids unreferenced in two audit passes `H` apart, the second after the confirmation, and shows count and bytes first; nothing without it; refused in each guard state | sdk writer |
+| 88 | Items 6 and 7. (a) The join laws (property test of row 22 extended): two entries of type 6, and two accounts of type 7, at one stamp at the edge of the `N`; one account of type 7 with two values at one stamp; one account with several cuts. (b) An item over its cap, out of order, with one cut entry twice, or with one account twice in type 7. (c) With a fake clock: a cut at the clock plus `W`, one a millisecond above it, one at `2^64 − 1` beside a good cut of the same account; then the clock moves on; then the key that wrote them is revoked and closed. (d) A reader 2 h behind with a writer on time, and a reader on time with a writer 2 h ahead; the clock set back after a join; an own delete whose cut is above the own clock plus `W`; a text sent 5 min after a delete by a device 10 min behind. (e) Two devices delete one chat, one of them offline. (f) An own cut pushed out of the `N`. (g) A read place at or below the received cut of an own delete; the user reads an old row below a cut that another device made; a read place with 32 zero bytes, and one at `2^64 − 1` whose row the device does not hold, each before a new message comes and is read | One state for every order. Refused. The first joined; the other two left out, in no root of the reader, no write triggered; the good cut counts; a cut is joined once the clock reaches it, `2^64 − 1` never; all left-out cuts gone after the close. The cut joined 1 h later, nothing lost from any state, the root with the waiting cut not deleted by the reader; a joined cut still counts; the own cut is in the next own root; the text stays on its sender and no other device takes it from the objects. Both entries kept, the greater counts, each device writes once and then nobody writes. It still counts on the device that made it and is not added again. Written again with the cut and 32 zero bytes, once; no read place written for the old row; the new message counts as unread until it is read, then its read place is written | core, sdk codec, sdk writer |
 
 ## 4. Security
 
@@ -1092,12 +1125,12 @@ Each residual has the form of threat model section 2.12: the attacker, the bound
 
 | Item | Finding |
 |---|---|
-| DoS cost before refusal | The length of an object is checked against the five bucket lengths and the reference's class before the body is read; the counter is inside the plaintext, so a stale root costs one download of at most 1 MiB and one AEAD. A device asks roots by key (rule (d) item 3a): per pass, holder and locator one heads answer of at most 65 510 bytes per 478 asked keys; a head is fetched only when `q` holders name it under one asked key, at most `floor(2s / q)` new heads per asked key per locator (8 at `s` = 8), each one proof (at most 7 816 bytes, one or two signature checks and one hash) then one body; a dishonest holder costs at most one heads answer, one proof and one body per pass and locator before it stops counting (8 451 136 bytes with all 8 dishonest); a key the reader does not ask costs nothing. A held-back root costs one download and one AEAD per head, once. A cut costs at most `floor(2s / q)` proofs and bodies per revoked key per locator, once per device (8 388 608 bytes of bodies at `s` = 8), waiting members as much. At a holder, the one-entry rule is checked at the decode and the slot count is one lookup at step 9. `S` holds at most 44 000 pairs (the pause of item 10); a union item over `N` is refused by its count before any loop; item 10a costs two audit passes the audit runs anyway; the merge of readable junk is bounded by the account limit at honest holders and, for junk a dishonest holder serves, by the pause (at most 44 000 references, R4 A2b). Caps: 22 000 pairs, `MAX_DEVICE_ENTRIES` (640) context entries, 16 parts, `N4` and `N5` union entries; a join is linear in the sorted lists |
+| DoS cost before refusal | The length of an object is checked against the five bucket lengths and the reference's class before the body is read; the counter is inside the plaintext, so a stale root costs one download of at most 1 MiB and one AEAD. A device asks roots by key (rule (d) item 3a): per pass, holder and locator one heads answer of at most 65 510 bytes per 478 asked keys; a head is fetched only when `q` holders name it under one asked key, at most `floor(2s / q)` new heads per asked key per locator (8 at `s` = 8), each one proof (at most 7 816 bytes, one or two signature checks and one hash) then one body; a dishonest holder costs at most one heads answer, one proof and one body per pass and locator before it stops counting (8 451 136 bytes with all 8 dishonest); a key the reader does not ask costs nothing. A held-back root costs one download and one AEAD per head, once. A cut costs at most `floor(2s / q)` proofs and bodies per revoked key per locator, once per device (8 388 608 bytes of bodies at `s` = 8), waiting members as much. At a holder, the one-entry rule is checked at the decode and the slot count is one lookup at step 9. `S` holds at most 44 000 pairs (the pause of item 10); a union item over `N` is refused by its count before any loop; item 10a costs two audit passes the audit runs anyway; the merge of readable junk is bounded by the account limit at honest holders and, for junk a dishonest holder serves, by the pause (at most 44 000 references, R4 A2b). Caps: 22 000 pairs, `MAX_DEVICE_ENTRIES` (640) context entries, 16 parts, `N4`, `N5` and `N6` union entries, `N7` entries of type 7, `N6` conversation cuts left out of a join for each asked key; a join is linear in the sorted lists |
 | Canonical form | Fixed widths, counts checked against the bytes left, strictly ordered lists, no trailing byte, zero padding (2.11), re-encoding equals the input |
 | Domains and prefixes | One new string, `pigeon.history.locator.v1`, of the form `pigeon.history.<purpose>.v1`; it is not a prefix of `pigeon.history.v1` or `pigeon.history.object-key.v1`; named here, registered with the code |
 | Signature mode | None: the payload is authenticated by the AEAD of ADR 0019. The node-side proofs are rules (e) and (f) |
 | Randomness | None: no draw is added; first sight asks every reachable holder, so no choice needs one |
-| Secrets in env, disk or logs | None: counters are inside the plaintext and ids are seen by holders; neither is secret. The held-back and verified heads, the write record and the waiting cut members are local records in SQLCipher with the ratchet; no log line above `DEBUG` names an id, a counter or an item (test 56); the clock reading is not secret and is not logged above `DEBUG`; no constant-time compare is needed |
+| Secrets in env, disk or logs | None: counters are inside the plaintext and ids are seen by holders; neither is secret. The held-back and verified heads, the write record, the waiting cut members and the conversation cuts kept beside the state are local records in SQLCipher with the ratchet; no log line above `DEBUG` names an id, a counter or an item (test 56); the clock reading is not secret and is not logged above `DEBUG`; no constant-time compare is needed |
 | Bypass paths | A reader reaches an object only through a reference or the locator; the codec has no generic encoder. Each answer to a locator read must come over a connection authenticated end to end to its holder; a relay that answers for several holders counts as one (rule (d) item 13); a root enters a join only with the quorum `q` (item 9); replica intake applies the root slots; a root is admitted only with a stored proof by an asked key; a revoked key only in its one cut, with stage 2 against its tombstone through a holder type no node takes; cut members' closed marks are read as 0; the node side provides that path (2.7.6 item 3) |
 | Revocation and expiry | A revoked device reads and writes as any seed holder (ADR 0019 section 2.10, the 2.6 residual); the node side gates it. The keep never waits. Once the reader holds the revoking list, a root by the revoked key enters its index only in its one cut (rule (d) item 14); no automatic delete reads a key state (rule (f) item 8); the push and the audit run for `H` unchanged |
 | Stale-state recovery | Rule (d) items 1a, 3a, 8, 9, 10a, 11, 13 and 14: the ceiling is a function of the clock, so a recovered, linked or restored device admits every honest root at once; roots are admitted only on a list fetched within 45 minutes; a recovered device runs the cut of a key it revoked in its confirming pass and writes it into its own root; a restored profile deletes only ids of its own restored write record (R2) |
@@ -1151,11 +1184,11 @@ locator, which a seed holder can grind into its set because it knows the locator
 | A1: a root at any counter | Held back above `ceiling(now)` (rule (d) item 1a), about 2^51 on 2026-12-10; counters rise by at most `J` per `W` (3 600 s) of wall-clock time; the cap `2^64 − 2^32` leaves every writer `2^32 − 1` own writes, so no device is exhausted; an honest root written after a root at the ceiling is admitted within `2W` by readers whose clocks lag by at most `W` |
 | A2: about 22 000 pairs naming absent ids (`RootFull`) | Joined only while the reader's list holds K active, in K's cut (A8) or through a stale reader (A9). `RootFull` ends by item 10a: each pair drops once its object set had `s − q + 1` answers at two passes at least `H` apart (p = 0.813 per pass at 90 % availability, `s` = 8); at `H` + 2 audit periods about 66 % of the poison pairs are dropped, which makes room; a given pair waits past `H` + 2 + j periods with probability 9.2 % (j = 1), 2.2 % (2), 0.12 % (4) |
 | A2b: about 22 000 pairs naming readable junk segments | Readable junk at honest holders: rule (g) merges it, bounded by the account limit. Junk that a dishonest holder of the objects' sets serves after the revoke (sealed by the thief, a seed holder, under ids it named while active): 10a never drops it; `RootFull` lasts until one device merges it (at most 44 000 references, 46 137 344 000 bytes read and written once, the pause bound) or the user confirms the delete of rule (f) item 9. No worse than the delete the thief could make while active, which needs the same seed (threat model section 2.6) |
-| A3: union item 5 (or 4) filled to its cap (`RootFull` before this rule) | Never `RootFull`: a union item no longer fails a write; at most `N` honest entries are cut from the swarm copy, local sets unchanged; entries added after the attack rank above (their stamps pass the attacker's counter) |
+| A3: union item 5 (or 4 or 6) filled to its cap (`RootFull` before this rule) | Never `RootFull`: a union item no longer fails a write; at most `N` honest entries are cut from the swarm copy, local sets unchanged; entries added after the attack rank above (their stamps pass the attacker's counter) |
 | A4: a revoked seed holder plus dishonest locator holders, after the revoke | Closed: a root is admitted only with a stored proof by an asked key (item 3a); for a revoked key only in its cut (A8). Without item 3a it would need any `q` of the `s` holders, `P[Bin(s, a) >= q]` (96.5 % at `s` = 8, `a` = 1/2), at the cost of twice the targeted grind of ADR 0034 section 4.3 |
 | A8: the cut of a revoked key | At most `floor(2s / q)` roots per locator (8 at `s` = 8), once per device that holds K open and runs its cut (none that joined a closed mark of an active root first). When the thief wrote them (before the revoke, or after it with `q` colluding holders of the locator's set and K's private key), each is one A2 or A2b episode with its bound; members still above the ceiling `2W` after the cut pass are dropped, never deleted |
 | A9: a stale reader | Its served-list fetch hit a node that withholds the revoking list (probability `a` per fetch, `a^n` over `n` passes); it asks K as active and joins at most what K's cut would take (2 heads per holder, `floor(2s / q)` per locator), and writes them into its own root; each one A2 or A2b episode with its bound. It ends at its first fetch that gets the revoking list (a list is a join) |
-| A10: a device clock wrong by D | Ahead, while a party served as active writes at that device's ceiling, its later roots are held back by correct-clock devices for at most D + `2W`; behind, after such a root, it holds back roots above its ceiling for at most D. Its local history and the other devices are unaffected; with no root above `2J` nothing is held back whatever the clock. Availability only. *Closes it:* inherent to a time bound; the bound is the clock error |
+| A10: a device clock wrong by D | Ahead, while a party served as active writes at that device's ceiling, its later roots are held back by correct-clock devices for at most D + `2W`; behind, after such a root, it holds back roots above its ceiling for at most D. With no root above `2J` no root is held back whatever the clock. Conversation cuts (rule (c) item 9): behind, the device takes a cut late, by at most D, or not at all when the key that wrote it is closed first and no other root carries it; until then it takes copies of a deleted chat, and those rows stay on it. Ahead, a delete made on it hides copies of that chat with a sender time up to D after the delete, on this device at once and on the others once their clocks come within `W` of the cut (never when its key is closed first and no other root carries the cut), and it takes a planted cut up to D earlier and passes it on. A text sent after a delete by a device or a contact whose clock is behind by D can carry a sender time at or below the cut for up to D: a device that sent it or received it live keeps it, and no other device takes it from the history objects, a device recovered from the seed included. A contact can choose such a time for its own texts. No row that a device holds is deleted and no state loses an entry. Availability only. *Closes it:* inherent to a time bound; the bound is the clock error |
 | A11: item 11 forced | A root by an asked key that claims another device's own `max` above its `allocated`, or a pair under its own dot, makes that device unconfirmed once per such root; it confirms again at its next complete pass with `allocated` above the claimed `max`; while unconfirmed it writes and deletes nothing. Availability only, while the writer's key is asked (active until the revoke reaches the holders, R7; or once, in its cut) |
 | A12: an early closed mark | A party served as active marks a key closed before every device ran its cut (or before the key is revoked); roots of that key that no device joined before the mark reached it stay unindexed, at most 2 per holder per locator, stored and never deleted automatically. Weaker than the remove of the root row of rule (c) item 9, which the same party holds |
 | A5: a seed holder that keeps listing keys of its own | Can renew A2 while listed; visible on every device (threat model section 2.6) |
@@ -1169,7 +1202,8 @@ account's writes at `RootFull` while listed, as it can delete history, at the vi
 (1) two edits of one last-stamp item at once keep one: the greater stamp, or the smaller bytes at a tie. (2) Two
 rewrites of one segment at once (A deletes an entry, B appends one) both add a new object and drop the old, so B's
 version keeps the deleted entry: a deletion is undone only for a segment rewritten on two devices before either saw the
-other; entry identity and entry deletion are part of the writer's grouping rule (section 7). (3) Retirement (rule (d)
+other; an entry is identified by its key (section 7), and the cuts of rule (c) item 9 (type 6) keep a deleted
+conversation out. (3) Retirement (rule (d)
 item 7) acts only on keys a `DeviceList` floor revokes (a revoked key that a compaction dropped, once the list reached
 the entry cap); a listed device is never retired. A write of such a key that no device joined before it took a list that
 retires the key is dropped, and a removal concurrent with a re-add is undone. Of a revoked
@@ -1179,9 +1213,8 @@ named it at the cut pass (hidden by `s − q + 1`, R3), when it is still above t
 an honest root only when the cutting device's clock lags the writer's by more than `W` after a root at the ceiling,
 A10), when a party served as active marked K closed first (A12), or when a floor retired K first (only at the entry
 cap). The messages stay in the local histories of the devices that hold them; a lost device's roots that miss every
-cut are lost from the index only. References and union entries are otherwise never lost to a sibling, a partition
-of any length or the order of joins. *Closes it:* inherent to concurrent edits
-without a coordinator; (2) is narrowed by the grouping rule before the writer is built.
+cut are lost from the index only. References and union entries are otherwise never lost to a sibling, a partition of any length or the order of joins, but for a conversation cut that was left out of a join (A10). *Closes it:* inherent to concurrent edits
+without a coordinator; (2) is narrowed by the conversation cuts and the grouping rule, before the writer is built.
 
 **R6. Sizes, counts and times of objects.** *Attacker:* a node. *Bound today:* the sentence of the claim row in threat
 model section 2.1; the size of the root also shows roughly how many segments exist. *Closes it:* inherent.
@@ -1307,15 +1340,14 @@ would need a fetch for every request, which R13 bounds the other way.
 - A root carries a causal context (at most `MAX_DEVICE_ENTRIES` entries of 50 bytes, with the `closed` byte; the largest
   root is 1 000 057 bytes) and a 10-byte dot per reference; nothing in it grows with removals. Each device keeps with
   its ratchet the heads of the roots it holds back and of the roots it verified, the ids of its own roots, the write
-  record of rule (f) item 8 (d) and the waiting members of a cut with their bytes (rule (d) items 1a, 3a and 14);
+  record of rule (f) item 8 (d), the waiting members of a cut with their bytes (rule (d) items 1a, 3a and 14), and the conversation cuts of its own deletes and those it left out of a join (rule (c) item 9);
   nothing of the ceiling is stored. A root is asked by key on wire kind `0x05` and enters a join only with the quorum
   `q` (item 9) on a list fetched within 45 minutes (item 3a), joins pause while `S` holds more than 22 000 pairs, so `S`
-  holds at most 44 000 (item 10), and a union item keeps at most `N4 = 1 024` or `N5 = 8 192` entries, constants of
-  schema version 1 (item 6); the ceiling step `J = 2^32` and window `W = 3 600` s with the cap `2^64 − 2^32` (item 1a),
+  holds at most 44 000 (item 10), and a union item keeps at most `N4 = 1 024`, `N5 = 8 192` or `N6 = 4 096` entries (type 7: `N7 = 1 024`), constants of schema version 1 (item 6); the ceiling step `J = 2^32` and window `W = 3 600` s with the cap `2^64 − 2^32` (item 1a),
   the cut wait `2W` (item 14), the rule of item 10a, the abandoned-write delete (rule (f) item 8 (d)), the 2 root slots
   per writer key (section 2.7.1 item 2), the 1 to 478 keys of a root-heads read (section 2.7.12) and `T_hold` (section
-  2.7.2 item 6) are values of this page (section 7). Account state has the five items of rule (c) item 9; a sixth needs
-  a row and a schema version.
+  2.7.2 item 6) are values of this page (section 7). Account state has the seven items of rule (c) item 9; an eighth
+  needs a row and a schema version.
 - ADR 0019 section 7 closes O3 by this ADR and marks F4 written (both parts); the threat model row of section 2.1
   quotes ADR 0019 section 2.11 and section 2.7.8 of this ADR.
 - The node side adds two signing domains, `pigeon.history-request.v1` and `pigeon.history-delete.v1`, a challenge
@@ -1353,7 +1385,7 @@ would need a fetch for every request, which R13 bounds the other way.
 
 - **The values of this page** (`m = 3`, 16 parts, 22 000 pairs, `MAX_DEVICE_ENTRIES` context entries, the items of
   rule (c) item 9, the counter step `J = 2^32` of rule (d) item 1a, the root quorum `q = min(2, ceil(s / 2))` of item
-  9, the union caps `N4 = 1 024` and `N5 = 8 192` of item 6, the rule of item 10a (two audit passes at least `H` apart,
+  9, the union caps `N4 = 1 024` and `N5 = 8 192` of item 6, the caps `N6 = 4 096` and `N7 = 1 024` of rule (c) item 9 and its limit of a conversation cut (the clock plus `W`), the rule of item 10a (two audit passes at least `H` apart,
   answers from `s − q + 1` holders), the ceiling of item 1a (`J × min(floor(now / W) + 2, 2^32 − 1)`, `W = 3 600` s, the largest clock skew any
   rule accepts, ADR 0021 section 2.6.2 and ADR 0030 section 2.1; `+ 2` keeps one window for skew; the cap `2^64 − 2^32`
   leaves `2^32 − 1` own writes), the honest delay after a root at the ceiling and the cut wait of item 14 (`2W` =
@@ -1367,8 +1399,11 @@ would need a fetch for every request, which R13 bounds the other way.
   share)`, on `F`, `D` and the record-verification gate) and the retention `H` of delete records) are decided by
   this ADR (Accepted on 2026-12-10); no code fixes one differently. The overhead per stored row of section 2.7.1
   item 6 is measured when the node history store is built (milestone M2.10), before its limit check merges.
-- **The grouping of message entries into a segment** (which entries share an object, when it closes, how one entry is
-  identified across devices and how an entry is deleted) is a rule of the writer, fixed before the writer is built. It never changes a rule here: each object is padded on its own.
+- **The grouping of message entries into a segment** (which entries share an object and when it closes) is a rule of
+  the writer, fixed before the writer is built. It never changes a rule here: each object is padded on its own. The
+  identity of an entry is not open: its key is the conversation, the direction, the sender time and the text, so every
+  device names one message alike (layout in the design text; not built yet). The entries of a deleted conversation go
+  by the cuts of rule (c) item 9.
 
 ## 8. Sources
 

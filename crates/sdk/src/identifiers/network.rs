@@ -22,6 +22,18 @@ impl NetworkId {
             .map_err(RecordEncodingCause)
     }
 
+    /// The public network.
+    #[must_use]
+    pub fn public() -> Self {
+        Self(ProtoNetworkId::public())
+    }
+
+    /// Whether this is the public network, which no connection opens (ADR 0038 section 2.1).
+    #[must_use]
+    pub fn is_public(&self) -> bool {
+        self.0.is_public()
+    }
+
     /// The id bytes.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {

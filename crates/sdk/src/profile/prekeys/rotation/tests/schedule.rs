@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The static step over many opens and networks (spec 3.2.1 rows P1 to P5;
+//! The static step over many opens and networks (spec 3.2.1 rows P1 to P4;
 //! ADR 0014 section 2.6.1): rotations at least 30 days apart over 120 days of
 //! daily opens, the kept bytes at the intro node of every network once per
 //! step, and nothing at all while the profile is open and the step has not
-//! run (never on a timer).
+//! run.
 
 use super::{Answer, BundleNode, CREATED, DAY, Device, GRACE, PERIOD, ROTATED, assert_rotated};
 

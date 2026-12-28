@@ -33,9 +33,10 @@ use pigeon_proto::{
 use crate::{
     contact_card::ContactCard,
     error::TransportError,
-    port::{DirectoryConnector, DirectoryNode, NodeConnector, ViaClient},
+    identifiers::NetworkId,
+    port::{DirectoryConnector, DirectoryNode, NetworkEntry, NodeConnector, ViaClient},
     profile::own_observation::tests::device,
-    test_mesh::{Mesh, MeshDirectory, MeshOutbound, MeshOwn},
+    test_support::mesh::{Mesh, MeshDirectory, MeshOutbound, MeshOwn},
 };
 
 /// What a node answers to one publish of a `Profile`.
@@ -170,11 +171,13 @@ impl DirectoryConnector for ProfileNet {
 
     fn connect_directory(
         &self,
+        entry: NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<ProfileDirectory, TransportError>> + Send {
+        let dialled = self.mesh.connect_directory(entry, address);
         let address = address.to_owned();
         async move {
-            let inner = self.mesh.connect_directory(&address).await?;
+            let inner = dialled.await?;
             Ok(ProfileDirectory {
                 inner,
                 net: self.clone(),
@@ -190,16 +193,18 @@ impl NodeConnector for ProfileNet {
 
     fn connect_own(
         &self,
+        network: &NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<MeshOwn, TransportError>> + Send {
-        self.mesh.connect_own(address)
+        self.mesh.connect_own(network, address)
     }
 
     fn connect_outbound(
         &self,
+        entry: NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<MeshOutbound, TransportError>> + Send {
-        self.mesh.connect_outbound(address)
+        self.mesh.connect_outbound(entry, address)
     }
 }
 
@@ -209,6 +214,18 @@ pub(crate) fn address(index: u8) -> String {
         "/ip4/10.0.0.{index}/tcp/4001/p2p/{}",
         crate::test_network::fixed_peer_id(index)
     )
+}
+
+/// The text of `address(1)` and of `address(2)`, for the places that need a constant.
+pub(crate) const ADDRESS_ONE: &str =
+    "/ip4/10.0.0.1/tcp/4001/p2p/1AWR4A2YXCzotpPjJshv1QUwSTExoYWiwr33C4briAGpCY";
+pub(crate) const ADDRESS_TWO: &str =
+    "/ip4/10.0.0.2/tcp/4001/p2p/1AWUyTAqzDb7C3XpZP9DLKmpDDV81kBndfbSrifEkm29XF";
+
+#[test]
+fn the_constant_addresses_are_the_ones_the_function_makes() {
+    assert_eq!(ADDRESS_ONE, address(1));
+    assert_eq!(ADDRESS_TWO, address(2));
 }
 
 /// The two records a card node serves.
@@ -256,12 +273,14 @@ impl Peer {
     }
 
     pub(crate) fn device_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        self.signed(|signer| crate::test_signing::device_list(signer, version, devices).unwrap())
+        self.signed(|signer| {
+            crate::test_support::signing::device_list(signer, version, devices).unwrap()
+        })
     }
 
     /// The first device alone.
     pub(crate) fn first_devices(&self) -> DeviceSet {
-        crate::test_seed::first_devices(
+        crate::test_support::seed::first_devices(
             self.account.device_id(),
             self.device_key.public_key().unwrap(),
         )
@@ -392,7 +411,7 @@ fn sign_profile(signer: &Account, fields: Profile) -> Vec<u8> {
         &signer.identity().unwrap(),
         &signer.identity_pq().unwrap(),
         Profile::DOMAIN,
-        &message[Profile::DOMAIN.len()..],
+        &message[Profile::DOMAIN.as_bytes().len()..],
     )
     .unwrap();
     Signed {

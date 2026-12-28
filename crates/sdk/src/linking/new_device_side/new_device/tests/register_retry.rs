@@ -29,7 +29,7 @@ use pigeon_new_device::{
 };
 use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::mailbox_v1::ErrorCode;
-use pigeon_store::own_mailboxes::OwnMailbox;
+use pigeon_store::own_mailboxes::{AcceptedVersion, OwnMailbox};
 
 use super::{
     super::{
@@ -47,13 +47,17 @@ use crate::{
         LinkingError,
         test_support::{Existing, ManualMonotonic, manual_clock},
     },
-    mailbox_vault::{MailboxVault, SendPermit, SharedVault},
+    mailbox_vault::{
+        MailboxVault, ProvenNode, RegisteredAt as _, RegisteringVault, SendPermit, SharedVault,
+    },
     new_device_draft::{MemoryDrafter, ProfileEnvironment},
+    port::NodeConnector,
     registration::retry::RetrySchedule,
+    test_support::mesh::{Dialled, Mesh},
 };
 
-use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
-const OWN_NODE: &str = "/ip4/127.0.0.1/tcp/1";
+use crate::test_support::seed::NEW_DEVICE_PASSWORD as PASSWORD;
+const OWN_NODE: &str = crate::test_profile_net::ADDRESS_ONE;
 
 /// No test of this file waits longer: a mutant that sleeps the schedule of an
 /// hour fails here, long before the timeout of its run.
@@ -71,7 +75,8 @@ const FIVE_MINUTES: RetrySchedule =
 const AN_HOUR: RetrySchedule = RetrySchedule::new(Duration::from_hours(1), Duration::from_hours(1));
 
 fn draft() -> Box<dyn DeviceDraft> {
-    let seed = crate::test_seed::from_provisioning(&[b'a'; 64]).expect("a well-formed seed");
+    let seed =
+        crate::test_support::seed::from_provisioning(&[b'a'; 64]).expect("a well-formed seed");
     MemoryDrafter::new(PASSWORD, ProfileEnvironment::for_open())
         .expect("a password that can be set")
         .draft(&ProvisionedSeed::new(&seed))
@@ -92,9 +97,23 @@ impl Registering {
     }
 
     fn over(draft: Box<dyn DeviceDraft>) -> Self {
+        Self::of_account(draft, Existing::new)
+    }
+
+    /// A new device of an account whose document lists `networks`.
+    fn in_networks(networks: &[Vec<u8>]) -> Self {
+        Self::of_account(draft(), |clock| {
+            Existing::listing_networks(&[b'a'; 64], networks, clock)
+        })
+    }
+
+    fn of_account(
+        draft: Box<dyn DeviceDraft>,
+        account: impl FnOnce(&dyn Clock) -> Existing,
+    ) -> Self {
         let clock = manual_clock();
         let monotonic = Arc::new(ManualMonotonic::stopped());
-        let doc = Existing::new(clock.as_ref()).doc;
+        let doc = account(clock.as_ref()).doc;
         let context = ReplyContext {
             clock: clock as Arc<dyn Clock>,
             monotonic: Arc::clone(&monotonic) as Arc<dyn MonotonicClock>,
@@ -112,7 +131,7 @@ impl Registering {
     /// Registers the mailbox at `nodes`, bounded by [`WAIT_LIMIT`].
     async fn register(
         &self,
-        nodes: &ScriptedOwnNodes,
+        nodes: &impl NodeConnector,
         schedule: RetrySchedule,
     ) -> Result<RegisterOutcome<RegisteredGrants>, LinkingError> {
         let reply = SdkReply::new(nodes);
@@ -145,7 +164,7 @@ impl Registering {
     fn recorded_version(&self) -> Option<u64> {
         self.draft
             .mailboxes()
-            .registered_version(&self.stored(), OWN_NODE)
+            .version_at(&self.stored(), OWN_NODE)
             .expect("the vault reads")
     }
 }
@@ -211,6 +230,29 @@ async fn a_resend_after_a_lost_answer_rotates_no_key() {
     assert!(received.iter().all(|record| record.version == 1));
     assert_eq!(scene.stored().registration_version(), 1, "no rotation");
     assert_eq!(scene.recorded_version(), Some(1), "the accepted version");
+}
+
+/// A connection of class U names one network and no account, so the node cannot put the mailboxes
+/// of two networks together by their connection.
+#[tokio::test]
+async fn each_mailbox_is_registered_on_a_connection_of_its_own_network() {
+    let (first, second) = (b"n1".to_vec(), b"public".to_vec());
+    let scene = Registering::in_networks(&[first.clone(), second.clone()]);
+    let nodes: Mesh = Mesh::default();
+    nodes.answer_registrations([Err(TransportError::TimedOut)]);
+
+    let grants = registered_grants(scene.register(&nodes, FAST).await);
+
+    assert_eq!(grants, 2);
+    let joins = nodes.joins();
+    let named: Vec<_> = joins.iter().map(|join| join.network.clone()).collect();
+    let in_network = |name: &Vec<u8>| SdkNetworkId::new(name.clone()).unwrap();
+    assert_eq!(
+        named,
+        [in_network(&first), in_network(&first), in_network(&second)],
+        "the lost answer is asked for again in the network of its mailbox"
+    );
+    assert!(joins.iter().all(|join| join.dialled == Dialled::Own));
 }
 
 #[tokio::test]
@@ -487,17 +529,27 @@ impl MailboxVault for RefusesTheSecondSend {
     fn registered_version(
         &self,
         mailbox: &OwnMailbox,
-        node_address: &str,
-    ) -> Result<Option<u64>, pigeon_store::error::StoreError> {
-        self.inner.registered_version(mailbox, node_address)
+        node_peer_id: &[u8],
+    ) -> Result<Option<AcceptedVersion>, pigeon_store::error::StoreError> {
+        self.inner.registered_version(mailbox, node_peer_id)
     }
+}
 
+impl RegisteringVault for RefusesTheSecondSend {
     fn mark_registered(
         &self,
         mailbox: &OwnMailbox,
-        node_address: &str,
+        node: &ProvenNode,
     ) -> Result<(), pigeon_store::error::StoreError> {
-        self.inner.mark_registered(mailbox, node_address)
+        self.inner.mark_registered(mailbox, node)
+    }
+
+    fn move_registered(
+        &self,
+        mailbox: &OwnMailbox,
+        node: &ProvenNode,
+    ) -> Result<(), pigeon_store::error::StoreError> {
+        self.inner.move_registered(mailbox, node)
     }
 }
 

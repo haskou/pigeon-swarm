@@ -28,8 +28,9 @@ use crate::error::{ContactError, StoreError};
 /// core rules).
 pub use pigeon_core::contacts::trust::PqKeyBytes;
 
-/// The prefix of a trust record name; the account id in lower-case hex follows.
-const NAME_PREFIX: &str = "trust.v1.";
+/// The prefix of a trust record name, closed to the generic writers of the database; the account id
+/// in lower-case hex follows.
+pub(crate) const NAME_PREFIX: &str = "trust.v1.";
 
 /// The format byte of the one layout this version writes and reads.
 const FORMAT: u8 = 1;
@@ -193,7 +194,7 @@ fn apply_with(writer: &impl RawRecords, verdict: &TrustVerdict) -> Result<(), St
 ///
 /// [`StoreError::BackendFault`] and the authentication errors of a row.
 pub fn delete_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(), StoreError> {
-    transaction.delete(&record_name(account_id))?;
+    RawRecords::delete(transaction, &record_name(account_id))?;
     Ok(())
 }
 
@@ -201,4 +202,21 @@ pub fn delete_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Resul
 /// hex of exactly its 32 bytes.
 fn record_name(account_id: &AccountId) -> String {
     format!("{NAME_PREFIX}{}", hex::encode(account_id.as_bytes()))
+}
+
+/// Stores `value` as the trust record of `account_id` with no check, for a test of a row that the
+/// module does not write: the generic writers refuse the name. It exists under the `test-support`
+/// feature, which only a dev-dependency turns on.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`].
+#[cfg(any(test, feature = "test-support"))]
+#[inline(never)]
+pub fn plant_row_for_a_test(
+    database: &Database,
+    account_id: &AccountId,
+    value: &[u8],
+) -> Result<(), StoreError> {
+    RawRecords::put(database, &record_name(account_id), value)
 }

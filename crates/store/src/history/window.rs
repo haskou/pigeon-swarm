@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The arithmetic of the history window over `u64` indexes: which rows a page
-//! covers, where the next page starts, and how a delete is cut into chunks. Pure: no store, no
-//! name, no clock.
+//! covers, where the next page starts, and how a delete or a mark is cut into chunks. Pure: no
+//! store, no name, no clock.
 //!
 //! A conversation holds the indexes `low..next`: `low` is 0 until a retention prune moves it up and
 //! `next` is the index the next message takes. A page covers `[max(low, cursor - rows), cursor)`
@@ -60,16 +60,16 @@ impl Window {
     }
 }
 
-/// The windows a delete of the rows `low..next` is cut into, each of at most
-/// [`MAX_PAGE_ROWS`] indexes, from `low` up: no chunk is ever larger than a
-/// page read.
-pub(super) fn delete_chunks(low: u64, next: u64) -> impl Iterator<Item = Window> {
+/// The windows the rows `low..end` are cut into, each of at most
+/// [`MAX_PAGE_ROWS`] indexes, from `low` up: no delete and no mark ever holds
+/// more than a page read.
+pub(super) fn chunks(low: u64, end: u64) -> impl Iterator<Item = Window> {
     let step = MAX_PAGE_ROWS as u64;
     std::iter::successors(Some(low), move |first| first.checked_add(step))
-        .take_while(move |first| *first < next)
+        .take_while(move |first| *first < end)
         .map(move |first| Window {
             first,
-            end: first.saturating_add(step).min(next),
+            end: first.saturating_add(step).min(end),
         })
 }
 
@@ -192,15 +192,15 @@ mod tests {
 
     #[test]
     fn a_delete_is_cut_into_chunks_of_the_page_maximum_that_cover_every_index() {
-        assert_eq!(delete_chunks(0, 0).count(), 0);
-        assert_eq!(delete_chunks(0, 1).collect::<Vec<_>>(), [window(0, 1)]);
-        assert_eq!(delete_chunks(0, 100).collect::<Vec<_>>(), [window(0, 100)]);
+        assert_eq!(chunks(0, 0).count(), 0);
+        assert_eq!(chunks(0, 1).collect::<Vec<_>>(), [window(0, 1)]);
+        assert_eq!(chunks(0, 100).collect::<Vec<_>>(), [window(0, 100)]);
         assert_eq!(
-            delete_chunks(0, 101).collect::<Vec<_>>(),
+            chunks(0, 101).collect::<Vec<_>>(),
             [window(0, 100), window(100, 101)]
         );
         assert_eq!(
-            delete_chunks(0, 250).collect::<Vec<_>>(),
+            chunks(0, 250).collect::<Vec<_>>(),
             [window(0, 100), window(100, 200), window(200, 250)]
         );
     }
@@ -208,12 +208,12 @@ mod tests {
     #[test]
     fn a_delete_starts_at_low_and_a_conversation_with_no_row_has_no_chunk() {
         assert_eq!(
-            delete_chunks(30, 250).collect::<Vec<_>>(),
+            chunks(30, 250).collect::<Vec<_>>(),
             [window(30, 130), window(130, 230), window(230, 250)]
         );
-        assert_eq!(delete_chunks(30, 31).collect::<Vec<_>>(), [window(30, 31)]);
-        assert_eq!(delete_chunks(30, 30).count(), 0);
-        assert_eq!(delete_chunks(31, 30).count(), 0);
+        assert_eq!(chunks(30, 31).collect::<Vec<_>>(), [window(30, 31)]);
+        assert_eq!(chunks(30, 30).count(), 0);
+        assert_eq!(chunks(31, 30).count(), 0);
     }
 
     #[test]

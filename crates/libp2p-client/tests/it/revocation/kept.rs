@@ -344,11 +344,7 @@ async fn the_identity_receiver_of_the_reconcile_is_gated_like_the_profile_one() 
 async fn a_removed_device_publishes_nothing_for_its_own_kept_revocation() {
     let scene = Scene::start().await;
     let plan = FaultPlan::new([drop_publish()]);
-    let mut directory = through(&scene.address, &plan).await;
-    let result = scene
-        .profile
-        .publish_own_key_revocation(scene.authorization(), &mut directory)
-        .await;
+    let result = scene.revoke_own_key(&plan).await;
     let error = error_of(result, "the publish never reached the node");
     assert!(
         error.kept(),
@@ -378,11 +374,7 @@ async fn a_removed_device_publishes_nothing_for_its_own_kept_revocation() {
     assert_eq!(plan.requests().len(), 0, "no request, no fetch either");
 
     plan.begin([]);
-    let mut directory = through(&scene.address, &plan).await;
-    let again = scene
-        .profile
-        .publish_own_key_revocation(scene.authorization(), &mut directory)
-        .await;
+    let again = scene.revoke_own_key(&plan).await;
     assert!(
         matches!(
             &again,
@@ -405,12 +397,8 @@ async fn a_removed_device_publishes_nothing_for_its_own_kept_revocation() {
 async fn a_self_revocation_whose_answer_is_lost_after_the_node_is_read_back() {
     let scene = Scene::start().await;
     let plan = FaultPlan::new([lose_publish_answer()]);
-    let mut directory = through(&scene.address, &plan).await;
 
-    let result = scene
-        .profile
-        .publish_own_key_revocation(scene.authorization(), &mut directory)
-        .await;
+    let result = scene.revoke_own_key(&plan).await;
 
     let outcome = result
         .as_ref()
@@ -554,7 +542,7 @@ async fn a_revocation_whose_fetch_fails_is_not_kept_and_leaves_nothing_to_finish
     );
 }
 
-/// K2b: the `published` flag of the result read is true only
+/// The `published` flag of the result read is true only
 /// when the bytes the node serves are the bytes this call kept, never by version
 /// equality. Another device's list at the same version that also revokes `B`
 /// reaches the node in place of this device's publish: the revocation is done,

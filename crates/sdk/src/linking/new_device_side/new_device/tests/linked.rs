@@ -37,7 +37,7 @@ use crate::{
 };
 
 /// The password the drafted device protects its profile with.
-use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
+use crate::test_support::seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
 /// A drafter that makes the draft of a [`MemoryDrafter`] and keeps the device
 /// key of that draft, so the list that lists the new device can name it.

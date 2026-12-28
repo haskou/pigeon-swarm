@@ -3,7 +3,7 @@
 //! (`pigeon-crypto` signer, no doubles), and a store on one real `SQLite` file
 //! with a clock the test moves.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -20,10 +20,10 @@ use rusqlite::{Connection, params};
 
 use super::rows::kind_code;
 use super::{
-    HandleConfig, HandlePublish, HandlePublishOutcome, HandleSettings, HandleStore as _,
-    HandleStoreSetup, SqliteHandleStore,
+    DEFAULT_RECORDS_PER_ACCOUNT, DEFAULT_SHARE_PERCENT, HandleConfig, HandlePublish,
+    HandlePublishOutcome, HandleSettings, HandleStore as _, HandleStoreSetup, SqliteHandleStore,
 };
-use crate::records::identity_doc::{IdentityAdmission, SqliteIdentityDocStore};
+use crate::records::identity_doc::{NetworkAdmission, SqliteIdentityDocStore};
 use crate::records::verification_gate::roomy_gate_for_tests;
 
 /// The node's clock in these tests, Unix seconds.
@@ -51,14 +51,24 @@ pub(super) fn name(text: &str) -> HandleName {
     HandleName::from_canonical(text.as_bytes()).expect("canonical name")
 }
 
-/// A signed record with the two keys it can be stored under.
+/// One version of an account under a name: the record signed for each of its two keys, and the
+/// keys. The two records differ, because each names the index it is for.
 pub(super) struct Entry {
-    pub(super) bytes: Vec<u8>,
+    full_handle_record: Vec<u8>,
+    name_record: Vec<u8>,
     pub(super) full_handle_key: [u8; 32],
     pub(super) name_key: [u8; 32],
 }
 
 impl Entry {
+    /// The record signed for the key of `kind`.
+    pub(super) fn bytes(&self, kind: IndexKind) -> &[u8] {
+        match kind {
+            IndexKind::FullHandle => &self.full_handle_record,
+            IndexKind::Name => &self.name_record,
+        }
+    }
+
     /// The key of `kind`.
     pub(super) const fn key(&self, kind: IndexKind) -> [u8; 32] {
         match kind {
@@ -68,8 +78,8 @@ impl Entry {
     }
 }
 
-/// A record of `account` for `text`, published at `at`, in the network of the
-/// fixtures.
+/// The two records of `account` for `text`, published at `at`, in the network of
+/// the fixtures.
 pub(super) fn entry(
     account: &Account,
     kind: HandleKind,
@@ -80,7 +90,7 @@ pub(super) fn entry(
     entry_in(&network(), account, kind, text, version, at)
 }
 
-/// A record of `account` for `text` in `network_id`, published at `at`.
+/// The two records of `account` for `text` in `network_id`, published at `at`.
 pub(super) fn entry_in(
     network_id: &NetworkId,
     account: &Account,
@@ -90,20 +100,24 @@ pub(super) fn entry_in(
     at: u64,
 ) -> Entry {
     let handle = name(text);
-    let bytes = account
-        .signer()
-        .handle_entry(&HandleEntryDraft {
-            kind,
-            name: &handle,
-            network_id,
-            version,
-            clock_now: at,
-            supersedes: None,
-        })
-        .expect("signed");
+    let signed_for = |index| {
+        account
+            .signer()
+            .handle_entry(&HandleEntryDraft {
+                kind,
+                index,
+                name: &handle,
+                network_id,
+                version,
+                clock_now: at,
+                supersedes: None,
+            })
+            .expect("signed")
+    };
     let suffix = HandleSuffix::of(account.keys().account_id());
     Entry {
-        bytes,
+        full_handle_record: signed_for(IndexKind::FullHandle),
+        name_record: signed_for(IndexKind::Name),
         full_handle_key: *HandleIndexKey::full_handle(&handle, &suffix).as_bytes(),
         name_key: *HandleIndexKey::name(&handle).as_bytes(),
     }
@@ -129,6 +143,42 @@ pub(super) fn share_floor_config() -> HandleConfig {
 /// The default configuration of a node.
 pub(super) fn default_config() -> HandleConfig {
     HandleConfig::standard().expect("defaults")
+}
+
+/// The default configuration with `names` as the whole list of reserved names.
+pub(super) fn config_reserving(names: &[&str]) -> HandleConfig {
+    HandleConfig::new(
+        HandleSettings {
+            max_clock_skew_secs: 300,
+            full_handle_key_accounts: 8,
+            name_key_accounts: 32,
+            records_per_account: DEFAULT_RECORDS_PER_ACCOUNT,
+            share_percent: DEFAULT_SHARE_PERCENT,
+        },
+        crate::config::DEFAULT_MAX_TOTAL_BYTES,
+        names.iter().copied(),
+    )
+    .expect("canonical names")
+}
+
+/// The handle store on the file at `path`, as a node opens it.
+fn open_store(
+    path: &Path,
+    admission: &NetworkAdmission,
+    config: HandleConfig,
+    clock: &Arc<ManualClock>,
+    gate: &NodeGate,
+) -> SqliteHandleStore {
+    SqliteHandleStore::open(
+        path,
+        admission.clone(),
+        HandleStoreSetup {
+            config,
+            clock: clock.clone(),
+        },
+        gate.clone(),
+    )
+    .expect("store")
 }
 
 /// How long a test may hold its node before the guard of the node ends the process.
@@ -173,7 +223,7 @@ pub(super) struct Node {
     pub(super) clock: Arc<ManualClock>,
     pub(super) path: PathBuf,
     pub(super) gate: NodeGate,
-    admission: IdentityAdmission,
+    admission: NetworkAdmission,
     _guard: HungTestGuard,
     _files: tempfile::TempDir,
 }
@@ -182,35 +232,26 @@ impl Node {
     /// A node that takes up to `max_identities` identities in network `net`.
     pub(super) fn open(max_identities: u64) -> Self {
         Self::with(
-            crate::records::fixtures::open_admission(max_identities, &["net"]),
+            crate::records::fixtures::open_admission(max_identities, "net"),
             default_config(),
         )
     }
 
     /// A node with `admission` and `config`.
-    pub(super) fn with(admission: IdentityAdmission, config: HandleConfig) -> Self {
+    pub(super) fn with(admission: NetworkAdmission, config: HandleConfig) -> Self {
         Self::with_gate(admission, config, roomy_gate_for_tests())
     }
 
     /// A node with `admission`, `config` and the verification `gate`.
     pub(super) fn with_gate(
-        admission: IdentityAdmission,
+        admission: NetworkAdmission,
         config: HandleConfig,
         gate: NodeGate,
     ) -> Self {
         let files = tempfile::tempdir().expect("temporary directory");
         let path = files.path().join("directory.db");
         let clock = Arc::new(ManualClock::at_unix_secs(NOW));
-        let store = SqliteHandleStore::open(
-            &path,
-            admission.clone(),
-            HandleStoreSetup {
-                config,
-                clock: clock.clone(),
-            },
-            gate.clone(),
-        )
-        .expect("store");
+        let store = open_store(&path, &admission, config, &clock, &gate);
         let guard = HungTestGuard::over(files.path().to_path_buf(), HUNG_TEST_LIMIT, || {
             eprintln!("a test held its node for over {HUNG_TEST_LIMIT:?}: it is hung");
             std::process::exit(1);
@@ -226,12 +267,33 @@ impl Node {
         }
     }
 
-    /// Publishes `entry` under its key of `kind`.
-    pub(super) fn publish(&self, kind: IndexKind, entry: &Entry) -> HandlePublishOutcome {
-        self.publish_under(kind, entry.key(kind), &entry.bytes)
+    /// The same node restarted with `admission` and `config`: its file and its clock stay.
+    pub(super) fn restarted(self, admission: NetworkAdmission, config: HandleConfig) -> Self {
+        drop(self.store);
+        Self {
+            store: open_store(&self.path, &admission, config, &self.clock, &self.gate),
+            admission,
+            ..self
+        }
     }
 
-    /// Publishes `entry` under its key of `kind` in `network_id`.
+    /// Publishes the record of `entry` that is signed for `kind`, under its key.
+    pub(super) fn publish(&self, kind: IndexKind, entry: &Entry) -> HandlePublishOutcome {
+        self.publish_under(kind, entry.key(kind), entry.bytes(kind))
+    }
+
+    /// Publishes the record of `entry` that is signed for `signed_for` under the right key of
+    /// `sent_under`: what anyone who read the record can send.
+    pub(super) fn publish_copy(
+        &self,
+        signed_for: IndexKind,
+        sent_under: IndexKind,
+        entry: &Entry,
+    ) -> HandlePublishOutcome {
+        self.publish_under(sent_under, entry.key(sent_under), entry.bytes(signed_for))
+    }
+
+    /// As [`Node::publish`], in `network_id`.
     pub(super) fn publish_in(
         &self,
         network_id: &NetworkId,
@@ -243,7 +305,7 @@ impl Node {
                 index_kind: kind,
                 network_id,
                 index_key: entry.key(kind),
-                record: &entry.bytes,
+                record: entry.bytes(kind),
             })
             .expect("store answers")
     }

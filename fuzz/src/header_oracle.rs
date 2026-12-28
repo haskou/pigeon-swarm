@@ -91,10 +91,9 @@ impl HeaderStringField {
 /// Checks the text `zbus` handed out for one header string field: UTF-8, then the checked constructor
 /// of the field's type.
 ///
-/// `zbus` 6.2.1 refuses a frame whose header string fails its constructor before it builds the message
-/// (`parser::parse`), and a message it built from an unchecked name panics in `zbus` when its header is
-/// read; so no message can carry such a text to this oracle, and this function is where the oracle's
-/// own refusal is proved (`tests/parser.rs`).
+/// `zbus` 6.9.0 refuses a frame whose header string fails its constructor before it builds the message
+/// (`parser::parse`), so no message read from bytes can carry such a text to this oracle, and this
+/// function is where the oracle's own refusal is proved (`tests/parser.rs`).
 ///
 /// # Errors
 ///

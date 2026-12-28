@@ -36,7 +36,7 @@ use crate::linking::{
     write_reply,
 };
 use crate::profile::UserAuthorization;
-use crate::test_seed::permanent_key;
+use crate::test_support::seed::permanent_key;
 use crate::test_type_probes::assert_zeroize_on_drop;
 
 const NONCE: [u8; LINKING_NONCE_BYTES] = [8; LINKING_NONCE_BYTES];

@@ -33,16 +33,7 @@ use pigeon_platform::{
     },
     memory::MemoryProbe,
     monotonic::ManualMonotonicClock,
-    profile_lock::ProfileLock,
 };
-use pigeon_store::key_files::KeyFiles;
-
-/// One clean-up of the attempt list under `lock`, the profile lock of the
-/// database `files` names: the step that an open, a creation and an activation
-/// run, for a test that plays the next start after a crash.
-pub fn clean_up_under_lock(files: &KeyFiles<'_>, lock: &mut ProfileLock, ports: &Ports<'_>) {
-    crate::clean_up::clean_up_under_lock(files, lock, ports);
-}
 
 /// The prefix of a T1 item name (ADR 0008 section 2.10, the 160-byte layout).
 pub const NAME_PREFIX: &[u8] = b"pigeon-swarm-t1:";
@@ -363,6 +354,7 @@ pub struct TestPorts {
     store: T1Store,
     kdf_cost: KdfCost,
     first_run_choice: FirstRunChoice,
+    raise_starts: Box<dyn Fn() + Send + Sync>,
 }
 
 impl TestPorts {
@@ -397,6 +389,14 @@ impl TestPorts {
         self
     }
 
+    /// These ports with `raise_starts` as what an unlock calls right before
+    /// the derivation of a raise ([`Ports::raise_starts`]).
+    #[must_use]
+    pub fn with_raise_starts(mut self, raise_starts: Box<dyn Fn() + Send + Sync>) -> Self {
+        self.raise_starts = raise_starts;
+        self
+    }
+
     /// The borrow a key protection call takes.
     #[must_use]
     pub fn ports(&self) -> Ports<'_> {
@@ -409,6 +409,7 @@ impl TestPorts {
             os_keychain: &self.store,
             first_run_choice: self.first_run_choice,
             wall_clock: &self.wall_clock,
+            raise_starts: &*self.raise_starts,
         }
     }
 }
@@ -424,6 +425,7 @@ impl Default for TestPorts {
             store: T1Store::for_a_test(Box::new(UnitKeyStore)),
             kdf_cost: test_cost::policy(),
             first_run_choice: FirstRunChoice::FollowSelection,
+            raise_starts: Box::new(|| {}),
         }
     }
 }

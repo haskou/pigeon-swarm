@@ -2,29 +2,43 @@
 //! Acceptance tests of the own-device revoke rotation (spec section 4.5.7; state
 //! table rows W3, W5, W8, W10, W11 and D16 of section 3.2.1), on
 //! real profiles with real keys, real signed records, real bundles and real
-//! libsignal sessions. Only the nodes and the queue are doubles (`mesh`,
-//! `queue`). The clock is the wall clock of the profile, moved by hand.
+//! libsignal sessions. Only the nodes are doubles (`mesh`). The clock is the wall clock of the
+//! profile, moved by hand.
 
+mod answers;
 mod at_open;
 mod completion;
 mod driver;
+mod ended;
 mod grants;
-mod mesh;
+mod node_move;
 mod pacing;
-mod queue;
+mod receipt;
 mod registration;
 mod removed;
-mod scene;
+mod rounds;
+pub(in crate::messenger) mod scene;
+mod scope;
+mod sealing;
 mod siblings;
 mod sizes;
+mod telling;
 mod timing;
+mod turns;
+mod who;
 
 use std::time::Duration;
 
 use pigeon_crypto::mothers;
 
-use crate::messenger::{RoundOutcome, RoundReport};
-use queue::Run;
+use crate::{
+    error::SdkError,
+    messenger::{RotationRunReport, RoundOutcome, RoundReport},
+    test_support::mesh,
+};
+
+/// What a run returned.
+type Run = Result<RotationRunReport, SdkError>;
 
 /// The seeds of the correspondents: the test mothers B and C.
 const SEED_B: &[u8; 64] = mothers::provisioning_b();
@@ -48,7 +62,7 @@ fn due_scene() -> scene::Scene {
 
 /// How the rounds of a run ended; empty when the run failed or nothing was due.
 fn outcomes(run: &Run) -> Vec<RoundOutcome> {
-    run.report.as_ref().map_or_else(
+    run.as_ref().map_or_else(
         |_| Vec::new(),
         |report| report.rounds().iter().map(RoundReport::outcome).collect(),
     )

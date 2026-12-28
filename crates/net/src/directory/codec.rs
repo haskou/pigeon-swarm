@@ -7,7 +7,9 @@
 //! stream that starts with a byte no message starts with is not read further.
 //! A message over its cap is an error of the stream (nothing is answered); one
 //! that fits but is not valid is [`DirectoryRequest::Unreadable`], answered
-//! `INVALID`. Two roles share that framing:
+//! `INVALID`. An `OpenNetwork` that is over its cap or not valid is
+//! [`DirectoryRequest::UnreadableOpenNetwork`]: the node answers `INVALID` and
+//! closes the connection. Two roles share that framing:
 //! - [`DirectoryCodec`] (node): reserves the cap of the first byte from a
 //!   [`ByteBudget`]; what does not fit is [`DirectoryNodeRequest::OverBudget`]
 //!   (ADR 0021 section 2.14).

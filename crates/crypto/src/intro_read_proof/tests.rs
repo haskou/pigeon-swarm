@@ -3,6 +3,10 @@
 //! 2.7). The frozen vectors, with an independent oracle, are in
 //! `tests/it/mailbox_proof_vectors.rs`.
 
+use pigeon_proto::challenge::GET_PROOF_DOMAIN;
+use pigeon_proto::mailbox_v1::{INTRO_CONFIRM_DOMAIN, INTRO_NOTIFY_DOMAIN};
+use pigeon_proto::session_binding::SESSION_BINDING_DOMAIN;
+
 use super::*;
 use crate::account::IdentityPqKeyHash;
 use crate::identity::IdentityPublicKey;
@@ -39,7 +43,9 @@ fn public(key: &DeviceAuthKey) -> DeviceAuthPublicKey {
 #[test]
 fn the_signed_bytes_are_the_domain_the_peer_id_the_account_the_device_and_the_nonce() {
     let account = new_account();
-    let signed = IntroReadProof::signed_bytes(PEER, &account, device(2), &nonce(9)).expect("bytes");
+    let fields =
+        IntroReadProof::signed_fields(PEER, &account, device(2), &nonce(9)).expect("bytes");
+    let signed = [INTRO_READ_DOMAIN.as_bytes(), &fields].concat();
     assert_eq!(&signed[..20], b"pigeon.intro-read.v1");
     assert_eq!(signed[20], 8);
     assert_eq!(&signed[21..29], PEER);
@@ -99,46 +105,26 @@ fn a_signature_over_another_domain_by_the_same_key_is_refused() {
     let key = DeviceAuthKey::generate_for_tests().expect("key");
     let account = new_account();
     for other_domain in [
-        &b"pigeon.mailbox-read.v1"[..],
-        b"pigeon.mailbox-get.v1",
-        b"pigeon.session-binding.v1",
+        GET_PROOF_DOMAIN,
+        INTRO_NOTIFY_DOMAIN,
+        INTRO_CONFIRM_DOMAIN,
+        SESSION_BINDING_DOMAIN,
     ] {
         let mut signed = Vec::new();
-        signed.extend_from_slice(other_domain);
         signed.push(u8::try_from(PEER.len()).expect("short"));
         signed.extend_from_slice(PEER);
         signed.extend_from_slice(account.as_bytes());
         signed.push(1);
         signed.extend_from_slice(nonce(1).as_bytes());
-        let signature = key.sign(&signed).expect("sign");
+        let signature = key.sign(other_domain, &signed).expect("sign");
         let proof = IntroReadProof::from_bytes(signature.as_bytes()).expect("64 bytes");
         assert_eq!(
             proof.verify(&public(&key), PEER, &account, device(1), &nonce(1)),
             Err(MailboxProofError::InvalidSignature),
             "{}",
-            String::from_utf8_lossy(other_domain)
+            String::from_utf8_lossy(other_domain.as_bytes())
         );
     }
-}
-
-#[test]
-fn a_signature_over_the_next_version_of_the_domain_is_refused() {
-    let key = DeviceAuthKey::generate_for_tests().expect("key");
-    let account = new_account();
-    let mut domain = INTRO_READ_DOMAIN.to_vec();
-    *domain.last_mut().expect("not empty") = b'2';
-    let mut signed = domain;
-    signed.push(u8::try_from(PEER.len()).expect("short"));
-    signed.extend_from_slice(PEER);
-    signed.extend_from_slice(account.as_bytes());
-    signed.push(1);
-    signed.extend_from_slice(nonce(1).as_bytes());
-    let proof =
-        IntroReadProof::from_bytes(key.sign(&signed).expect("sign").as_bytes()).expect("64 bytes");
-    assert_eq!(
-        proof.verify(&public(&key), PEER, &account, device(1), &nonce(1)),
-        Err(MailboxProofError::InvalidSignature)
-    );
 }
 
 #[test]
@@ -240,14 +226,18 @@ fn a_signature_over_a_non_canonical_account_encoding_is_refused() {
         ("33 bytes, trailing zero", trailing),
         ("33 bytes, leading zero", leading),
     ] {
-        let mut signed = INTRO_READ_DOMAIN.to_vec();
+        let mut signed = Vec::new();
         signed.push(u8::try_from(PEER.len()).expect("short"));
         signed.extend_from_slice(PEER);
         signed.extend_from_slice(&raw);
         signed.push(1);
         signed.extend_from_slice(nonce(1).as_bytes());
-        let proof = IntroReadProof::from_bytes(key.sign(&signed).expect("sign").as_bytes())
-            .expect("64 bytes");
+        let proof = IntroReadProof::from_bytes(
+            key.sign(INTRO_READ_DOMAIN, &signed)
+                .expect("sign")
+                .as_bytes(),
+        )
+        .expect("64 bytes");
         assert_eq!(
             proof.verify_for_account_bytes(&public(&key), PEER, &raw, device(1), &nonce(1)),
             Err(MailboxProofError::InvalidSignature),

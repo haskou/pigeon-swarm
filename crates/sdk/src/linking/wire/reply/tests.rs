@@ -16,7 +16,7 @@ use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 
 use super::*;
 use crate::linking::wire::test_support::manual_clock;
-use crate::test_seed::permanent_key;
+use crate::test_support::seed::permanent_key;
 
 /// The key of a device as the reply carries it: the SDK type of the shared test key.
 fn device_key() -> DeviceAuthPublicKey {
@@ -30,6 +30,7 @@ fn grant_for(network: &[u8]) -> WriteGrant {
         MailboxId::new([network[0]; 32]),
         &key,
         1,
+        crate::grant_node::node_for_tests(1),
     )
 }
 

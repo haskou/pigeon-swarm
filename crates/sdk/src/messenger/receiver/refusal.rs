@@ -19,7 +19,7 @@ use pigeon_core::error::CoreError;
 use pigeon_crypto::{error::CryptoError, session::record::SessionRecordError};
 
 use crate::{
-    error::{CoreCause, CryptoCause, SdkError, StoreCause},
+    error::{CoreCause, CryptoCause, NotKept, SdkError, StoreCause, UnsentRefused},
     profile::{InboxError, ReceiveError},
 };
 
@@ -52,8 +52,8 @@ pub(crate) fn of_receive_error(error: &ReceiveError) -> Refusal {
         ReceiveError::Contended
         // Own state that refuses every blob.
         | ReceiveError::NoHeldPrekeys
-        // Rolled back whole for the fetch of a contact's list, which the receiver makes before
-        // it opens the blob again; never final, so no honest message is dropped by it.
+        // Rolled back whole for the fetch of a contact's list: the blob waits at the node until
+        // the hold ends; never final, so no honest message is dropped by it.
         | ReceiveError::ContactListDue => Refusal::Retryable,
         // The one-time key is gone for good; also the re-read of a delivered
         // first message.
@@ -80,7 +80,13 @@ pub(crate) fn of_receive_error(error: &ReceiveError) -> Refusal {
         // 0014 section 2.6.2).
         | ReceiveError::RequestCapFull
         | ReceiveError::RequestSessionTooLarge
-        | ReceiveError::BaseKeysFull => Refusal::Permanent,
+        | ReceiveError::BaseKeysFull
+        // The user refuses strangers. A kept blob would pin the read window: 64 of them hide
+        // every message behind them (ADR 0021 section 2.7.1).
+        | ReceiveError::StrangerRefused
+        // Decided by the blob, which carries no text and never will; a grant of an account that
+        // the user did not accept is not kept either (ADR 0021 section 2.7).
+        | ReceiveError::RequestWithoutText => Refusal::Permanent,
         ReceiveError::Records(error) => of_sdk_error(error),
         ReceiveError::Store(StoreCause(error)) => of_store_error(*error),
         ReceiveError::Core(CoreCause(error)) => of_core_error(*error),
@@ -110,13 +116,17 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         // no blob byte can produce.
         SdkError::Registration(_)
         | SdkError::RegistrationRefused
+        | SdkError::RegistrationClosed
+        | SdkError::AccountLimitReached
         | SdkError::NoNodeAddress
+        | SdkError::GrantNodeInvalid
         // An invitation a caller hands in: no blob byte reaches it.
         | SdkError::Invitation(_)
         | SdkError::InvitationWithoutToken
         | SdkError::EveryReachableNodeIsACardNode
         | SdkError::IntroNodeLacksKeys
         | SdkError::ReceiverOfAnotherProfile
+        | SdkError::ReceiverOfAnotherNetwork
         | SdkError::ClockUnusable
         | SdkError::OwnRecordInvalid(_)
         | SdkError::OwnRecordsNotPublished
@@ -126,7 +136,12 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         | SdkError::OwnKeyStandby
         | SdkError::SeedUnreadable
         | SdkError::FirstRecordsAlreadySigned
+        | SdkError::FirstRecordsNotKept
+        | SdkError::KeptFirstRecordsDoNotMatch
         | SdkError::OwnDeviceRemoved
+        // The use of a network is local state: the blob stays at the node for the next use.
+        | SdkError::NetworkNotInUse
+        | SdkError::RevocationWaits { .. }
         | SdkError::PollIntervalBelowFloor { .. }
         | SdkError::NothingReceived
         | SdkError::OwnMailboxPageFull
@@ -139,14 +154,29 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         // The send gate of an identity change: a send-side refusal from the
         // local trust state, which no blob byte opens or refuses.
         | SdkError::VerifiedIdentityChanged
+        // The acceptance of an account marked changed: a refusal of a user action.
+        | SdkError::ChangedIdentityNotAccepted
+        // The answer of a send, after it accepted a request: no blob byte produces it.
+        | SdkError::RequestAcceptedNotSent(_)
+        // A send to a list with no active device: a send-side refusal no blob byte produces.
+        | SdkError::NoActiveDevice
         // The own custody ledger: local state no blob byte can damage.
         | SdkError::CustodyLedgerMalformed
+        // The kept node of the account: local state no blob byte can damage.
+        | SdkError::NodeAddressMalformed
         // The profile calls: no blob byte produces them.
         | SdkError::ProfileRefused(_)
         | SdkError::ProfileStale
         | SdkError::ProfileAccountUnknown
         | SdkError::ProfileNotAContact
-        | SdkError::UnknownContact => Refusal::Retryable,
+        | SdkError::UnknownContact
+        // The unsent texts: calls of the user, which no blob byte reaches.
+        | SdkError::NotKept(
+            NotKept::NotAccepted | NotKept::NoInbox | NotKept::IdentityChanged,
+        )
+        | SdkError::UnsentRefused(
+            UnsentRefused::NotThere | UnsentRefused::OtherAccount | UnsentRefused::AlreadyStored,
+        ) => Refusal::Retryable,
     }
 }
 
@@ -203,7 +233,6 @@ fn of_crypto_error(error: CryptoError) -> Refusal {
         | CryptoError::DuplicateMessage
         | CryptoError::MessageTooLarge
         | CryptoError::InvalidSignature
-        | CryptoError::InvalidDomain
         | CryptoError::PinnedKeyChanged
         | CryptoError::BindingRequired
         | CryptoError::SessionBelowFloor

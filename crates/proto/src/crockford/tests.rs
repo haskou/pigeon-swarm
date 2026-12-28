@@ -4,7 +4,7 @@
 
 use zeroize::Zeroizing;
 
-use super::{ALPHABET, decode, encode, symbol_char, symbol_count_for, symbol_value};
+use super::{ALPHABET, decode, encode, symbol_char, symbol_count_for, symbol_value, write_grouped};
 
 fn values(text: &str) -> Vec<u8> {
     text.chars().map(|c| symbol_value(c).unwrap()).collect()
@@ -90,13 +90,21 @@ const FINGERPRINT_VECTORS: [([u8; 10], &str); 3] = [
 /// `bytes` encoded by this module, in groups of four symbols joined by `-`:
 /// the shape of a device fingerprint text.
 fn grouped(bytes: &[u8]) -> String {
-    let symbols = encode(bytes);
-    symbols
-        .as_bytes()
-        .chunks(4)
-        .map(|group| String::from_utf8_lossy(group).into_owned())
-        .collect::<Vec<_>>()
-        .join("-")
+    let mut text = String::new();
+    write_grouped(&mut text, bytes).expect("a String takes every write");
+    text
+}
+
+#[test]
+fn the_grouped_writer_joins_groups_of_four_symbols_with_a_dash_and_leaves_a_short_last_group() {
+    assert_eq!(grouped(&[]), "");
+    assert_eq!(grouped(&[0x00]), "00");
+    assert_eq!(grouped(&[0x00, 0x44, 0x32, 0x14]), "0123-450");
+    assert_eq!(grouped(&[0x00, 0x44, 0x32, 0x14, 0xc7]), "0123-4567");
+    assert_eq!(
+        grouped(&[0x00, 0x44, 0x32, 0x14, 0xc7, 0x42]),
+        "0123-4567-88"
+    );
 }
 
 #[test]

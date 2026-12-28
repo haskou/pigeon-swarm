@@ -273,6 +273,31 @@ async fn a_damaged_retired_list_refuses_the_move_typed_and_writes_nothing() {
 }
 
 #[tokio::test]
+async fn a_kept_publication_with_no_counter_is_not_moved() {
+    let kept = Kept::new();
+    record_first_refusal(&kept.scene.profile, REFUSED_AT).unwrap();
+    kept.scene
+        .profile
+        .database
+        .delete(SIGNED_FLOOR_RECORD_NAME)
+        .unwrap();
+    let before = kept.snapshot();
+    let mut other = node_serving(b"the other node", listing(&kept.scene));
+
+    let outcome = kept.call(&mut other, REFUSED_AT + DAY).await;
+
+    assert!(
+        matches!(
+            outcome,
+            Err(PublishKeysError::Profile(ProfileError::RecordMissing))
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(kept.snapshot(), before, "nothing signed or written");
+    assert_eq!(kept.stored(SIGNED_FLOOR_RECORD_NAME), None);
+}
+
+#[tokio::test]
 async fn the_move_raises_the_counter_retires_the_kept_ids_at_stamp_0_and_clears_the_first_refusal()
 {
     let kept = Kept::new();
@@ -522,7 +547,7 @@ fn a_lost_cas_in_the_move_leaves_pending_counter_retired_first_refusal_and_seale
     let kept = Kept::new();
     record_first_refusal(&kept.scene.profile, REFUSED_AT).unwrap();
     let profile = &kept.scene.profile;
-    let stored = StoredFloor::read(profile, kept.kept.signed_floor()).unwrap();
+    let stored = StoredFloor::read(profile).unwrap();
     let retired = StoredRetired::read(&profile.database).unwrap();
     let (moved, _private) = publication_at(profile, 1, 2);
     let before = kept.snapshot();

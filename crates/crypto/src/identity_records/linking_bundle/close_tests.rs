@@ -3,6 +3,7 @@
 //! made by the temporary device key and by nothing else.
 
 use pigeon_proto::challenge::ChallengeNonce;
+use pigeon_proto::mailbox_v1::LINKING_CLOSE_DOMAIN;
 
 use super::temporary_device_key::TemporaryDeviceAuthKey;
 use super::tests::{identity, signed};
@@ -37,12 +38,13 @@ fn the_signed_bytes_are_domain_length_peer_id_account_and_nonce() {
     expected.extend_from_slice(identity.temporary_id().as_bytes());
     expected.extend_from_slice(&[9; 32]);
     assert_eq!(expected.len(), 23 + 1 + NODE.len() + 32 + 32);
+    assert_eq!(&expected[..23], LINKING_CLOSE_DOMAIN.as_bytes());
     let signature =
         crate::device_auth::DeviceAuthSignature::from_bytes(proof.as_bytes()).expect("64 bytes");
     assert!(
         bundle
             .device_auth_public_key()
-            .verify(&expected, &signature)
+            .verify(LINKING_CLOSE_DOMAIN, &expected[23..], &signature)
             .is_ok()
     );
 }

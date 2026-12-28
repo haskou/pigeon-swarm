@@ -21,7 +21,16 @@ use pigeon_sdk::{
 };
 
 mod gated;
+mod kept_offline;
 mod linking;
+mod local_reads;
+mod lock_bound;
+mod owner_stack;
+mod silent_node;
+mod slow_line;
+mod slow_work;
+mod strangers;
+mod unsent;
 
 use crate::support::username::roles_of;
 use crate::support::{
@@ -74,16 +83,20 @@ impl Account {
 
     /// A handle that opens this account's profile on its owner thread.
     async fn handle(&self) -> Handle {
-        let path = self.path.clone();
-        Handle::spawn(
-            HandleLimits::default(),
-            Arc::new(SystemClock),
-            crate::support::connector(),
-            move || open(&path),
-        )
-        .await
-        .unwrap()
+        handle_at(self.path.clone()).await
     }
+}
+
+/// A handle that opens the profile at `path` on its owner thread.
+async fn handle_at(path: PathBuf) -> Handle {
+    Handle::spawn(
+        HandleLimits::default(),
+        Arc::new(SystemClock),
+        crate::support::connector(),
+        move || open(&path),
+    )
+    .await
+    .unwrap()
 }
 
 fn open(path: &std::path::Path) -> Result<Profile, pigeon_sdk::ProfileError> {
@@ -145,7 +158,10 @@ impl Device {
 
     async fn over(account: Account, handle: Handle, roles: &NodeRoles) -> Self {
         let receiver = handle.publish_inbox(&network(), roles).await.unwrap();
-        let card = handle.contact_card(roles).await.unwrap();
+        let card = handle
+            .contact_card(&pigeon_sdk::NetworkId::public(), roles)
+            .await
+            .unwrap();
         Self {
             account,
             handle,
@@ -177,7 +193,9 @@ impl Device {
     }
 
     async fn next_message(&self) -> Vec<u8> {
-        support::message(self.next_outcome().await).to_vec()
+        support::message_through(&self.handle, self.next_outcome().await)
+            .await
+            .to_vec()
     }
 
     /// Waits until a control message (a grant-only message) was read.
@@ -215,8 +233,16 @@ async fn add_contact_gives_both_sides_the_same_safety_number() {
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = two_devices(&address).await;
 
-    let of_bob = alice.handle.add_contact(&bob.card).await.unwrap();
-    let of_alice = bob.handle.add_contact(&alice.card).await.unwrap();
+    let of_bob = alice
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &bob.card)
+        .await
+        .unwrap();
+    let of_alice = bob
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &alice.card)
+        .await
+        .unwrap();
 
     assert_eq!(of_bob.account_id(), bob.account.identity);
     assert_eq!(of_alice.account_id(), alice.account.identity);
@@ -253,11 +279,13 @@ async fn accept_gives_the_sender_a_grant_and_its_next_send_is_a_put() {
         .handle
         .accept(bob.receiver, &alice.card, &network())
         .await
+        .unwrap()
+        .into_reply()
         .unwrap();
     alice.next_control().await;
     let second = alice.send(&bob.card, b"second").await;
 
-    assert!(accepted.delivered_to_all());
+    assert!(accepted.taken_for_every_device());
     assert_eq!(second.devices(), &[(bob.account.device, Delivery::Put)]);
     assert_eq!(bob.next_message().await, b"second");
     bob.handle.confirm_delivered(bob.receiver).await.unwrap();
@@ -267,9 +295,18 @@ async fn accept_gives_the_sender_a_grant_and_its_next_send_is_a_put() {
 async fn confirm_senders_names_the_account_the_node_proved_and_the_next_read_names_the_sender() {
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = two_devices(&address).await;
+    // Bob added Alice, so her message is one of a contact and no message request.
+    bob.handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &alice.card)
+        .await
+        .unwrap();
     alice.send(&bob.card, b"hello bob").await;
 
-    let confirmed = bob.handle.confirm_senders(&alice.card).await.unwrap();
+    let confirmed = bob
+        .handle
+        .confirm_senders(&pigeon_sdk::NetworkId::public(), &alice.card)
+        .await
+        .unwrap();
     let outcome = bob.next_outcome().await;
 
     assert_eq!(confirmed, alice.account.identity);
@@ -330,8 +367,13 @@ async fn bob_between_two_messages(address: &str) -> (Device, Device, Arc<Hold>) 
     bob.handle
         .accept(bob.receiver, &alice.card, &network())
         .await
+        .unwrap()
+        .into_reply()
         .unwrap();
     alice.next_control().await;
+    // Alice answered the accept into Bob's intro queue, never by `Put` (ADR 0021 section 2.16):
+    // Bob reads that control message first, so only the two messages are left in his mailbox.
+    bob.next_control().await;
     alice.send(&bob.card, b"second").await;
     alice.send(&bob.card, b"third").await;
     assert_eq!(bob.next_message().await, b"second");
@@ -384,7 +426,8 @@ async fn a_close_while_a_read_confirms_hands_the_message_it_opened_to_the_waitin
     let outcome = waiting
         .await
         .expect("the call gets the message, not `Closed`");
-    assert_eq!(support::message(outcome).to_vec(), b"third");
+    let read = support::message_through(&bob.handle, outcome).await;
+    assert_eq!(read.to_vec(), b"third");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -419,6 +462,8 @@ async fn confirm_delivered_confirms_the_blob_of_the_message_that_was_read_and_no
     bob.handle
         .accept(bob.receiver, &alice.card, &network())
         .await
+        .unwrap()
+        .into_reply()
         .unwrap();
     alice.next_control().await;
     alice.send(&bob.card, b"second").await;

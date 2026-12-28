@@ -7,11 +7,12 @@
 //! identity key enters or leaves the crate, and it exists only in canonical
 //! form (ADR 0001 section 2.9).
 
+use pigeon_proto::signing_domain::{Identity, SigningDomain};
 use zeroize::ZeroizeOnDrop;
 
 use crate::error::{CryptoError, IdentityKeyError, keys_error, public_key_error};
 use crate::identity_records::linking_bundle::temporary::LinkingIdentityDraw;
-use crate::random;
+use crate::random::{self, AbortingRng};
 use crate::secret::Secret;
 use crate::seed::SEED_LEN;
 use pigeon_crypto_primitives::seed as derive;
@@ -66,7 +67,23 @@ impl IdentityPrivateKey {
             .map_err(keys_error)
     }
 
-    /// The curve private key inside, for the adapter and the signers.
+    /// Signs `domain || fields` with `XEdDSA`. The type of `domain` admits only a
+    /// registered domain of the identity key.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Internal`] if libsignal refuses to sign.
+    pub(crate) fn sign(
+        &self,
+        domain: SigningDomain<Identity>,
+        fields: &[u8],
+    ) -> Result<[u8; SIGNATURE_LEN], CryptoError> {
+        self.0
+            .sign(&[domain.as_bytes(), fields].concat(), &mut AbortingRng)
+            .map_err(keys_error)
+    }
+
+    /// The curve private key inside, for the adapter and the prekey signers.
     pub(crate) const fn curve_key(&self) -> &CurvePrivateKey {
         &self.0
     }

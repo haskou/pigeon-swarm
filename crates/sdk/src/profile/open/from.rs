@@ -20,22 +20,29 @@ use pigeon_key_protection::{
     password::password_text,
 };
 use pigeon_store::{
+    contact_device_notices,
     database::Database,
     key_files::{FileSystem, KeyFiles},
+    own_device_notices,
 };
 
 use crate::profile::{
-    IntroAnswers, ListsFetched, OpenMode, OpenRequest, Profile, ProfileError, RetentionSchedule,
-    SeenSweep,
+    IntroAnswers, ListsFetched, OpenMode, OpenRequest, Profile, ProfileError, ReadingNodes,
+    RetentionSchedule, SeenSweep,
     capability::{DeviceSigner, Vault},
     devices::{
         device_id, own_observation::EventHub, own_records, own_revoked_rows,
-        rotation_schedule::CoreRotationDelay,
+        revocation_reach::RefusedLists, rotation_schedule::CoreRotationDelay,
     },
-    directory::{contact_device_notices::ContactEventHub, queue_drop::QueueDrop, revoked_rows},
+    directory::{
+        contact_device_notices::ContactDeviceNotices, contact_sweep::ContactSweep,
+        name_changes::NameChanges, queue_drop::QueueDrop,
+    },
     environment::Environment,
+    network_use::NewUses,
     open::staging::{self, CreatedBy, StagedDevice},
-    prekeys::mark_held_ids_used,
+    own_mailbox_reads::EmptyReads,
+    prekeys::{BundleOnItsWay, mark_held_ids_used},
     stored_seed::SeedSource,
 };
 
@@ -44,7 +51,9 @@ impl Profile {
     /// the one the profile keeps (spec section 3.13.10, A27); only a caller's
     /// seed can create a profile. `lock` is the profile lock of
     /// `database_path`, taken or handed over (ADR 0025 section 2.8.5) before
-    /// any file is read; the profile keeps it.
+    /// any file is read; the profile keeps it. The cryptographic self-test comes
+    /// first (ADR 0001 section 2.15), so a program that never ran the start-up
+    /// guards reads and writes no key with faulty code.
     pub(in crate::profile) fn open_from(
         mut lock: Box<dyn FileLock>,
         database_path: &Path,
@@ -54,6 +63,7 @@ impl Profile {
         file_system: &dyn FileSystem,
         environment: &Environment,
     ) -> Result<Self, ProfileError> {
+        pigeon_crypto::self_test::run()?;
         let typed = password_text(password)?;
         let files = KeyFiles::with_kdf_cost(database_path, file_system, environment.kdf_cost())?;
         let unlocked = unlock_or_create(
@@ -64,7 +74,8 @@ impl Profile {
             source,
             request,
             environment,
-        )?;
+        )
+        .map_err(|error| error.naming_the_refused_character(password))?;
         Self::finish_open(
             lock,
             &files,
@@ -105,9 +116,15 @@ impl Profile {
         let account_id = key.check_open_account(&database, source.caller())?;
         // Before anything else is read or drawn: a profile that is not yet a
         // usable identity opens for the recovery that made it and for nobody
-        // else.
-        if mode != OpenMode::OpenUnconfirmed {
-            own_records::listing::refuse_unconfirmed_listing(&database)?;
+        // else. `CreateNew` is that recovery, at the profile it just made: it
+        // refuses a path that holds one.
+        match mode {
+            OpenMode::OpenUnconfirmed | OpenMode::CreateNew => {}
+            OpenMode::OpenOrCreate
+            | OpenMode::OpenExisting
+            | OpenMode::OpenExistingTryingAnyway => {
+                own_records::listing::refuse_unconfirmed_listing(&database)?;
+            }
         }
         let device_id = device_id::check_held(&database, requested)?;
         let device = key.load_or_create_device_state(&database)?;
@@ -117,12 +134,12 @@ impl Profile {
         // After the device state: it proves the root key, so a held set that
         // does not open is a mismatch of ids, not a wrong password.
         mark_held_ids_used(&database, &vault, device.registration_id(), device_id)?;
-        // The sweeps drop queued copies with the defaults of the outbox, which
+        // The sweep drops queued copies with the defaults of the outbox, which
         // a profile holds until a setting is made: the settings only bound the
         // status records the drop leaves.
         let outbox_settings = OutboxSettings::default();
         let queue_drop = QueueDrop::at(outbox_settings, environment.wall_clock_handle().as_ref());
-        let (events, contact_events) = read_notices_and_sweep(&database, &account_id, &queue_drop)?;
+        read_notices_and_sweep(&database, &account_id, &queue_drop)?;
         clean_up_after_open(files, &mut *lock, token, &environment.ports());
         Ok(Self {
             signer: DeviceSigner::new(device),
@@ -131,6 +148,7 @@ impl Profile {
             account_id,
             database_path: database_path.to_path_buf(),
             kdf_cost: environment.kdf_cost(),
+            key_store: environment.key_store(),
             protection,
             wall_clock: environment.wall_clock_handle(),
             timer: environment.timer_handle(),
@@ -139,42 +157,49 @@ impl Profile {
             history_settings: Mutex::new(HistorySettings::default()),
             database,
             admission_in_flight: Arc::default(),
-            events,
+            events: EventHub::new(),
             lists_fetched: ListsFetched::default(),
             intro_answers: IntroAnswers::default(),
             seen_sweep: SeenSweep::default(),
+            contact_sweep: ContactSweep::default(),
+            reading_nodes: ReadingNodes::default(),
+            empty_reads: EmptyReads::default(),
+            new_uses: NewUses::default(),
+            bundle_on_its_way: BundleOnItsWay::default(),
+            refused_lists: RefusedLists::default(),
             history_retention_schedule: RetentionSchedule::default(),
-            contact_events,
+            contact_device_notices: ContactDeviceNotices::of_a_new_open(),
+            name_changes: NameChanges::new(),
             vault,
-            _lock: lock,
+            lock: Mutex::new(lock),
         })
     }
 }
 
-/// The notices reported at every unlock and the sweeps of revoked rows, from
-/// the store only, before the profile is returned and the key files are cleaned
-/// up; returns the two event hubs. Errors: the store errors of a read or a
-/// sweep.
+/// The layout checks of the own-device notices and of the notices of the
+/// contacts, and the sweep of the rows of revoked own keys, from the store only,
+/// before the profile is returned and the key files are cleaned up. The rows of
+/// the contacts are swept after the open (`directory/contact_sweep.rs`): their
+/// number has no cap. Errors: the store errors of a read or of the sweep.
 fn read_notices_and_sweep(
     database: &Database,
     account_id: &AccountId,
     queue_drop: &QueueDrop,
-) -> Result<(EventHub, ContactEventHub), ProfileError> {
-    // The pending notices are reported at every unlock, before any network
-    // request (ADR 0027 section 2.4); read from the store only.
-    let events = EventHub::at_unlock(database)?;
-    // The notices of removed contact devices too, from the store only (ADR
-    // 0011 section 2.6, merge list, point 6.6).
-    let contact_events = ContactEventHub::at_unlock(database)?;
-    // The sessions of every key a contact holds as revoked go before the
-    // profile is returned: no send or receive can meet one (ADR 0011 section
-    // 2.6 point 6.5). Still before the key files are cleaned up.
-    revoked_rows::sweep(database, queue_drop)?;
-    // The same for the keys the own lists hold as revoked: a sibling that
-    // was revoked keeps no session and no grant here either (point 6 for an
-    // owner device; the transaction of an observation covers the rest).
+) -> Result<(), ProfileError> {
+    // The open reads the layout of the notices record and no key (ADR 0028
+    // section 2.10): a record whose layout does not decode refuses the open. The
+    // pending notices are read when the stream is taken or listed, from the
+    // store only (ADR 0027 section 2.4).
+    own_device_notices::check_notices_layout(database)?;
+    // The notices about contact devices too: a stranger can fill them, and
+    // no key of theirs is checked here. A record of no contact refuses the open.
+    contact_device_notices::check_notices_layout(database)?;
+    // The sessions and grants of every key the own lists hold as revoked go
+    // before the profile is returned: no send to a sibling and no receive from
+    // one can meet one (ADR 0011 section 2.6 point 6.5; the transaction of an
+    // observation covers the rest).
     own_revoked_rows::sweep_own(database, account_id, queue_drop)?;
-    Ok((events, contact_events))
+    Ok(())
 }
 
 /// The first half of an open: unlocks the key files that are there or, for a
@@ -196,6 +221,7 @@ pub(in crate::profile) fn unlock_or_create(
         OpenMode::OpenOrCreate => OpenIntent::OpenOrCreate,
         OpenMode::CreateNew => OpenIntent::CreateNew,
         OpenMode::OpenExisting | OpenMode::OpenUnconfirmed => OpenIntent::OpenExisting,
+        OpenMode::OpenExistingTryingAnyway => OpenIntent::OpenExistingTryingAnyway,
     };
     let staged = StagedDevice {
         device_id: device_id::of_a_new_profile(device_id)?,
@@ -225,8 +251,12 @@ pub(in crate::profile) fn unlock_or_create(
 const fn created_by(mode: OpenMode) -> CreatedBy {
     match mode {
         OpenMode::CreateNew => CreatedBy::Recovery,
-        OpenMode::OpenOrCreate | OpenMode::OpenExisting | OpenMode::OpenUnconfirmed => {
-            CreatedBy::Open
-        }
+        OpenMode::OpenOrCreate
+        | OpenMode::OpenExisting
+        | OpenMode::OpenExistingTryingAnyway
+        | OpenMode::OpenUnconfirmed => CreatedBy::Open,
     }
 }
+
+#[cfg(test)]
+mod self_test_tests;

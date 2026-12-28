@@ -534,15 +534,15 @@ impl NodeProcess {
         panic!("node did not report a listen address containing {needle}");
     }
 
-    /// Waits for a log line on stderr containing every string in `needles`.
-    pub fn wait_log(&self, needles: &[&str]) {
+    /// The next log line on stderr that contains every string in `needles`.
+    pub fn wait_log(&self, needles: &[&str]) -> String {
         let deadline = Instant::now() + WAIT;
         while let Some(left) = deadline.checked_duration_since(Instant::now()) {
             let Ok(line) = self.stderr.recv_timeout(left) else {
                 break;
             };
             if needles.iter().all(|needle| line.contains(needle)) {
-                return;
+                return line;
             }
         }
         panic!("log line with {needles:?} not seen");

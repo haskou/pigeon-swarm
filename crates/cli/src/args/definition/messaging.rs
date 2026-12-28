@@ -5,7 +5,7 @@
 use clap::{Arg, ArgAction, ArgGroup, Command, value_parser};
 use pigeon_sdk::{MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, RetentionSetting};
 
-use super::{id, node_list, path_arg, single_network_id, with_held_contact_card, with_profile};
+use super::{id, network, node_list, path_arg, with_held_contact_card, with_profile};
 
 pub(super) fn send() -> Command {
     with_profile(Command::new("send"))
@@ -23,17 +23,10 @@ pub(super) fn send() -> Command {
              be reached.",
         )
         .arg(node_list())
-        .arg(
-            Arg::new(id::NETWORK)
-                .long("network")
-                .value_name("NETWORK")
-                .help(
-                    "The network of this device's own mailbox, as the hexadecimal of its id (1 to \
-                     255 bytes)",
-                )
-                .required(true)
-                .value_parser(single_network_id),
-        )
+        .arg(network(
+            "The network of this device's own mailbox, as the hexadecimal of its id (1 to \
+             255 bytes)",
+        ))
         .arg(
             path_arg(id::TO, "to", "TO")
                 .help("Contact card of the recipient (written by the recipient's `--card-out`)")
@@ -60,17 +53,10 @@ pub(super) fn resend() -> Command {
              nothing else. The command fails while a copy is still queued.",
         )
         .arg(node_list())
-        .arg(
-            Arg::new(id::NETWORK)
-                .long("network")
-                .value_name("NETWORK")
-                .help(
-                    "The network the copies were sent in, as the hexadecimal of its id (1 to 255 \
-                     bytes)",
-                )
-                .required(true)
-                .value_parser(single_network_id),
-        )
+        .arg(network(
+            "The network the copies were sent in, as the hexadecimal of its id (1 to 255 \
+             bytes)",
+        ))
         .arg(
             path_arg(id::TO, "to", "TO")
                 .help(
@@ -88,17 +74,10 @@ pub(super) fn receive() -> Command {
              print it (or check it with `--expect-stdin`)",
         )
         .arg(node_list())
-        .arg(
-            Arg::new(id::NETWORK)
-                .long("network")
-                .value_name("NETWORK")
-                .help(
-                    "The network of the mailbox, as the hexadecimal of its id (1 to 255 bytes). \
-                     The device keeps one mailbox, with keys of its own, per network",
-                )
-                .required(true)
-                .value_parser(single_network_id),
-        )
+        .arg(network(
+            "The network of the mailbox, as the hexadecimal of its id (1 to 255 bytes). \
+             The device keeps one mailbox, with keys of its own, per network",
+        ))
         .arg(
             path_arg(id::CARD_OUT, "card-out", "CARD_OUT")
                 .help("Where to write the contact card (public data) once the inbox is ready")

@@ -7,14 +7,22 @@
 use std::fmt::{Debug, Display};
 
 use pigeon_core::history::retention::RetentionSetting;
+use pigeon_store::outbox::{NewUnsentText, UnsentOfAccount, UnsentText as StoreUnsentText};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
-    DeliveryState, InboxOutcome, MessageId, ResendReport,
+    ContactDeviceChange, DeliveryState, InboxOutcome, KeptText, MessageId, MessageRequestText,
+    MessageRequestTexts, NameKey, NoticeAnswer, ResendReport,
     error::SdkError,
     handle::{
-        GatePassword, HandleError, HistoryMessage, HistoryPage, LinkingCodeText, OutgoingText,
-        PaperSeedCheck, TypedSafetyNumber, TypedSafetyNumberError, TypedSeed, TypedSeedError,
+        AccountsWithUnsent, ContactListCursor, ContactListPage, ContactListPageSize, ContactNames,
+        ContactRow, ContactTrustState, ConversationListCursor, ConversationListPageSize,
+        ConversationPage, ConversationRow, DeletedMessageRequests, GatePassword, HandleError,
+        HistoryMessage, HistoryPage, LinkingCodeText, LocalContactName, MessagePlace,
+        MessageRequestCursor, MessageRequestName, MessageRequestPage, MessageRequestPageSize,
+        MessageRequestRow, NewPassword, OutgoingText, OwnDeviceChange, OwnDeviceChangeId,
+        PaperSeedCheck, PreviewLength, StoredUnsentText, ToSendPage, ToSendRow, TypedSafetyNumber,
+        TypedSafetyNumberError, TypedSeed, TypedSeedError, UnsentTextList,
         typed_text::bounded_wiping_copy,
     },
     linking_code::MAX_CODE_INPUT_BYTES,
@@ -39,6 +47,42 @@ fn an_outgoing_text_is_not_debug_display_or_serde() {
 }
 
 #[test]
+fn an_unsent_text_and_the_lists_that_hold_or_name_one_are_not_debug_display_or_serde() {
+    assert!(!implements!(StoredUnsentText: Debug));
+    assert!(!implements!(StoredUnsentText: Display));
+    assert!(!implements!(StoredUnsentText: Serialize));
+    assert!(!implements!(StoredUnsentText: DeserializeOwned));
+    assert!(!implements!(StoredUnsentText: Clone));
+    assert!(!implements!(UnsentTextList: Debug));
+    assert!(!implements!(UnsentTextList: Display));
+    assert!(!implements!(UnsentTextList: Serialize));
+    assert!(!implements!(UnsentTextList: DeserializeOwned));
+    assert!(!implements!(AccountsWithUnsent: Debug));
+    assert!(!implements!(AccountsWithUnsent: Display));
+    assert!(!implements!(AccountsWithUnsent: Serialize));
+    assert!(!implements!(AccountsWithUnsent: DeserializeOwned));
+    // The types of the store that carry the text to and from these.
+    assert!(!implements!(NewUnsentText<'static>: Debug));
+    assert!(!implements!(NewUnsentText<'static>: Display));
+    assert!(!implements!(NewUnsentText<'static>: Serialize));
+    assert!(!implements!(StoreUnsentText: Debug));
+    assert!(!implements!(StoreUnsentText: Display));
+    assert!(!implements!(StoreUnsentText: Serialize));
+    assert!(!implements!(StoreUnsentText: Clone));
+    assert!(!implements!(UnsentOfAccount: Debug));
+    assert!(!implements!(UnsentOfAccount: Display));
+    assert!(!implements!(UnsentOfAccount: Serialize));
+}
+
+#[test]
+fn a_local_contact_name_is_not_debug_display_or_serde() {
+    assert!(!implements!(LocalContactName: Debug));
+    assert!(!implements!(LocalContactName: Display));
+    assert!(!implements!(LocalContactName: Serialize));
+    assert!(!implements!(LocalContactName: DeserializeOwned));
+}
+
+#[test]
 fn an_inbox_outcome_is_not_debug_display_or_serde() {
     assert!(!implements!(InboxOutcome: Debug));
     assert!(!implements!(InboxOutcome: Display));
@@ -53,6 +97,15 @@ fn a_gate_password_is_not_debug_display_clone_or_serde() {
     assert!(!implements!(GatePassword: Clone));
     assert!(!implements!(GatePassword: Serialize));
     assert!(!implements!(GatePassword: DeserializeOwned));
+}
+
+#[test]
+fn a_new_password_is_not_debug_display_clone_or_serde() {
+    assert!(!implements!(NewPassword: Debug));
+    assert!(!implements!(NewPassword: Display));
+    assert!(!implements!(NewPassword: Clone));
+    assert!(!implements!(NewPassword: Serialize));
+    assert!(!implements!(NewPassword: DeserializeOwned));
 }
 
 #[test]
@@ -150,6 +203,13 @@ fn a_history_page_and_a_history_message_are_not_debug_display_clone_or_serde() {
 }
 
 #[test]
+fn the_place_of_a_message_is_public_data_with_debug_and_no_serde() {
+    assert!(implements!(MessagePlace: Debug));
+    assert!(!implements!(MessagePlace: Serialize));
+    assert!(!implements!(MessagePlace: DeserializeOwned));
+}
+
+#[test]
 fn the_history_usage_is_public_data_with_debug_and_no_serde() {
     assert!(implements!(HistoryUsage: Debug));
     assert!(!implements!(HistoryUsage: Serialize));
@@ -162,6 +222,101 @@ fn the_retention_setting_is_public_data_with_debug_and_no_serde() {
 }
 
 #[test]
+fn a_contact_list_page_and_a_contact_row_are_not_debug_display_clone_or_serde() {
+    assert!(!implements!(ContactListPage: Debug));
+    assert!(!implements!(ContactListPage: Display));
+    assert!(!implements!(ContactListPage: Clone));
+    assert!(!implements!(ContactListPage: Serialize));
+    assert!(!implements!(ContactListPage: DeserializeOwned));
+    assert!(!implements!(ContactRow: Debug));
+    assert!(!implements!(ContactRow: Display));
+    assert!(!implements!(ContactRow: Clone));
+    assert!(!implements!(ContactRow: Serialize));
+    assert!(!implements!(ContactRow: DeserializeOwned));
+}
+
+#[test]
+fn the_names_of_all_contacts_and_the_key_of_a_name_are_not_debug_display_clone_or_serde() {
+    assert!(!implements!(ContactNames: Debug));
+    assert!(!implements!(ContactNames: Display));
+    assert!(!implements!(ContactNames: Clone));
+    assert!(!implements!(ContactNames: Serialize));
+    assert!(!implements!(ContactNames: DeserializeOwned));
+    assert!(!implements!(NameKey: Debug));
+    assert!(!implements!(NameKey: Display));
+    assert!(!implements!(NameKey: Clone));
+    assert!(!implements!(NameKey: Serialize));
+    assert!(!implements!(NameKey: DeserializeOwned));
+}
+
+#[test]
+fn a_message_request_page_name_and_row_are_not_debug_display_clone_or_serde() {
+    assert!(!implements!(MessageRequestPage: Debug));
+    assert!(!implements!(MessageRequestPage: Display));
+    assert!(!implements!(MessageRequestPage: Clone));
+    assert!(!implements!(MessageRequestPage: Serialize));
+    assert!(!implements!(MessageRequestPage: DeserializeOwned));
+    assert!(!implements!(MessageRequestName: Debug));
+    assert!(!implements!(MessageRequestName: Display));
+    assert!(!implements!(MessageRequestName: Clone));
+    assert!(!implements!(MessageRequestName: Serialize));
+    assert!(!implements!(MessageRequestName: DeserializeOwned));
+    assert!(!implements!(MessageRequestRow: Debug));
+    assert!(!implements!(MessageRequestRow: Display));
+    assert!(!implements!(MessageRequestRow: Clone));
+    assert!(!implements!(MessageRequestRow: Serialize));
+    assert!(!implements!(MessageRequestRow: DeserializeOwned));
+}
+
+#[test]
+fn the_texts_of_a_message_request_are_not_debug_display_clone_or_serde() {
+    assert!(!implements!(MessageRequestTexts: Debug));
+    assert!(!implements!(MessageRequestTexts: Display));
+    assert!(!implements!(MessageRequestTexts: Clone));
+    assert!(!implements!(MessageRequestTexts: Serialize));
+    assert!(!implements!(MessageRequestTexts: DeserializeOwned));
+    assert!(!implements!(MessageRequestText: Debug));
+    assert!(!implements!(MessageRequestText: Display));
+    assert!(!implements!(MessageRequestText: Clone));
+    assert!(!implements!(MessageRequestText: Serialize));
+    assert!(!implements!(MessageRequestText: DeserializeOwned));
+}
+
+#[test]
+fn a_page_and_a_row_of_the_contacts_to_send_to_are_not_debug_display_clone_or_serde() {
+    assert!(!implements!(ToSendPage: Debug));
+    assert!(!implements!(ToSendPage: Display));
+    assert!(!implements!(ToSendPage: Clone));
+    assert!(!implements!(ToSendPage: Serialize));
+    assert!(!implements!(ToSendPage: DeserializeOwned));
+    assert!(!implements!(ToSendRow: Debug));
+    assert!(!implements!(ToSendRow: Display));
+    assert!(!implements!(ToSendRow: Clone));
+    assert!(!implements!(ToSendRow: Serialize));
+    assert!(!implements!(ToSendRow: DeserializeOwned));
+}
+
+#[test]
+fn the_cursor_the_page_size_and_the_counts_of_the_message_requests_are_public_data_with_no_serde() {
+    assert!(implements!(MessageRequestCursor: Debug));
+    assert!(!implements!(MessageRequestCursor: Serialize));
+    assert!(implements!(MessageRequestPageSize: Debug));
+    assert!(!implements!(MessageRequestPageSize: Serialize));
+    assert!(implements!(DeletedMessageRequests: Debug));
+    assert!(!implements!(DeletedMessageRequests: Serialize));
+}
+
+#[test]
+fn the_cursor_the_page_size_and_the_trust_state_of_a_contact_list_are_public_data_with_no_serde() {
+    assert!(implements!(ContactListCursor: Debug));
+    assert!(!implements!(ContactListCursor: Serialize));
+    assert!(implements!(ContactListPageSize: Debug));
+    assert!(!implements!(ContactListPageSize: Serialize));
+    assert!(implements!(ContactTrustState: Debug));
+    assert!(!implements!(ContactTrustState: Serialize));
+}
+
+#[test]
 fn the_outbox_answers_are_public_data_with_debug_and_no_serde() {
     assert!(implements!(DeliveryState: Debug));
     assert!(!implements!(DeliveryState: Serialize));
@@ -169,6 +324,8 @@ fn the_outbox_answers_are_public_data_with_debug_and_no_serde() {
     assert!(!implements!(MessageId: Serialize));
     assert!(implements!(ResendReport: Debug));
     assert!(!implements!(ResendReport: Serialize));
+    assert!(implements!(KeptText: Debug));
+    assert!(!implements!(KeptText: Serialize));
 }
 
 #[test]
@@ -179,4 +336,51 @@ fn the_answer_of_a_contact_delete_is_public_data_with_debug_and_no_serde() {
     assert!(implements!(HandleError: Debug));
     assert!(!implements!(HandleError: Serialize));
     assert!(!implements!(HandleError: DeserializeOwned));
+}
+
+#[test]
+fn a_conversation_page_and_row_are_not_debug_display_clone_or_serde() {
+    assert!(!implements!(ConversationPage: Debug));
+    assert!(!implements!(ConversationPage: Display));
+    assert!(!implements!(ConversationPage: Clone));
+    assert!(!implements!(ConversationPage: Serialize));
+    assert!(!implements!(ConversationPage: DeserializeOwned));
+    assert!(!implements!(ConversationRow: Debug));
+    assert!(!implements!(ConversationRow: Display));
+    assert!(!implements!(ConversationRow: Clone));
+    assert!(!implements!(ConversationRow: Serialize));
+    assert!(!implements!(ConversationRow: DeserializeOwned));
+}
+
+#[test]
+fn the_cursor_the_page_size_and_the_preview_length_of_the_conversations_are_public_data() {
+    assert!(implements!(ConversationListCursor: Debug));
+    assert!(!implements!(ConversationListCursor: Serialize));
+    assert!(implements!(ConversationListPageSize: Debug));
+    assert!(!implements!(ConversationListPageSize: Serialize));
+    assert!(implements!(PreviewLength: Debug));
+    assert!(!implements!(PreviewLength: Serialize));
+}
+
+#[test]
+fn the_line_about_the_devices_of_a_contact_is_public_data_that_is_never_copied() {
+    assert!(implements!(ContactDeviceChange: Debug));
+    assert!(!implements!(ContactDeviceChange: Serialize));
+    assert!(!implements!(ContactDeviceChange: DeserializeOwned));
+    assert!(
+        !implements!(ContactDeviceChange: Clone),
+        "one list gives one acknowledgement"
+    );
+}
+
+#[test]
+fn the_own_device_notice_types_are_public_data_with_debug_and_no_serde() {
+    assert!(implements!(OwnDeviceChange: Debug));
+    assert!(!implements!(OwnDeviceChange: Serialize));
+    assert!(!implements!(OwnDeviceChange: DeserializeOwned));
+    assert!(implements!(OwnDeviceChangeId: Debug));
+    assert!(!implements!(OwnDeviceChangeId: Serialize));
+    assert!(!implements!(OwnDeviceChangeId: DeserializeOwned));
+    assert!(implements!(NoticeAnswer: Debug));
+    assert!(!implements!(NoticeAnswer: Serialize));
 }

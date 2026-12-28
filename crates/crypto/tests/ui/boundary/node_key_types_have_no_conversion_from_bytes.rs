@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // No node key type is made by `From`, `TryFrom` or `Default` (ADR 0031
-// sections 5.1 and 5.5; twin: `node_keys_twins::an_operator_key_comes_from_a_file_block_or_the_draw`).
-use pigeon_crypto::node_keys::{NodeHedgeKey, NodeIdentitySeed, NodeSecret, OperatorKey};
+// sections 5.1, 5.5 and 5.8; twin: `node_keys_twins::an_operator_key_comes_from_a_file_block_or_the_draw`).
+use pigeon_crypto::node_keys::{
+    NetworkKey, NodeHedgeKey, NodeIdentitySeed, NodeSecret, OperatorKey,
+};
 use pigeon_platform::locked_memory::LockedBytes;
 
 fn from_array<T: From<[u8; 32]>>() {}
@@ -22,4 +24,8 @@ fn main() {
     default::<NodeIdentitySeed>();
     from_array::<NodeHedgeKey>();
     default::<NodeHedgeKey>();
+    from_array::<NetworkKey>();
+    from_block::<NetworkKey>();
+    try_from_slice::<NetworkKey>();
+    default::<NetworkKey>();
 }

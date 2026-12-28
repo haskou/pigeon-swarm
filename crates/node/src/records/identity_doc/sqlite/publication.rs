@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The write decision of the `IdentityDoc` store: one received document seen
 //! through [`Publication`] (see [`write_path`](crate::records::write_path)).
-//! It decides whether the document is accepted, refused or invalid, counts the
-//! quota of a first document under the write lock, and names the row to store.
+//! It decides whether the document is accepted, refused or invalid, judges the
+//! admission of a first document again under the write lock, its place and the
+//! quota included, and names the row to store.
 
 use std::num::NonZeroU64;
 
@@ -16,8 +17,9 @@ use rusqlite::{Connection, Transaction};
 use super::SqliteIdentityDocStore;
 use crate::records::identity_doc::admission::is_full;
 use crate::records::identity_doc::{
-    AdmissionRefusal, IdentityAdmission, admitted, peek, refusal_before_a_signature,
+    AdmissionRefusal, NetworkAdmission, admitted, peek, refusal_before_a_signature,
 };
+use crate::records::members::Refresh;
 use crate::records::verification_gate::refused_or_busy;
 use crate::records::versioned::{
     self, FloorVerdict, Header, RecordPublishOutcome, RecordTable, StoredRecord, check_floor,
@@ -27,20 +29,27 @@ use crate::records::{RecordFormat, RecordStoreError};
 
 /// A decision to store: the keys that were verified, the version and the format.
 #[derive(Debug)]
-pub(super) struct Pending {
+pub(in crate::records) struct Pending {
     keys: AccountKeys,
     version: u64,
     format: RecordFormat,
 }
 
+impl Pending {
+    /// The keys of the document that was verified.
+    pub(in crate::records) const fn keys(&self) -> &AccountKeys {
+        &self.keys
+    }
+}
+
 /// One received document.
-pub(super) struct IdentityDocPublication<'received> {
+pub(in crate::records) struct IdentityDocPublication<'received> {
     pub(super) store: &'received SqliteIdentityDocStore,
     pub(super) record: &'received [u8],
     pub(super) header: Header,
     /// The policy for a first document, when a client submitted it; `None` for a
     /// record that was admitted elsewhere (replication, a bridge).
-    pub(super) admission: Option<&'received IdentityAdmission>,
+    pub(super) admission: Option<&'received NetworkAdmission>,
 }
 
 /// `QUOTA_EXCEEDED` when `admitted` identities already fill `max_identities`.
@@ -52,11 +61,13 @@ fn over_quota(admitted: u64, max_identities: NonZeroU64) -> Option<RecordPublish
 
 impl IdentityDocPublication<'_> {
     /// The cheap refusals of a first document that a client submitted, before
-    /// any signature is checked: the switch, the networks it lists, and the
-    /// quota as the count stands now. Final for the switch and the networks;
-    /// the quota is decided again under the write lock ([`Publication::guard`]).
+    /// any signature is checked: the admission policy, and the quota as the count
+    /// stands on `connection`. [`Publication::decide`] asks it before the lock and
+    /// [`Publication::guard`] under it. The place is the one of the account that
+    /// the document claims; its keys are not checked yet.
     fn refusal_of_a_first_document(
         &self,
+        connection: &Connection,
     ) -> Result<Option<RecordPublishOutcome>, RecordStoreError> {
         let Some(admission) = self.admission else {
             return Ok(None);
@@ -65,16 +76,15 @@ impl IdentityDocPublication<'_> {
             Ok(signed) => signed.fields.network_ids,
             Err(error) => return Ok(Some(RecordPublishOutcome::Invalid(error.into()))),
         };
-        let max_identities = match admission.judge_document(&listed) {
-            Ok(max_identities) => max_identities,
-            Err(refusal) => return Ok(Some(RecordPublishOutcome::Refused(refusal))),
-        };
-        let reader = self.store.database.reader();
-        // A place already held (by a handle record) is not taken again.
-        if admitted::is_counted(&reader, &self.header.account_id)? {
-            return Ok(None);
+        let holds_a_place = admitted::is_counted(connection, &self.header.account_id)?;
+        match admission.judge_document(holds_a_place, &listed) {
+            Ok(Some(max_identities)) => {
+                Ok(over_quota(admitted::count(connection)?, max_identities))
+            }
+            // A place already held (by a handle record) is not taken again.
+            Ok(None) => Ok(None),
+            Err(refusal) => Ok(Some(RecordPublishOutcome::Refused(refusal))),
         }
-        Ok(over_quota(admitted::count(&reader)?, max_identities))
     }
 }
 
@@ -113,7 +123,8 @@ impl Publication for IdentityDocPublication<'_> {
             FloorVerdict::Above(format) => format,
         };
         if row.is_none()
-            && let Some(refusal) = self.refusal_of_a_first_document()?
+            && let Some(refusal) =
+                self.refusal_of_a_first_document(&self.store.database.reader())?
         {
             return Ok(Decided::Answer(refusal));
         }
@@ -173,23 +184,14 @@ impl Publication for IdentityDocPublication<'_> {
     ) -> Result<Option<RecordPublishOutcome>, RecordStoreError> {
         // The decision used the row, and the write path compares that row with
         // the one under the lock: there are no keys from elsewhere to re-check.
-        // What it cannot know is the count, which other first documents move:
-        // for a first document from a client the place is counted here, under
-        // the write lock, so two of them cannot both take the last one.
-        let Some(admission) = self.admission else {
-            return Ok(None);
-        };
-        if admitted::has_document(connection, &self.header.account_id)?
-            || admitted::is_counted(connection, &self.header.account_id)?
-        {
+        // What it cannot know is the places: other first documents take them, and
+        // the account can lose its own. A first document is judged again here,
+        // under the write lock, so two of them cannot both take the last place
+        // and none enters a closed node on a place that is gone.
+        if admitted::has_document(connection, &self.header.account_id)? {
             return Ok(None);
         }
-        // A closed node refused every first document in `decide`, which runs
-        // again when the row changed under the lock, so only a quota is left.
-        let Some(max_identities) = admission.max_identities() else {
-            return Ok(None);
-        };
-        Ok(over_quota(admitted::count(connection)?, max_identities))
+        self.refusal_of_a_first_document(connection)
     }
 
     fn store(
@@ -213,6 +215,11 @@ impl Publication for IdentityDocPublication<'_> {
         Ok(RecordPublishOutcome::Accepted {
             version: pending.version,
         })
+    }
+
+    fn member(&self) -> Option<Refresh<'_>> {
+        let members = self.store.members.as_ref()?;
+        Some(members.refresh(&self.header.account_id))
     }
 
     fn committed(&self, pending: &Pending) {

@@ -5,7 +5,7 @@
 
 use crate::identifiers::{DeviceAuthPublicKey as SdkDeviceAuthPublicKey, DeviceId as SdkDeviceId};
 use crate::profile::environment::ProfileEnvironment;
-use crate::test_seed::device_id as id;
+use crate::test_support::seed::device_id as id;
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
@@ -56,7 +56,7 @@ fn set_of(entries: &[(u8, DeviceAuthPublicKey, bool)]) -> DeviceSet {
 /// (id, key, revoked).
 fn list_of(person: &Person, version: u64, entries: &[(u8, DeviceAuthPublicKey, bool)]) -> Vec<u8> {
     let devices = set_of(entries);
-    crate::test_signing::device_list(
+    crate::test_support::signing::device_list(
         &RecordSigner::new(
             &person.account.identity().unwrap(),
             &person.account.identity_pq().unwrap(),
@@ -196,7 +196,7 @@ fn a_profile_with_the_mark_does_not_open_as_an_identity() {
     // The recovery that made it opens it, and an identity is still refused.
     let profile = disk.open_unconfirmed();
     let account = Account::for_device(
-        crate::test_seed::from_provisioning(super::ALICE_SEED).unwrap(),
+        crate::test_support::seed::from_provisioning(super::ALICE_SEED).unwrap(),
         profile.device_id().to_crypto(),
         profile.signer().registration_id(),
     );

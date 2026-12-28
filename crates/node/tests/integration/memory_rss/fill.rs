@@ -17,10 +17,9 @@ use std::{
 use libp2p::{
     StreamProtocol, SwarmBuilder,
     futures::{AsyncRead, AsyncWrite, AsyncWriteExt as _, StreamExt as _},
-    noise,
     request_response::{self, ProtocolSupport},
     swarm::SwarmEvent,
-    tcp, yamux,
+    tcp, tls, yamux,
 };
 use pigeon_net::{directory::codec::protocol as directory_protocol, mailbox_v1::protocol};
 use tokio::task::JoinSet;
@@ -34,7 +33,7 @@ const WRITES_WITHIN: Duration = Duration::from_secs(120);
 /// process. Far over any pause of a worker thread of this test.
 const PARKED_AFTER: Duration = Duration::from_secs(5);
 /// How long a wave of clients may take to connect: a guard against a hang, not a
-/// pace (the node holds 128 handshakes at once, a wave is 64).
+/// pace (the node admits the handshakes of one whole wave at once).
 const WAVE_WITHIN: Duration = Duration::from_secs(30);
 /// How long the node may take to read what the clients delivered: a guard against
 /// a hang, not a pace.
@@ -187,7 +186,7 @@ async fn client(
         .with_tokio()
         .with_tcp(
             tcp::Config::default(),
-            noise::Config::new,
+            tls::Config::new,
             yamux::Config::default,
         )
         .map_err(io::Error::other)?
@@ -253,8 +252,8 @@ pub(super) async fn fill_the_node(
                 Arc::clone(&connected),
             ));
         }
-        // The node holds a wave before the next one is dialled: 128 handshakes
-        // is the pool, and a wave is over when its clients are connected.
+        // The node holds a wave before the next one is dialled: one address may hold
+        // the handshakes of one wave, which is over when its clients are connected.
         wait_for_the_wave(&connected, (wave + 1) * WAVE, &mut clients).await;
     }
     wait_for_every_write(&finished, &mut clients).await;

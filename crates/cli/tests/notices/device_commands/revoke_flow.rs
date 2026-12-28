@@ -137,7 +137,7 @@ fn a_device_the_node_already_shows_revoked_publishes_nothing_and_says_so() {
 /// answer `yes` with a CRLF line end: exit 0, the node serves v+1 with the own
 /// key revoked and the other key listed, `devices` then shows this device
 /// `removed`, and no notice says "this device was removed" for a removal this
-/// device made. Kills: the own key sent to `publish_device_revocation` (which
+/// device made. Kills: the own key sent to `revoke_device_in_networks` (which
 /// refuses it), a line end that is not stripped (`yes\r`), a `ThisDeviceRemoved`
 /// notice raised by the device's own act, a row that stays `active`.
 #[test]
@@ -216,7 +216,14 @@ fn the_question_is_the_agreed_text_and_promises_nothing_a_revocation_cannot_keep
          holds the recovery seed can come back with a new key: then follow SE-01 (seed exposure: \
          make a new account).\n\
          Revoking does not stop that device at once: a contact that has not seen the new device \
-         list yet still accepts its messages, and messages accepted before stay.\n\
+         list yet still accepts its messages, and messages accepted before stay. \
+         The new device list goes to the node of this command in each network of the account \
+         that this device knows, and the command names each network that did not take it: until \
+         a node there does, that device can still read there who is in the network, and contacts \
+         there can still send it messages. Another node that served this \
+         account before can still show the device until nodes copy lists between each other. To \
+         update a node now, run pigeon-cli publish-device-list --profile <PROFILE> --node \
+         <NODE> --network <NETWORK>, once for each node and network.\n\
          {QUESTION_START} {b_id}:"
     );
 

@@ -1,0 +1,5 @@
+error[E0451]: field `private` of struct `NetworkEntry` is private
+ --> tests/ui/fail/network_entry_of_a_private_network_without_a_signer.rs:7:20
+  |
+7 |     NetworkEntry { private: None }
+  |                    ^^^^^^^ private field

@@ -4,7 +4,7 @@
 //! signatures, a restart is the file opened again.
 
 use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
-use crate::test_seed::device_id;
+use crate::test_support::seed::device_id;
 use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
@@ -49,7 +49,7 @@ fn list_of(person: &Person, version: u64, others: &[(u8, &DeviceAuthPublicKey, b
             devices.revoke(key).unwrap();
         }
     }
-    crate::test_signing::device_list(
+    crate::test_support::signing::device_list(
         &RecordSigner::new(
             &person.account.identity().unwrap(),
             &person.account.identity_pq().unwrap(),
@@ -93,7 +93,7 @@ fn offering_of(
             devices.revoke(key).unwrap();
         }
     }
-    crate::test_signing::device_list_with_intent(
+    crate::test_support::signing::device_list_with_intent(
         &RecordSigner::new(
             &person.account.identity().unwrap(),
             &person.account.identity_pq().unwrap(),

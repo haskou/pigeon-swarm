@@ -12,6 +12,11 @@ use pigeon_proto::directory::{
 
 const VECTORS: &str = crate::vector_files::DIRECTORY;
 
+/// The whole message the device key signs for `bundle`.
+fn bundle_message(bundle: &DeviceBundle) -> Vec<u8> {
+    [DEVICE_BUNDLE_DOMAIN.as_bytes(), &bundle.signed_fields()].concat()
+}
+
 fn value(name: &str) -> Vec<u8> {
     let prefix = format!("{name} = ");
     let line = VECTORS
@@ -35,8 +40,7 @@ fn the_frozen_bundle_decodes_re_encodes_and_rebuilds_its_signed_layout() {
     let bundle = DeviceBundle::decode(&encoded).expect("decodes");
     assert_eq!(bundle.encode().expect("encodes"), encoded);
     let signed = value("device_bundle.signed");
-    assert_eq!(bundle.signed_message(), signed);
-    assert!(signed.starts_with(DEVICE_BUNDLE_DOMAIN));
+    assert_eq!(bundle_message(&bundle), signed);
     assert_eq!(bundle.account_id.to_vec(), value("account_id"));
     assert_eq!(
         bundle.identity_public_key.to_vec(),
@@ -56,10 +60,13 @@ fn the_frozen_batch_decodes_re_encodes_and_rebuilds_its_signed_layout() {
     assert_eq!(batch.encode().expect("encodes"), encoded);
     let signed = value("prekey_batch.signed");
     assert_eq!(
-        batch.signed_message(&value("node_peer_id")).expect("valid"),
+        [
+            PREKEY_BATCH_DOMAIN.as_bytes(),
+            &batch.signed_fields(&value("node_peer_id")).expect("valid"),
+        ]
+        .concat(),
         signed
     );
-    assert!(signed.starts_with(PREKEY_BATCH_DOMAIN));
     assert_eq!(batch.account_id.to_vec(), value("account_id"));
     assert_eq!(
         (
@@ -82,5 +89,5 @@ fn a_changed_byte_of_the_frozen_bundle_changes_its_signed_layout() {
         .expect("the Kyber prekey signature is in the encoding");
     encoded[at + 63] ^= 1;
     let changed = DeviceBundle::decode(&encoded).expect("still decodes");
-    assert_ne!(changed.signed_message(), signed);
+    assert_ne!(bundle_message(&changed), signed);
 }

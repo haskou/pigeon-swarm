@@ -9,6 +9,7 @@
 use pigeon_core::registration::custody::CustodyBatch;
 use pigeon_crypto::prekeys::PrivatePrekeys;
 use pigeon_proto::directory::PrekeyBatch;
+use pigeon_store::{database::Transaction, error::StoreError};
 
 use super::{StoredLedger, refused};
 use crate::profile::{Profile, ProfileError};
@@ -56,13 +57,42 @@ impl Profile {
         node_peer_id: &[u8],
         batch: &PrekeyBatch,
     ) -> Result<(), ProfileError> {
+        let kept = self.first_keys_to_keep(prekeys, node_peer_id, batch)?;
+        self.database
+            .transaction(|transaction| kept.put_in(self, transaction, prekeys))
+            .map_err(super::super::exits::publication_changed)
+    }
+
+    /// Reads what [`Profile::keep_first_keys`] replaces, for a writer that puts
+    /// the keys inside a transaction of its own.
+    pub(in crate::profile::pending_publication) fn first_keys_to_keep(
+        &self,
+        prekeys: &PrivatePrekeys,
+        node_peer_id: &[u8],
+        batch: &PrekeyBatch,
+    ) -> Result<FirstKeys, ProfileError> {
         let keep = prekeys.one_time_prekey_ids();
         let (stored, encoded) = self.ledger_with_signed_batch(&keep, node_peer_id, batch)?;
-        self.database
-            .transaction(|transaction| {
-                self.vault.keep_prekeys_in(transaction, prekeys)?;
-                stored.write_in(transaction, encoded.as_deref())
-            })
-            .map_err(super::super::exits::publication_changed)
+        Ok(FirstKeys { stored, encoded })
+    }
+}
+
+/// The ledger of a first batch as read before its keep: the stored ledger and
+/// the encoding that replaces it.
+pub(in crate::profile::pending_publication) struct FirstKeys {
+    stored: StoredLedger,
+    encoded: Option<Vec<u8>>,
+}
+
+impl FirstKeys {
+    /// Seals and keeps `prekeys` with the ledger entry inside `transaction`.
+    pub(in crate::profile::pending_publication) fn put_in(
+        &self,
+        profile: &Profile,
+        transaction: &Transaction<'_>,
+        prekeys: &PrivatePrekeys,
+    ) -> Result<(), StoreError> {
+        profile.vault.keep_prekeys_in(transaction, prekeys)?;
+        self.stored.write_in(transaction, self.encoded.as_deref())
     }
 }

@@ -21,11 +21,13 @@ use pigeon_sdk::{
 
 use crate::args::RecoverArgs;
 
+mod contact_devices;
 mod contacts;
 mod error;
 mod forget_attempts;
 mod history;
 mod invitation;
+pub use contact_devices::contact_devices;
 pub use contacts::{add_contact, reconfirm, verify};
 pub use invitation::accept_invitation;
 mod devices;
@@ -42,14 +44,22 @@ use identity::find_account;
 mod linking;
 pub use linking::{approve_link, link_device};
 mod messaging;
+mod network_use;
+mod networks;
 mod node_id;
 mod recheck;
+mod request_texts;
+mod unreached;
 pub use identity::{answer_change, publish_identity, recover};
 pub use messaging::{receive, resend, send};
+pub use network_use::{end_network, use_network};
+pub use networks::{join_network, list_networks};
 pub use node_id::node_id;
+mod resend_first_publication;
 mod resume;
 mod settle;
 mod sinks;
+pub use resend_first_publication::resend_first_publication;
 pub use resume::resume;
 pub use settle::{finish, give_up};
 
@@ -97,13 +107,13 @@ fn network(bytes: &[u8]) -> Result<NetworkId, CommandError> {
 
 fn write_card(path: &Path, card: &ContactCard) -> Result<(), CommandError> {
     let bytes = card.encode();
-    write_card_bytes(path, &bytes)
+    write_public_bytes(path, &bytes)
 }
 
-/// Writes the encoded card at the path the user typed. `write_user_file`
-/// refuses a path that is a key file, a database or a link to one before any
-/// file operation, so `--card-out` cannot truncate a profile.
-fn write_card_bytes(path: &Path, bytes: &[u8]) -> Result<(), CommandError> {
+/// Writes public bytes, a card or a member file, at the path the user typed.
+/// `write_user_file` refuses a path that is a key file, a database or a link to
+/// one before any file operation, so no such flag can truncate a profile.
+fn write_public_bytes(path: &Path, bytes: &[u8]) -> Result<(), CommandError> {
     write_user_file(path, bytes).map_err(|source| CommandError::File {
         path: path.display().to_string(),
         source,
@@ -253,7 +263,7 @@ mod tests {
         let key_file = directory.path().join("phone.db.rootkey");
         pigeon_test_support::files::write(&key_file, b"the wrapped keys").unwrap();
 
-        let error = write_card_bytes(&key_file, b"a contact card").unwrap_err();
+        let error = write_public_bytes(&key_file, b"a contact card").unwrap_err();
 
         assert!(matches!(error, CommandError::File { .. }), "{error}");
         assert_eq!(fs::read(&key_file).unwrap(), b"the wrapped keys");
@@ -293,7 +303,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let card = directory.path().join("card.bin");
 
-        write_card_bytes(&card, b"a contact card").unwrap();
+        write_public_bytes(&card, b"a contact card").unwrap();
 
         assert_eq!(fs::read(&card).unwrap(), b"a contact card");
     }
@@ -400,19 +410,17 @@ mod tests {
 
         assert!(recover.starts_with(&format!("Account found on the node: {account}\n")));
         assert!(recover.contains("not your account, stop now (Ctrl-C): nothing has been made yet"));
-        assert!(
-            finish.contains(&account) && finish.contains("Settling"),
-            "{finish}"
-        );
-        assert!(
-            give_up.contains(&account) && give_up.contains("Giving up"),
-            "{give_up}"
-        );
+        for opens_the_profile_first in [&finish, &give_up] {
+            assert_eq!(
+                opens_the_profile_first,
+                &format!("Account found on the node: {account}\n"),
+                "what the profile is is not known before it is opened"
+            );
+        }
         assert!(
             resume.contains(&account) && resume.contains("no device list is signed"),
             "{resume}"
         );
-        assert!(!finish.contains("nothing has been made yet"), "{finish}");
         assert!(!resume.contains("nothing has been made yet"), "{resume}");
     }
 
@@ -603,10 +611,19 @@ mod tests {
             .clone()
     }
 
-    /// Runs `add-contact` for the profile of `adder` with `card`: the result, what
-    /// reached standard output, and the profile closed again.
+    /// [`add_in`] the public network, for the profile of `adder`.
     fn add(
         adder: &crate::notice_support::OneDevice,
+        card: &ContactCard,
+    ) -> (Result<(), CommandError>, String) {
+        add_in(b"public", &adder.first_profile, card)
+    }
+
+    /// Runs `add-contact` in `network` for the profile at `adder` with `card`: the result, what
+    /// reached standard output, and the profile closed again.
+    fn add_in(
+        network: &[u8],
+        adder: &std::path::Path,
         card: &ContactCard,
     ) -> (Result<(), CommandError>, String) {
         let directory = tempfile::tempdir().unwrap();
@@ -615,21 +632,21 @@ mod tests {
         let args = crate::args::AddContactArgs {
             dial: DialArgs::default(),
             profile: ProfileArgs {
-                profile: adder.first_profile.clone(),
+                profile: adder.to_path_buf(),
                 password_file: None,
             },
             card: card_file,
+            network: crate::args::NetworkIdBytes(network.to_vec()),
         };
-        let profile = crate::notice_support::reopen(
-            &adder.first_profile,
-            crate::notice_support::PASSWORD.as_bytes(),
-        );
+        let profile =
+            crate::notice_support::reopen(adder, crate::notice_support::PASSWORD.as_bytes());
         let mut output = Vec::new();
         let outcome = block_on(contacts::add_contact_through(
             crate::notice_support::connector(),
             &args,
             profile,
             &mut output,
+            &mut Vec::new(),
         ));
         (outcome, String::from_utf8(output).unwrap())
     }
@@ -1064,6 +1081,78 @@ mod tests {
         assert!(!notes.contains(TRUST_UNREADABLE_WARNING));
     }
 
+    /// `viewer`'s profile with `contact` as an account it only looked up, never accepted.
+    fn having_looked_up(
+        viewer: &crate::notice_support::OneDevice,
+        contact: &crate::notice_support::OneDevice,
+    ) -> Profile {
+        let (profile, contact_id) = (open(viewer), account_id_of(contact));
+        let records = open(contact)
+            .published_records(&contact_id)
+            .unwrap()
+            .unwrap();
+        let (doc, list) = records.records_to_hand_out().unwrap();
+        profile.accept_contact(&contact_id, doc, list).unwrap();
+        assert!(!profile.is_correspondent(&contact_id).unwrap());
+        profile
+    }
+
+    /// The refusal of an account that was marked changed before the user accepted it: one line,
+    /// which `main` prints before it exits with code 1, and which names the way out.
+    fn assert_names_the_way_out(refused: &Result<(), CommandError>) {
+        let Err(error) = refused else {
+            panic!("the account is marked changed")
+        };
+        assert!(
+            matches!(
+                error,
+                CommandError::Sdk(pigeon_sdk::error::SdkError::ChangedIdentityNotAccepted)
+            ),
+            "{error}"
+        );
+        let lines = crate::failure::lines(error);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].contains("compare its safety number") && lines[0].contains("reconfirm it"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn send_and_add_contact_of_an_account_changed_before_it_was_accepted_go_on_after_reconfirm() {
+        let sender = crate::notice_support::account_with_one_device();
+        let recipient = crate::notice_support::account_with_one_device();
+        let (card, recipient_id) = (card_of(&recipient), account_id_of(&recipient));
+        let profile = having_looked_up(&sender, &recipient);
+        marks_a_change_of(&profile, &recipient);
+
+        let (send_refused, notes) = sent(&sender, profile, &card);
+        let (add_refused, output) = add(&sender, &card);
+
+        assert_names_the_way_out(&send_refused);
+        assert_eq!(notes, "", "no warning after the refusal");
+        assert_names_the_way_out(&add_refused);
+        assert_eq!(output, "", "no number of an account that was not added");
+        let profile = open(&sender);
+        assert!(!profile.is_correspondent(&recipient_id).unwrap());
+        let directory = tempfile::tempdir().unwrap();
+        let args = trust_args(&sender, card_file(&directory, &card));
+        let number = number_between(&sender, &recipient);
+
+        reconfirm(&args, &profile, number.digits().as_bytes(), &mut Vec::new()).unwrap();
+        let (went, notes) = sent(&sender, profile, &card);
+        let (added, output) = add(&sender, &card);
+
+        assert!(went.is_ok(), "{went:?}");
+        assert_eq!(notes, "");
+        added.unwrap();
+        assert_eq!(
+            output,
+            format!("contact added: verified\nsafety number: {number}\n")
+        );
+        assert!(open(&sender).is_correspondent(&recipient_id).unwrap());
+    }
+
     #[test]
     fn a_failed_send_to_a_card_of_no_held_contact_prints_no_warning() {
         let sender = crate::notice_support::account_with_one_device();
@@ -1100,6 +1189,7 @@ mod tests {
     }
 
     mod accept_invitation;
+    mod add_contact_network;
     mod device_commands;
     mod error_causes;
     mod linking;

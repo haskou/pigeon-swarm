@@ -154,6 +154,8 @@ fn hedged_nonce(
 
 #[cfg(test)]
 mod tests {
+    use pigeon_proto::session_binding::SESSION_BINDING_DOMAIN;
+
     use super::*;
     use crate::local_protection::database_key::{
         WrappedDatabaseKey, create_database_key, open_database_key,
@@ -179,8 +181,13 @@ mod tests {
             DeviceAuthKey::open_sealed(&root_key, &reread, registration_id()).expect("open");
         assert_eq!(opened.public_key(), key.public_key());
         let public = key.public_key().expect("public");
-        let signature = opened.sign(b"challenge").expect("sign");
-        assert_eq!(public.verify(b"challenge", &signature), Ok(()));
+        let signature = opened
+            .sign(SESSION_BINDING_DOMAIN, b"challenge")
+            .expect("sign");
+        assert_eq!(
+            public.verify(SESSION_BINDING_DOMAIN, b"challenge", &signature),
+            Ok(())
+        );
     }
 
     #[test]

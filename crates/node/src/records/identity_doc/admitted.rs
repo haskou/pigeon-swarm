@@ -91,6 +91,19 @@ pub(in crate::records) fn is_counted(
     )?)
 }
 
+/// Frees the place of the account, if it still holds one: the removal of its records does
+/// that already for a place that has any. Only a removal helper may.
+pub(in crate::records) fn free(
+    connection: &Connection,
+    account_id: &[u8; ACCOUNT_ID_BYTES],
+) -> Result<(), RecordStoreError> {
+    connection.execute(
+        "DELETE FROM admitted_identities WHERE account_id = ?1",
+        [account_id.as_slice()],
+    )?;
+    Ok(())
+}
+
 /// Counts the account as one that entered through this node; the insert moves
 /// the counter (trigger), and an account that is already counted moves nothing.
 pub(in crate::records) fn record(

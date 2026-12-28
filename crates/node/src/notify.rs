@@ -28,7 +28,7 @@ pub use closing_registry::ClosingRegistry;
 pub use hub::{Admitted, NoCapacity, NoticeKey, NotifyHub, Place, Signal};
 pub use serving::NotifyServing;
 
-pub(crate) use stream::serve;
+pub(crate) use stream::{Served, serve};
 
 #[cfg(test)]
 mod tests;

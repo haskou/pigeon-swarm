@@ -195,7 +195,7 @@ where
     let _ = profile.refuse_sending_when_removed()?;
     let device = listed_device::<N, E>(directory, profile, keys).await?;
     require_unchanged(profile, kept)?;
-    let stored = StoredFloor::read(profile, kept.signed_floor())?;
+    let stored = StoredFloor::read(profile)?;
     let retired = StoredRetired::read(&profile.database)?;
     let numbers = numbers_for(stored.floor, stale, kept)?;
     let bundle = match numbers.bundle_version {

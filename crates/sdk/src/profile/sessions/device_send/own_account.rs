@@ -5,15 +5,15 @@
 //! The own account has no contact row (it would hold the own list as a
 //! correspondent's, which `ServedDeviceList::of_contact` refuses by type), so
 //! this branch never reads or stores a contact. Order: fetch the own
-//! `DeviceList` and pass the bytes through `observe_to_learn` before anything
-//! verifies them; ask the removed state again (rows W11 and D16); verify under
-//! the account keys; the holder of the id is the one `Profile::own_holder_in`
-//! answers, never a key the own lists hold as revoked, so a stale node is not
-//! believed; fetch the bundle last, because the node removes a one-time prekey
-//! when it hands it out; commit the session record in one transaction that asks
-//! the revocation and removed questions again. The payload is the one-entry
-//! grant batch (kind `0x0D`) built from the own account and key, so no caller
-//! names the sender.
+//! `DeviceList` and pass the bytes through `observe_to_learn`, which observes
+//! them only when they verify; ask the removed state again (rows W11 and D16);
+//! verify the bytes it returned under the account keys; the holder of the id is
+//! the one `Profile::own_holder_in` answers, never a key the own lists hold as
+//! revoked, so a stale node is not believed; fetch the bundle last, because the
+//! node removes a one-time prekey when it hands it out; commit the session
+//! record in one transaction that asks the revocation and removed questions
+//! again. The payload is the one-entry grant batch (kind `0x0D`) built from the
+//! own account and key, so no caller names the sender.
 
 use std::sync::Arc;
 
@@ -27,7 +27,7 @@ use pigeon_crypto::{
     clock::Clock,
     error::DirectoryError,
     identity_records::device_list::RemoteDevice,
-    session::{binding::BindingError, peer::SessionPeer, record::SessionRecordError},
+    session::{binding::BindingError, record::SessionRecordError},
     write_grant::WriteGrant,
 };
 use pigeon_store::{
@@ -42,7 +42,10 @@ use crate::{
     error::{CoreCause, SdkError, StoreCause},
     peer::fetch_verified_bundle,
     port::DirectoryNode,
-    profile::{Profile, devices::own_records::PublishedRecords, sessions::session_commit_error},
+    profile::{
+        Profile, UseOfNetwork, devices::own_records::PublishedRecords,
+        sessions::session_commit_error,
+    },
 };
 use pigeon_core::error::CoreError;
 
@@ -52,6 +55,8 @@ use pigeon_core::error::CoreError;
 pub(in crate::profile) struct SiblingMessage<'a> {
     /// The grant of this device's own mailbox.
     pub(in crate::profile) grant: &'a WriteGrant,
+    /// The use of the network whose mailbox the grant is for.
+    pub(in crate::profile) used: &'a UseOfNetwork,
     /// The size class of the blob.
     pub(in crate::profile) class: SizeClass,
 }
@@ -86,8 +91,8 @@ impl Profile {
     }
 
     /// Steps 1 and 2 of the module documentation: the own `DeviceList` the node
-    /// of `directory` serves, observed (the removed state is asked again
-    /// afterwards) and verified under the keys of `account`. Errors:
+    /// of `directory` serves, observed when it verifies (the removed state is
+    /// asked again afterwards) and verified under the keys of `account`. Errors:
     /// `OwnDeviceRemoved`, `PeerRecord`, and the fetch's and the observation
     /// step's.
     pub(in crate::profile) async fn served_own_list<N: DirectoryNode>(
@@ -152,8 +157,7 @@ impl Profile {
     ) -> Result<Vec<u8>, SdkError> {
         let keys = account.keys()?;
         let holder = &served.holder;
-        let peer = SessionPeer::new(keys, holder)?;
-        let stale = match self.stored_session(account, &peer, clock)? {
+        let stale = match self.stored_session(account, keys, holder, clock)? {
             Stored::Ready(mut conversation) => {
                 match self.seal_and_commit_sibling(&mut conversation, &served, message, own_records)
                 {
@@ -166,6 +170,8 @@ impl Profile {
             Stored::NotConfirmed(conversation) => Some(*conversation),
             Stored::Absent => None,
         };
+        // A network that is over spends no one-time prekey of the sibling.
+        let _ = self.permit_in(message.used)?;
         let fetched = fetch_verified_bundle(directory, &self.account_id, keys, holder).await?;
         let mut conversation = match stale {
             Some(mut conversation) => {
@@ -198,7 +204,7 @@ impl Profile {
         message: SiblingMessage<'_>,
         own_records: &PublishedRecords,
     ) -> Result<Vec<u8>, SdkError> {
-        let SiblingMessage { grant, class } = message;
+        let SiblingMessage { grant, used, class } = message;
         // The one entry names this device: its account and its own key, never
         // a name a caller passed.
         let own_key = self.signer.public_key().map_err(CoreError::from)?;
@@ -212,6 +218,7 @@ impl Profile {
         before_send_commit();
         self.transact(|transaction| {
             let _ = self.refuse_sending_when_removed()?;
+            self.in_use_in(transaction, used)?;
             let still_held = self.own_holder_in(served.list.list(), served.holder.device_id())?;
             if still_held != Some(served.holder) {
                 return Err(DirectoryError::DeviceNotActive.into());

@@ -30,7 +30,10 @@ async fn deleted_with_a_revoked_second_device(
     for (version, revoked) in [(2, false), (3, true)] {
         let list = bob.device_list(version, &bob.with_second_device(second, revoked));
         let messenger = messenger(serving_list(bob, doc, &node, list), &scene);
-        messenger.add_contact(&bob.card(&[&node])).await.unwrap();
+        messenger
+            .add_contact(&crate::NetworkId::public(), &bob.card(&[&node]))
+            .await
+            .unwrap();
     }
     scene.profile.delete_contact(&bob.account_id()).unwrap();
     (scene, node)
@@ -63,7 +66,9 @@ async fn a_node_that_serves_a_list_below_the_floor_of_the_tombstone_stores_nothi
     let older = bob.device_list(2, &bob.with_second_device(&second, false));
     let messenger = messenger(serving_list(&bob, &doc, &node, older), &scene);
 
-    let added = messenger.add_contact(&bob.card(&[&node])).await;
+    let added = messenger
+        .add_contact(&crate::NetworkId::public(), &bob.card(&[&node]))
+        .await;
 
     assert!(
         matches!(&added, Err(SdkError::Store(StoreCause(error)))
@@ -89,7 +94,7 @@ async fn an_older_list_that_only_teaches_a_revocation_is_refused_and_teaches_the
     let held = bob.device_list(3, &bob.with_second_device(&second, false));
     let messenger_at_three = messenger(serving_list(&bob, &doc, &node, held), &scene);
     messenger_at_three
-        .add_contact(&bob.card(&[&node]))
+        .add_contact(&crate::NetworkId::public(), &bob.card(&[&node]))
         .await
         .unwrap();
     scene.profile.delete_contact(&bob.account_id()).unwrap();
@@ -99,7 +104,9 @@ async fn an_older_list_that_only_teaches_a_revocation_is_refused_and_teaches_the
     let older = bob.device_list(2, &bob.with_second_device(&second, true));
     let messenger = messenger(serving_list(&bob, &doc, &node, older), &scene);
 
-    let added = messenger.add_contact(&bob.card(&[&node])).await;
+    let added = messenger
+        .add_contact(&crate::NetworkId::public(), &bob.card(&[&node]))
+        .await;
 
     assert!(
         matches!(&added, Err(SdkError::Store(StoreCause(error)))
@@ -122,7 +129,10 @@ async fn a_list_at_the_floor_of_the_tombstone_is_stored_and_removes_it() {
     let at_the_floor = bob.device_list(3, &bob.with_second_device(&second, true));
     let messenger = messenger(serving_list(&bob, &doc, &node, at_the_floor), &scene);
 
-    messenger.add_contact(&bob.card(&[&node])).await.unwrap();
+    messenger
+        .add_contact(&crate::NetworkId::public(), &bob.card(&[&node]))
+        .await
+        .unwrap();
 
     let contact = scene
         .profile
@@ -149,7 +159,10 @@ async fn a_list_that_lists_the_revoked_device_again_holds_it_as_revoked() {
     let again = bob.device_list(4, &bob.with_second_device(&second, false));
     let messenger = messenger(serving_list(&bob, &doc, &node, again), &scene);
 
-    messenger.add_contact(&bob.card(&[&node])).await.unwrap();
+    messenger
+        .add_contact(&crate::NetworkId::public(), &bob.card(&[&node]))
+        .await
+        .unwrap();
 
     let contact = scene
         .profile

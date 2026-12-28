@@ -21,7 +21,7 @@ use super::{
     Live, NETWORK_HEX, PASSWORD, Run, SEND_QUESTION_END, SENT_LINE, Scene, W1, WRONG_PASSWORD,
     failure, memory_slot, shown_code, up_to_the_send_question,
 };
-use pigeon_test_support::files;
+use pigeon_test_support::{files, login_keychain};
 
 /// The refusal of every text that is not a linking code (R1).
 const NOT_A_CODE: &str = "nothing was sent: this is not a valid linking code";
@@ -58,12 +58,45 @@ fn sent_nothing(run: &Run) {
     assert!(!run.stderr.contains(SENT_LINE), "{}", run.stderr);
 }
 
+/// The new device replies in the public network only, so a seed sent for a linking in another one
+/// would be sent for nothing. The command ends while its standard input is still open and holds no
+/// code: it read none, and the new device is still waiting. Kills: a check after the code line,
+/// which hangs here until the step deadline.
+#[test]
+fn approve_link_in_a_private_network_ends_before_it_reads_the_code() {
+    if login_keychain::is_the_key_store_of(std::env::consts::OS) {
+        eprintln!("{}", login_keychain::NOT_RUN);
+        return;
+    }
+    let scene = Scene::new();
+    let before = scene.served_version();
+    let _slot = memory_slot();
+    let mut existing = scene.approve_link_in("6e31", "warn");
+
+    existing.wait_err("linking runs through the public network only for now");
+    let run = existing.finish();
+
+    run.expect_code(1)
+        .expect_no_password()
+        .expect_last_line(&failure(
+            "approve-link: linking runs through the public network only for now; give --network \
+             7075626c6963. Nothing was sent.",
+        ));
+    assert!(!run.stderr.contains("Never paste a code"), "{}", run.stderr);
+    sent_nothing(&run);
+    assert_eq!(scene.served_version(), before);
+}
+
 /// The gate of `approve-link` through the real binary: a wrong password, and a
 /// gate with no password line (the opening password and `--password-file` are
 /// never the gate) each send nothing. The three runs of the existing device go
 /// against one new device, which still receives nothing at the end.
 #[test]
 fn approve_link_sends_nothing_for_a_wrong_password_or_a_gate_with_no_password_line() {
+    if login_keychain::is_the_key_store_of(std::env::consts::OS) {
+        eprintln!("{}", login_keychain::NOT_RUN);
+        return;
+    }
     let scene = Scene::new();
     let before = scene.served_version();
     let _slot = memory_slot();
@@ -134,6 +167,10 @@ fn approve_link_sends_nothing_for_a_wrong_password_or_a_gate_with_no_password_li
 
 #[test]
 fn a_refused_check_code_sends_nothing() {
+    if login_keychain::is_the_key_store_of(std::env::consts::OS) {
+        eprintln!("{}", login_keychain::NOT_RUN);
+        return;
+    }
     let scene = Scene::new();
     let before = scene.served_version();
     let _slot = memory_slot();
@@ -297,6 +334,10 @@ fn spliced(code: &str, other: &[u8], range: std::ops::Range<usize>) -> String {
 
 #[test]
 fn a_code_that_does_not_match_the_fetched_bundle_is_refused() {
+    if login_keychain::is_the_key_store_of(std::env::consts::OS) {
+        eprintln!("{}", login_keychain::NOT_RUN);
+        return;
+    }
     let scene = Scene::new();
     let before = scene.served_version();
     let _slot = memory_slot();

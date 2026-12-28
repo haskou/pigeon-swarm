@@ -5,9 +5,17 @@
 //! called from `directory` and `devices` and must end the copies of the rows it deletes in the
 //! same transaction (ADR 0028 section 2.5.8).
 
+use std::collections::BTreeSet;
+
 use pigeon_core::outbox::{settings::OutboxSettings, state::DropReason};
-use pigeon_crypto::{account::AccountId, clock::Clock, session::record::SessionRecordKeyPrefix};
-use pigeon_store::{contact_removal, database::Transaction, error::StoreError, outbox};
+use pigeon_crypto::{account::AccountId, clock::Clock, device_auth::DeviceAuthPublicKey};
+use pigeon_store::{
+    contact_removal,
+    database::Transaction,
+    error::StoreError,
+    message_requests::{self, DeleteAllError, DeletedRequests, RequestName},
+    outbox, revoked_keys,
+};
 
 use crate::profile::{Profile, read_setting, wall_clock::seconds_or_zero};
 
@@ -41,22 +49,40 @@ impl QueueDrop {
         contact_removal::delete_contact_in(transaction, &self.settings, account, self.now)
     }
 
-    /// Drops every queued copy of each of `keys` of `account`, under any
-    /// device id, as `Revoked`, in the transaction that deletes their session
-    /// rows (ADR 0011 section 2.6 point 6.5). A full outbox never blocks it.
+    /// Deletes the message request of `account` that the user chose, in the caller's transaction:
+    /// every record of it as an eviction removes it, the queued and waiting copies ending as
+    /// `ContactGone` at the time of this drop (ADR 0021 section 2.7).
+    pub(in crate::profile) fn deleted_request(
+        &self,
+        transaction: &Transaction<'_>,
+        account: &AccountId,
+    ) -> Result<(), StoreError> {
+        message_requests::delete_in(transaction, &self.settings, account.as_bytes(), self.now)
+    }
+
+    /// Deletes the message requests `named` that are still there and no other, in the caller's
+    /// transaction, as [`QueueDrop::deleted_request`] deletes one. `stops` is asked before each
+    /// stored head: a stop is an error, so the caller's transaction rolls back.
+    pub(in crate::profile) fn deleted_requests(
+        &self,
+        transaction: &Transaction<'_>,
+        named: &BTreeSet<RequestName>,
+        stops: impl FnMut() -> bool,
+    ) -> Result<DeletedRequests, DeleteAllError> {
+        message_requests::delete_named_in(transaction, &self.settings, named, self.now, stops)
+    }
+
+    /// Deletes every session, received grant and unfinished copy of each of
+    /// `keys` of `account`, under any device id, in the caller's transaction;
+    /// the copies end as `Revoked` at the time of this drop (ADR 0011 section
+    /// 2.6 point 6.5). A full outbox never blocks it.
     pub(in crate::profile) fn revoked(
         &self,
         transaction: &Transaction<'_>,
-        prefix: &SessionRecordKeyPrefix,
+        account: &AccountId,
+        keys: &[DeviceAuthPublicKey],
     ) -> Result<(), StoreError> {
-        outbox::drop_key_in(
-            transaction,
-            &self.settings,
-            prefix,
-            DropReason::Revoked,
-            self.now,
-        )
-        .map(drop)
+        revoked_keys::delete_rows_in(transaction, &self.settings, account, keys, self.now)
     }
 
     /// Drops every queued copy of every device of `account` for `reason`, in the caller's

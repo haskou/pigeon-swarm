@@ -14,6 +14,9 @@
 //! parameters are would pass the negative probes with a double that has
 //! neither, so the doubles' own implementations are asserted too.
 
+mod networks;
+mod renewal;
+
 use crate::identifiers::NetworkId as SdkNetworkId;
 use std::{
     fmt::{Debug, Display},
@@ -41,6 +44,7 @@ impl NodeConnector for Connector {
 
     fn connect_own(
         &self,
+        _network: &crate::NetworkId,
         _address: &str,
     ) -> impl Future<Output = Result<NoOwn, TransportError>> + Send {
         std::future::ready(Err(TransportError::TimedOut))
@@ -48,6 +52,7 @@ impl NodeConnector for Connector {
 
     fn connect_outbound(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         _address: &str,
     ) -> impl Future<Output = Result<NoOutbound, TransportError>> + Send {
         std::future::ready(Err(TransportError::TimedOut))

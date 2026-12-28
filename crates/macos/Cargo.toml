@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-macos"
+description = "The one crate that holds every macOS unsafe call, behind safe typed functions; a leaf."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# ADR 0004 sections 11 and 15: the lints table of every unsafe leaf. Cargo does not merge
+# `workspace = true` with other keys, so the table repeats the root `[workspace.lints]` entry for
+# entry and changes exactly one line: `unsafe_code` is `deny` here (`forbid` in the root, which no
+# `allow` can lower) and the one module that calls the system opts in with `#[allow(unsafe_code)]`
+# on its `mod`. The two `clippy` entries at the end are added: every `unsafe` block carries a
+# `// SAFETY:` comment and holds one operation. `[unsafe-leaf]` of
+# `tools/guards/metadata_check.py` (`just guards`) compares this table with the root one and fails
+# on any other difference.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+
+# The three small-function lints repeat the root entries (see the comment there).
+too_many_arguments = "deny"
+too_many_lines = "deny"
+cognitive_complexity = "deny"
+# The two ban lists of the `clippy.toml` files cannot be silenced (root `Cargo.toml`).
+disallowed_methods = "forbid"
+disallowed_types = "forbid"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+
+# `zeroize` wipes the password buffer of the Security framework before it is freed, and every
+# copy of a stored value this crate hands out is a zeroizing buffer (ADR 0004 section 15).
+[dependencies]
+zeroize = { workspace = true }
+
+# The bindings and nothing else, all already in `Cargo.lock`: Core Foundation for the query
+# dictionaries and the reference counts, `libc` for the password entry of a user and the boot
+# session id. The Security functions are this crate's own `extern "C"` block (`src/sys/security.rs`):
+# no binding crate of the Security framework is used (`deny.toml` bans them).
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "=0.9.4"
+core-foundation-sys = "=0.8.7"
+libc = "0.2.191"

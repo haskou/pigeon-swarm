@@ -29,7 +29,7 @@ use crate::{
     scripted::OneNode,
 };
 
-const SEED: &str = crate::test_seed::mother_text(pigeon_crypto::mothers::provisioning_a());
+const SEED: &str = crate::test_support::seed::mother_text(pigeon_crypto::mothers::provisioning_a());
 const PASSWORD: &[u8] = b"a password for the stuck exit tests";
 
 struct TestClock;
@@ -43,7 +43,7 @@ impl Clock for TestClock {
 /// A candidate that found the account of `SEED` with its first device listed.
 async fn candidate() -> RecoveryCandidate {
     let account = Account::from_seed_bytes(SEED.as_bytes(), RegistrationId::generate()).unwrap();
-    let first = crate::test_signing::first_records(
+    let first = crate::test_support::signing::first_records(
         &account,
         &DeviceAuthKey::generate_for_tests().unwrap(),
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -57,7 +57,7 @@ async fn candidate() -> RecoveryCandidate {
             pigeon_crypto::mothers::device_auth_public_key(),
         )
         .unwrap();
-    let list = crate::test_signing::device_list(
+    let list = crate::test_support::signing::device_list(
         &RecordSigner::new(
             &account.identity().unwrap(),
             &account.identity_pq().unwrap(),
@@ -198,6 +198,23 @@ async fn a_profile_with_no_publication_in_progress_is_not_stuck_and_no_connectio
         "the state is read before a node"
     );
     assert!(path.exists(), "the profile is kept");
+}
+
+/// The resend itself refuses it too: no round takes it for a publication that a node accepted.
+#[tokio::test]
+async fn the_resend_of_a_recovery_with_no_publication_in_progress_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile =
+        Profile::open_or_create(&directory.path().join("p.db"), PASSWORD, SEED.as_bytes()).unwrap();
+    let connector = OneNode::answering(vec![]);
+
+    let resent = candidate()
+        .await
+        .resend_of_a_recovery(&connector, &profile, &TestClock)
+        .await;
+
+    assert!(matches!(resent, Err(RecoveryError::PublicationNotStuck)));
+    assert_eq!(connector.connections(), 0);
 }
 
 #[tokio::test]

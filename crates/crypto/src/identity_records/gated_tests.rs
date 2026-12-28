@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use std::thread;
 use std::time::Duration;
 
-use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
+use pigeon_proto::directory::{DEVICE_BUNDLE_DOMAIN, DeviceBundle, PrekeyBatch};
 use pigeon_proto::handle_entry::{HandleKind, SignedHandleEntry};
 use pigeon_proto::identity_records::{IdentityDoc, NetworkId};
 
@@ -24,7 +24,7 @@ use crate::clock::tests::clock_at_millis;
 use crate::device_auth::DeviceAuthKey;
 use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use crate::error::{DirectoryError, RecordError};
-use crate::handle::index_key::{HandleIndexKey, HandleSuffix};
+use crate::handle::index_key::{HandleIndexKey, HandleSuffix, IndexKind};
 use crate::handle::name::{HandleName, ReservedNames};
 use crate::mothers::{
     SignatureHalf, flipped_device_list, flipped_identity_doc, flipped_profile, flipped_signature,
@@ -169,6 +169,7 @@ impl Fixture {
             .signer()
             .handle_entry(&HandleEntryDraft {
                 kind: HandleKind::Entry,
+                index: IndexKind::FullHandle,
                 name: &handle_name(),
                 network_id: &handle_network(),
                 version: 1,
@@ -857,7 +858,7 @@ fn gated_and_ungated_entries_answer_the_same_for_bundles() {
     forged_prekey.signed_prekey.signature[0] ^= 1;
     forged_prekey.signature = *fixture
         .first_device
-        .sign(&forged_prekey.signed_message())
+        .sign(DEVICE_BUNDLE_DOMAIN, &forged_prekey.signed_fields())
         .expect("signs")
         .as_bytes();
     let summary = |bundle: VerifiedDeviceBundle| (*bundle.device(), bundle.version());

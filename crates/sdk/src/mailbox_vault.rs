@@ -9,31 +9,37 @@
 //! 2.12).
 //!
 //! [`MailboxVault`] is the port the messenger uses; [`Profile`](crate::Profile) implements it over
-//! its database and root key, and the draft of a new device over memory. This module is
+//! its database and root key, and the draft of a new device over memory. What a node accepted is
+//! written through [`RegisteringVault`], which a profile implements only together with the use of
+//! a network (`Profile::mailboxes_in`), so no registration that outlives that use is recorded. This module is
 //! crate-private: no caller outside the crate reaches a mailbox key, implements the vault or makes
 //! one, so no vault can hide the profile it wraps (rule A1 of ADR 0025 section 2.8.4).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use pigeon_core::rotation::rounds::{self, DueRound};
 use pigeon_crypto::clock::Clock;
 use pigeon_key_protection::handle::RootKeyHandle;
 use pigeon_proto::identity_records::NetworkId as ProtoNetworkId;
 use pigeon_store::{
     admission_tokens::HeldAdmission,
-    database::Database,
+    database::{Database, Transaction},
     error::StoreError,
-    own_mailboxes::{self, OwnMailbox},
-    rotation_mark,
+    own_mailboxes::{self, AcceptedVersion, OwnMailbox},
 };
 
 use crate::{error::SdkError, identifiers::NetworkId};
 
 mod own_grant;
+mod proven_node;
 mod send_permit;
 
-pub(crate) use own_grant::{OwnMailboxGrant, load_own_mailbox_or_fault};
+pub(crate) use own_grant::{
+    OwnMailboxGrant, is_registered_at, load_own_mailbox_or_fault, mailbox_node,
+};
 pub(crate) use pigeon_key_protection::handle::mailbox::FIRST_REGISTRATION_VERSION;
+#[cfg(test)]
+pub(crate) use proven_node::tests::RegisteredAt;
+pub(crate) use proven_node::{ProvenNode, peer_id_of, same_node};
 pub use send_permit::SendPermit;
 
 /// The mailbox keys of this device, in the sealed store.
@@ -77,15 +83,20 @@ pub(crate) trait MailboxVault {
     /// 2.6), together with the records of the nodes that accepted the version
     /// it leaves (ADR 0021 section 2.3). Returns the mailbox as stored after the step.
     ///
+    /// A vault of a profile also writes, in the same transaction, that every accepted
+    /// correspondent named by ADR 0021 section 2.15 and every other device of the account still
+    /// has to be told; a vault of a draft has nobody to tell.
+    ///
     /// # Errors
     /// [`MailboxError::OwnMailboxChanged`] when the stored mailbox is no longer
     /// what `mailbox` was read from, [`StoreError`] for the other store
     /// failures.
     fn rotate(&self, mailbox: &OwnMailbox, clock: &dyn Clock) -> Result<OwnMailbox, StoreError>;
 
-    /// The registration version of `mailbox` that the node at `node_address`
-    /// accepted, as far as this device recorded it, or `None` when none was
-    /// (never registered there, or a crash before the record was written).
+    /// The registration version of `mailbox` that the node of `node_peer_id`
+    /// accepted, as far as this device recorded it, with the address recorded
+    /// beside it, or `None` when none was (never registered there, or a crash
+    /// before the record was written).
     ///
     /// It decides whether a start registers again: a fresh signature over a
     /// version the node holds is other bytes, which the node refuses, so a
@@ -100,17 +111,8 @@ pub(crate) trait MailboxVault {
     fn registered_version(
         &self,
         mailbox: &OwnMailbox,
-        node_address: &str,
-    ) -> Result<Option<u64>, StoreError>;
-
-    /// Records that the node at `node_address` accepted the current
-    /// registration version of `mailbox`.
-    ///
-    /// # Errors
-    /// [`StoreError::BackendFault`], [`MailboxError::OwnMailboxNotStored`] for a mailbox
-    /// made with `OwnMailbox::in_memory` (pass the one `load` returned, never
-    /// one that was held in memory).
-    fn mark_registered(&self, mailbox: &OwnMailbox, node_address: &str) -> Result<(), StoreError>;
+        node_peer_id: &[u8],
+    ) -> Result<Option<AcceptedVersion>, StoreError>;
 
     /// The admission token held for the network of `mailbox` and the node of `issuer` (its
     /// `PeerId` as its handshake proved it), or `None`. A token that expired at `clock` is
@@ -149,6 +151,31 @@ pub(crate) trait MailboxVault {
     }
 }
 
+/// A [`MailboxVault`] that also records what a node accepted: what a registration works with.
+///
+/// A [`Profile`](crate::Profile) is none by itself: it writes these records only for work that
+/// holds the use of the network (`Profile::mailboxes_in`), which may end while the node is asked.
+pub(crate) trait RegisteringVault: MailboxVault {
+    /// Records that `node` accepted the current registration version of
+    /// `mailbox`.
+    ///
+    /// # Errors
+    /// [`StoreError::BackendFault`], [`MailboxError::OwnMailboxNotStored`] for a mailbox
+    /// made with `OwnMailbox::in_memory` (pass the one `load` returned, never
+    /// one that was held in memory).
+    fn mark_registered(&self, mailbox: &OwnMailbox, node: &ProvenNode) -> Result<(), StoreError>;
+
+    /// Records that `node`, which holds the current registration version of
+    /// `mailbox`, is reached at another address now: the grants of the version
+    /// name that one (ADR 0021 section 2.3). Nothing is registered.
+    ///
+    /// # Errors
+    /// [`MailboxError::OwnMailboxChanged`] when the record no longer says that
+    /// the node holds this version, and the errors of
+    /// [`RegisteringVault::mark_registered`]. Nothing is written then.
+    fn move_registered(&self, mailbox: &OwnMailbox, node: &ProvenNode) -> Result<(), StoreError>;
+}
+
 /// A [`MailboxVault`] that can be shared between a messenger and the tasks that
 /// use it.
 ///
@@ -158,15 +185,15 @@ pub(crate) trait MailboxVault {
 /// left it (a step is written whole or not at all), so a poisoned lock is
 /// taken over, not turned into a second panic.
 #[derive(Clone)]
-pub(crate) struct SharedVault(Arc<Mutex<Box<dyn MailboxVault + Send>>>);
+pub(crate) struct SharedVault(Arc<Mutex<Box<dyn RegisteringVault + Send>>>);
 
 impl SharedVault {
     /// Shares `vault`.
-    pub(crate) fn new(vault: impl MailboxVault + Send + 'static) -> Self {
+    pub(crate) fn new(vault: impl RegisteringVault + Send + 'static) -> Self {
         Self(Arc::new(Mutex::new(Box::new(vault))))
     }
 
-    fn locked(&self) -> MutexGuard<'_, Box<dyn MailboxVault + Send>> {
+    fn locked(&self) -> MutexGuard<'_, Box<dyn RegisteringVault + Send>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -195,13 +222,9 @@ impl MailboxVault for SharedVault {
     fn registered_version(
         &self,
         mailbox: &OwnMailbox,
-        node_address: &str,
-    ) -> Result<Option<u64>, StoreError> {
-        self.locked().registered_version(mailbox, node_address)
-    }
-
-    fn mark_registered(&self, mailbox: &OwnMailbox, node_address: &str) -> Result<(), StoreError> {
-        self.locked().mark_registered(mailbox, node_address)
+        node_peer_id: &[u8],
+    ) -> Result<Option<AcceptedVersion>, StoreError> {
+        self.locked().registered_version(mailbox, node_peer_id)
     }
 
     fn held_admission(
@@ -219,6 +242,16 @@ impl MailboxVault for SharedVault {
 
     fn admission_in_flight(&self) -> Option<Arc<tokio::sync::Mutex<()>>> {
         self.locked().admission_in_flight()
+    }
+}
+
+impl RegisteringVault for SharedVault {
+    fn mark_registered(&self, mailbox: &OwnMailbox, node: &ProvenNode) -> Result<(), StoreError> {
+        self.locked().mark_registered(mailbox, node)
+    }
+
+    fn move_registered(&self, mailbox: &OwnMailbox, node: &ProvenNode) -> Result<(), StoreError> {
+        self.locked().move_registered(mailbox, node)
     }
 }
 
@@ -272,42 +305,20 @@ pub(crate) fn create_mailbox(
 }
 
 /// [`MailboxVault::rotate`] over a database and the root key handle of its
-/// profile.
+/// profile. `also` writes in the transaction of the rotation and is given the version the mailbox
+/// reaches.
 ///
 /// # Errors
-/// As [`MailboxVault::rotate`].
+/// As [`MailboxVault::rotate`], and those of `also`. Nothing is written then.
 pub(crate) fn rotate_mailbox(
     database: &Database,
     key: &RootKeyHandle,
     mailbox: &OwnMailbox,
     clock: &dyn Clock,
-) -> Result<OwnMailbox, StoreError> {
-    key.rotate_mailbox_with(database, mailbox, clock, |_, _| Ok(()))
-}
-
-/// The rotation of one round of the revoke rotation (spec section 4.5.7; row
-/// W5 of section 3.2.1): as [`rotate_mailbox`], and the sealed `round` is linked
-/// to the version the mailbox reaches, all in **one** transaction. A crash
-/// leaves either the mailbox as it was and the round unlinked, or the new
-/// version, its key and the link together: never a link without its key (the
-/// round would wait for ever) nor a key without its link (a restart would make
-/// a second one).
-///
-/// # Errors
-/// As [`MailboxVault::rotate`], and the errors of
-/// `pigeon_core::rotation::rounds::link` (a round that is not sealed in the
-/// store or is linked already). Nothing is written then.
-pub(crate) fn rotate_mailbox_for_round(
-    database: &Database,
-    key: &RootKeyHandle,
-    mailbox: &OwnMailbox,
-    round: &DueRound,
-    clock: &dyn Clock,
+    also: impl FnOnce(&Transaction<'_>, u64) -> Result<(), StoreError>,
 ) -> Result<OwnMailbox, StoreError> {
     key.rotate_mailbox_with(database, mailbox, clock, |transaction, step| {
-        let read = rotation_mark::read_in(transaction)?;
-        let verdict = rounds::link(&read, round, step.version())?;
-        rotation_mark::apply_in(transaction, verdict)
+        also(transaction, step.version())
     })
 }
 
@@ -319,22 +330,9 @@ pub(crate) fn rotate_mailbox_for_round(
 pub(crate) fn registered_version(
     database: &Database,
     mailbox: &OwnMailbox,
-    node_address: &str,
-) -> Result<Option<u64>, StoreError> {
-    own_mailboxes::registered_version(database, mailbox, node_address)
-}
-
-/// [`MailboxVault::mark_registered`] over a database. The record lives in
-/// `pigeon-store` ([`own_mailboxes::mark_registered`], ADR 0021 section 2.3).
-///
-/// # Errors
-/// As [`MailboxVault::mark_registered`].
-pub(crate) fn mark_registered(
-    database: &Database,
-    mailbox: &OwnMailbox,
-    node_address: &str,
-) -> Result<(), StoreError> {
-    own_mailboxes::mark_registered(database, mailbox, node_address)
+    node_peer_id: &[u8],
+) -> Result<Option<AcceptedVersion>, StoreError> {
+    own_mailboxes::registered_version(database, mailbox, node_peer_id)
 }
 
 #[cfg(test)]

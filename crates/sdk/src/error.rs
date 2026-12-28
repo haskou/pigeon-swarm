@@ -12,7 +12,7 @@ use pigeon_crypto::error::{
 use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::invitation::InvitationError;
 use pigeon_proto::mailbox_v1::ErrorCode;
-use pigeon_store::error::{ContactError, StoreError};
+use pigeon_store::error::{ContactError, MailboxError, StoreError};
 
 use crate::{
     contact_card::ContactCardError, identifiers::RecordKind, linking::LinkingError,
@@ -25,7 +25,8 @@ pub(crate) use cause::from_lower;
 pub use cause::{
     AlreadyDisplayedCause, ConfirmCause, CoreCause, CryptoCause, IdentityKeyCause, KdfCause,
     LinkingBundleCause, PasswordCause, PeerBundleCause, ProfileRecordCause, ProtectionCause,
-    ProvisioningCause, RecordCause, RecordEncodingCause, RegistrationCause, SeedCause, StoreCause,
+    ProvisioningCause, RecordCause, RecordEncodingCause, RegistrationCause, SeedCause,
+    SeedRefusalKind, StoreCause,
 };
 pub use pigeon_new_device::{TransportCause, TransportError};
 
@@ -41,6 +42,10 @@ pub enum GrantRefusal {
     /// This device has no mailbox in the network, so it has nothing to grant there.
     #[error("this device has no mailbox in the network")]
     NoOwnMailbox,
+    /// This device has a mailbox in the network, but no node that reads it in this run holds its
+    /// current registration, so a grant would name no node a contact could write to.
+    #[error("this device has no node that holds its mailbox in the network")]
+    NoMailboxNode,
     /// The verified `IdentityDoc` the profile holds for the peer does not list the network.
     #[error("the peer does not list the network")]
     NetworkNotListed,
@@ -52,6 +57,7 @@ impl GrantRefusal {
         match refusal {
             CoreGrantRefusal::NotACorrespondent => Self::NotACorrespondent,
             CoreGrantRefusal::NoOwnMailbox => Self::NoOwnMailbox,
+            CoreGrantRefusal::NoMailboxNode => Self::NoMailboxNode,
             CoreGrantRefusal::NetworkNotListed => Self::NetworkNotListed,
         }
     }
@@ -62,8 +68,8 @@ impl GrantRefusal {
 /// answer. A failed connection or request, a timeout, a node that reports
 /// an internal failure and a `Put` timestamp outside the node's window
 /// (the own clock) are no answer about the request: a later try can
-/// succeed. The rotation passes over what a node refused and waits for the
-/// next run on everything else (`messenger/rotation_run.rs`).
+/// succeed. The rotation passes over what a node refused and waits for its
+/// next attempt on everything else (`messenger/rotation_run.rs`).
 pub(crate) const fn is_refusal(error: &TransportError) -> bool {
     match error {
         TransportError::Rejected(code) => !matches!(code, ErrorCode::Internal),
@@ -79,6 +85,12 @@ pub(crate) const fn is_refusal(error: &TransportError) -> bool {
         | TransportError::TimestampRefused { .. }
         | TransportError::UnexpectedResponse => false,
     }
+}
+
+/// Whether `error` says nothing about the request: the node gave no answer about it, and a later
+/// try can succeed. Everything that [`is_refusal`] does not name.
+pub(crate) const fn is_silence(error: &TransportError) -> bool {
+    !is_refusal(error)
 }
 
 /// Why one intro blob was not left in the queue of a contact's device (ADR
@@ -140,6 +152,20 @@ pub enum SdkError {
     /// (ADR 0021 section 2.3). The node does not say why.
     #[error("the node refused the mailbox registration, also after a rotation")]
     RegistrationRefused,
+    /// The node answered `REGISTRATION_CLOSED` to the first publication of an account (its owner
+    /// takes no new account, ADR 0014 section 2.4.1; the kept records stay unconfirmed) or to the
+    /// first registration of a mailbox at that node (its admission is closed, or it does not
+    /// accept the token the device held: one answer for both, ADR 0021 section 2.3.1). For a
+    /// mailbox the answer follows the check of the signed record. For an account the node answers
+    /// before it checks a signature (ADR 0014 section 2.4.1), so this policy is not secret.
+    #[error("the node takes no new account or mailbox from this device: RegistrationClosed")]
+    RegistrationClosed,
+    /// The node answered `QUOTA_EXCEEDED` to the first `IdentityDoc` of an account: it says that
+    /// it holds as many accounts as its owner lets in through it (`max_identities`, ADR 0014
+    /// section 2.4.1). The kept records stay unconfirmed and can be sent to the node again: a
+    /// place can come free. The answer is the word of the node, before it checks a signature.
+    #[error("this node says it takes no more accounts now: AccountLimitReached")]
+    AccountLimitReached,
     /// A public invitation was refused by its reader: a cap, the canonical
     /// form, the shape of an entry or the expiry. The text says only that the
     /// invitation is not valid and never echoes it. Nothing was kept.
@@ -152,6 +178,11 @@ pub enum SdkError {
     /// No node address was given for the mailbox of a network.
     #[error("no node address was given")]
     NoNodeAddress,
+    /// The node address of a write grant is not a canonical node address: the
+    /// grant of this device's mailbox cannot name it, or a grant held names one
+    /// that no `Put` may go to (ADR 0021 section 2.16.1). It carries no address.
+    #[error("the node address of a write grant is not a canonical node address")]
+    GrantNodeInvalid,
     /// At least two distinct nodes are reachable and every one is a node of the
     /// card the device sends to, so no class U node is left that its class N
     /// traffic does not reach (spec section 4.5.12; ADR 0021 section 2.13). One
@@ -172,6 +203,29 @@ pub enum SdkError {
     /// of its own mailbox (rule A1 of ADR 0025 section 2.8.4).
     #[error("the receiver belongs to another profile than the messenger")]
     ReceiverOfAnotherProfile,
+    /// The receiver given to a send or a resend reads the mailbox of another network than the one
+    /// of the call: a text is sent in one network, and its acknowledgement comes back there (ADR
+    /// 0021 section 2.6.2). Nothing was asked or written.
+    #[error("the receiver reads another network than the one of the call")]
+    ReceiverOfAnotherNetwork,
+    /// This device does not use the network: the user ended its use here ([`Handle::end_network`]),
+    /// or it has no inbox there. Work that began before the end gets this too, also when the network
+    /// is in use again since. Nothing was asked or written by the step that was refused.
+    /// [`Handle::use_network_again`] takes a network back whose use ended.
+    ///
+    /// [`Handle::end_network`]: crate::Handle::end_network
+    /// [`Handle::use_network_again`]: crate::Handle::use_network_again
+    #[error("this device does not use the network")]
+    NetworkNotInUse,
+    /// The use of a network was not ended, because the newest revocation of an own device has not
+    /// reached that network, so the revoked device may still have access there. Nothing was
+    /// changed. The caller tells the network first, or says to go on.
+    #[error("a revoked device may still have access in the network")]
+    RevocationWaits {
+        /// It is not known whether the revocation has reached the network: the record of the
+        /// networks it has not reached cannot be read.
+        record_unreadable: bool,
+    },
     /// A queued copy was past its age limit when it was to be sent (or its age cannot be proven:
     /// the clock moved back), so it ended as failed and was not sent.
     #[error("the queued copy was past its age limit")]
@@ -230,14 +284,20 @@ pub enum SdkError {
     #[error("the outbox is full: {0:?} cap reached")]
     OutboxFull(OutboxCap),
     /// The text of a message could not be written to the local chat history in
-    /// the transaction of a copy, so the send ended: that copy was not queued,
-    /// its ratchet did not move and it was not sent. An earlier device copy of
-    /// the same send may already be committed, and taken by its node, when the
-    /// refusal comes: a delete of the conversation replaced the history row the
-    /// send holds and removed that copy. The caller still has the text and may
-    /// send it again.
+    /// the transaction of the first copy of a send: nothing of the send was
+    /// committed, no ratchet moved and nothing was sent; only the accepted
+    /// correspondent record of the contact, written before the first seal,
+    /// stays. The caller still has the text and may send it again. A refusal of a later copy is no error:
+    /// the send reports the copies it committed and marks the other devices as
+    /// failed ([`Delivery::Failed`](crate::messenger::Delivery::Failed)).
     #[error(transparent)]
     HistoryWrite(#[from] HistoryWriteError),
+    /// The device list of the recipient, as the send just fetched and stored it,
+    /// has no active device: there is nothing to seal and nothing to send. No
+    /// history row, copy or kept text was written and the account did not become
+    /// a correspondent; the stored list, with the revocation it taught, stays.
+    #[error("the recipient has no active device")]
+    NoActiveDevice,
     /// The node connection failed.
     #[error(transparent)]
     Transport(#[from] TransportError),
@@ -262,6 +322,17 @@ pub enum SdkError {
     /// 2.13). Nothing was signed or sent by the refused publication.
     #[error("the first records of this account were already signed in this run")]
     FirstRecordsAlreadySigned,
+    /// The profile keeps no first records to send again: its first records were
+    /// never signed, are confirmed already, or the profile was made by a
+    /// recovery or a linking (ADR 0014 section 2.9.1). Nothing was sent.
+    #[error("the profile keeps no first records to send again")]
+    FirstRecordsNotKept,
+    /// The kept first records do not match this profile: a record does not verify
+    /// for the account and device, the batch is not signed for the kept node, or
+    /// a private prekey it names is not held (ADR 0014 section 2.9.1). Also a
+    /// kept publication that does not decode. Nothing was sent.
+    #[error("the kept first records do not match this profile; nothing was sent")]
+    KeptFirstRecordsDoNotMatch,
     /// This device was removed from the account (the own key is revoked in
     /// the observed set, ADR 0027 section 2.4): it signs no `DeviceList` and
     /// sends nothing for the account. It keeps its data and can link again
@@ -325,11 +396,32 @@ pub enum SdkError {
     /// at the moment it would be sealed.
     #[error("the identity of this verified contact changed; reconfirm its safety number to send")]
     VerifiedIdentityChanged,
+    /// The identity of this account is marked changed (a record signed by its identity key
+    /// carries another post-quantum key) and the user never accepted the account, so it does not
+    /// become an accepted correspondent: no request is accepted, no first message is sent and no
+    /// contact is added. Nothing was sealed or sent; the account stays as it was held, and an
+    /// open message request still waits. The user compares the safety number of the account,
+    /// reconfirms it, and does the action again. It carries no digit, key or account.
+    #[error(
+        "the identity of this account changed before you accepted it; compare its safety number \
+         with the person over a channel you trust, then reconfirm it and try again"
+    )]
+    ChangedIdentityNotAccepted,
+    /// A send accepted the message request of the account and then committed no copy of its text:
+    /// the account is an accepted correspondent and the texts of the request are in the chat
+    /// history, but the text of the send is nowhere. The value says why, and how many texts of the
+    /// request were deleted. The user sends again; there is no request to accept any more.
+    #[error("the message request was accepted, but the message was not sent")]
+    RequestAcceptedNotSent(#[source] Box<AcceptedNotSent>),
     /// The custody ledger of the one-time prekeys is damaged: the stored bytes
     /// do not decode, or do not encode back to themselves. It carries no key or
     /// id. The profile records are left as they were.
     #[error("the custody ledger of the one-time prekeys is malformed")]
     CustodyLedgerMalformed,
+    /// The record of the node of the account is damaged: the stored bytes are
+    /// not exactly what the SDK writes. It carries no address. Nothing is rewritten over it.
+    #[error("the record of the node of the account is malformed")]
+    NodeAddressMalformed,
     /// The own profile the caller gave was refused before any signature: a picture that is not a
     /// simple lossy WebP of its slot's exact size (or that carries `EXIF`, `ICCP` or `XMP`), a name
     /// or bio over its cap or with a forbidden character. Nothing was signed, kept or sent.
@@ -345,13 +437,84 @@ pub enum SdkError {
     #[error("the node does not know this account")]
     ProfileAccountUnknown,
     /// A contact profile was asked for an account this profile holds no contact for: the keys a
-    /// profile is checked against are the ones the contact record pins, so there are none.
+    /// profile is checked against are the ones the contact record pins, so there are none. Also the
+    /// end of a send, a resend or a confirmation of senders whose contact was deleted while the
+    /// call waited for records of that account.
     #[error("no contact is held for this account")]
     ProfileNotAContact,
     /// A contact was to be deleted for an account the profile holds no contact of: it was never
     /// added, or it was deleted already and only its tombstone is left. Nothing was changed.
     #[error("the profile holds no contact for this account")]
     UnknownContact,
+    /// A text was not kept in the profile: nothing was stored.
+    #[error(transparent)]
+    NotKept(#[from] NotKept),
+    /// A call that names an unsent text changed nothing.
+    #[error(transparent)]
+    UnsentRefused(#[from] UnsentRefused),
+}
+
+/// Why a text was not kept in the profile ([`SdkError::NotKept`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum NotKept {
+    /// The user did not accept the account as a correspondent: a contact that was only confirmed,
+    /// or a stranger with an open message request.
+    #[error("the account is not an accepted correspondent")]
+    NotAccepted,
+    /// This device has no inbox in the network that a node is known to have held, so nothing would
+    /// send the text.
+    #[error("this device has no inbox in the network yet")]
+    NoInbox,
+    /// The identity of this contact is marked changed and the user never verified it. A send goes
+    /// with a warning; a kept text would go later with none.
+    #[error("the identity of this contact changed; the text cannot wait to be sent")]
+    IdentityChanged,
+}
+
+/// Why a call that names an unsent text by its row changed nothing
+/// ([`SdkError::UnsentRefused`]). It says nothing about the text or its account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the three answers a named row can have besides being an unsent text of the account; a front end decides what each one shows"
+)]
+pub enum UnsentRefused {
+    /// The profile has no unsent text of this row: it was sent or kept already, it was deleted, with
+    /// its conversation for example, or it was never one.
+    #[error("there is no unsent text of this row")]
+    NotThere,
+    /// The unsent text of this row belongs to another account.
+    #[error("the unsent text belongs to another account")]
+    OtherAccount,
+    /// The row is a sent message already, so the text is not stored a second time.
+    #[error("the text is a sent message already")]
+    AlreadyStored,
+}
+
+/// Why a send that accepted a message request committed no copy of its text
+/// ([`SdkError::RequestAcceptedNotSent`]).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("no copy of the message was made")]
+pub struct AcceptedNotSent {
+    pub(crate) request_texts_deleted: usize,
+    #[source]
+    pub(crate) reason: SdkError,
+}
+
+impl AcceptedNotSent {
+    /// How many texts of the message request were deleted, as in
+    /// [`SendReport::request_texts_deleted`](crate::messenger::SendReport::request_texts_deleted).
+    #[must_use]
+    pub const fn request_texts_deleted(&self) -> usize {
+        self.request_texts_deleted
+    }
+
+    /// Why no copy was committed: the error of the first device that failed.
+    #[must_use]
+    pub const fn reason(&self) -> &SdkError {
+        &self.reason
+    }
 }
 
 from_lower!(SdkError {
@@ -365,11 +528,13 @@ from_lower!(SdkError {
 });
 
 /// A store failure as the SDK error, except the one a contact delete answers for an account
-/// that holds no contact: that is [`SdkError::UnknownContact`], not a failure of the store.
+/// that holds no contact, [`SdkError::UnknownContact`], and the one of work in a network this device
+/// does not use, [`SdkError::NetworkNotInUse`]: neither is a failure of the store.
 impl From<StoreError> for SdkError {
     fn from(error: StoreError) -> Self {
         match error {
             StoreError::Contact(ContactError::ContactUnknown) => Self::UnknownContact,
+            StoreError::Mailbox(MailboxError::NetworkNotInUse) => Self::NetworkNotInUse,
             other => Self::Store(StoreCause(other)),
         }
     }
@@ -408,7 +573,39 @@ pub enum TrustError {
     Sdk(#[from] SdkError),
 }
 
+/// Why the delete of a message request did not remove it (ADR 0021 section 2.7). No variant
+/// carries an account, a name or a text. Nothing was removed in any of them.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum DeleteRequestError {
+    /// The profile holds no request for the account: it never sent a first message, it was
+    /// accepted or deleted already, or only a held contact is left.
+    #[error("the profile holds no message request for this account")]
+    NotARequest,
+    /// The account is an accepted correspondent: only a request is deleted by this call, and a
+    /// contact is deleted by its own call.
+    #[error("the account of the message request was accepted")]
+    Accepted,
+    /// A record of the request does not read back, so it cannot be removed whole: its contact or
+    /// its history counter.
+    #[error("the message request does not read back")]
+    Unreadable,
+    /// The history counter of another conversation does not read back, and every removal reads all
+    /// of them: the stored history is damaged, and the same call fails until that is repaired.
+    #[error("the stored history of the profile does not read back")]
+    HistoryUnreadable,
+    /// The database failed.
+    #[error(transparent)]
+    Sdk(#[from] SdkError),
+}
+
 impl SdkError {
+    /// Whether no later step of the same work can succeed: this device was removed from its
+    /// account, or the use of the network the work began in ended.
+    pub(crate) const fn ends_the_work(&self) -> bool {
+        matches!(self, Self::OwnDeviceRemoved | Self::NetworkNotInUse)
+    }
+
     /// Whether a node refused with the one answer it gives for a stale grant, a mailbox it does
     /// not hold and a bad proof (ADR 0021 section 2.3): the `DENIED` that starts the recovery of
     /// a `Put`.
@@ -439,6 +636,7 @@ mod tests {
         for refusal in [
             CoreGrantRefusal::NotACorrespondent,
             CoreGrantRefusal::NoOwnMailbox,
+            CoreGrantRefusal::NoMailboxNode,
             CoreGrantRefusal::NetworkNotListed,
         ] {
             let mirrored = GrantRefusal::from_core(refusal);
@@ -484,6 +682,8 @@ mod tests {
         ];
         assert!(refusals.iter().all(is_refusal));
         assert!(!failures.iter().any(is_refusal));
+        assert!(!refusals.iter().any(is_silence));
+        assert!(failures.iter().all(is_silence));
     }
 
     #[test]

@@ -67,8 +67,8 @@ work is planned for milestone M2.
   connection per replica** with several streams each. The block size, the range size and the number of streams are
   the configuration S7 measured, **not** decided values (not built yet).
 - It runs on whatever transport the network has (not built yet): QUIC where the node's QUIC listener is on, and
-  TCP with Noise and Yamux otherwise, which is the default `--listen` until the distributed DoS run of
-  milestone M5 ([decision row](0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)); in private networks by default, TCP with `pnet`, Noise and Yamux. One stack, one
+  TCP with TLS and Yamux otherwise, which is the default `--listen` until the distributed DoS run of
+  milestone M5 ([decision row](0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)); in private networks by default, TCP with `pnet`, TLS and Yamux. One stack, one
   node identity, and the membership gate (ADR 0003 section 3.3) covers it by construction because it runs inside the gated swarm.
 - The same protocol carries the mailbox blobs above 64 KiB (section 2.7).
 
@@ -76,13 +76,13 @@ work is planned for milestone M2.
 
 The transport of each network (public, private by default, private with QUIC on by the network's policy, client to
 gateway node) is the transport matrix of ADR 0003 section 3.1 (not built yet). In short: the public network and
-the native client use QUIC where the node's QUIC listener is on, and TCP + Noise + Yamux otherwise, which is the
+the native client use QUIC where the node's QUIC listener is on, and TCP + TLS + Yamux otherwise, which is the
 default `--listen` until the distributed DoS run of milestone M5 ([decision row](0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)); a
-private network uses TCP + `pnet` + Noise + Yamux, and QUIC only by the network's policy, an opt-in accepted on
+private network uses TCP + `pnet` + TLS + Yamux, and QUIC only by the network's policy, an opt-in accepted on
 2026-10-23 (ADR 0003 section 6, question 1); a browser client reaches its gateway node by WebRTC-direct (not built yet, ADR 0005).
 
-S7 measured the public pass on QUIC only. The default public surface (libp2p TCP + Noise + Yamux, no `pnet`)
-measured 3.7 Mbit/s, 1.2x the baseline, in the 60 s windows, with no complete 1 GiB run, which is below the 2x
+S7 measured the public pass on QUIC only. The default public surface (libp2p TCP + Yamux, no `pnet`; S7 ran it with
+Noise, before TCP moved to TLS) measured 3.7 Mbit/s, 1.2x the baseline, in the 60 s windows, with no complete 1 GiB run, which is below the 2x
 criterion of section 1 (S7 report 2.2). It is a known gap, to be measured with 2 to 4 connections per peer in milestone M2.3b; if it still misses 2x, a decision row of ADR 0003 or ADR 0009 settles it before Gate M2.
 
 ### 2.3 Candidates not adopted
@@ -107,20 +107,21 @@ follows. The choice of winner does not change.
    a measurement of it is needed (not built yet).
 2. Enable QUIC per network by policy, as ADR 0003 section 3.6 already allows (accepted 2026-10-23, ADR 0003 section 6,
    question 1). The switch is **not offered in the UI, CLI or SDK until the precondition of ADR 0003 section 3.6 is met**:
-   conditions 2.5 b, c and f: the vendored patch built, the Retry connect failures closed, and E1 on Initials built (none is built yet).
+   conditions 2.5 b, c and f: the vendored patch built, the Retry connect failures closed, and E1 on Initials built (the patch is built, the other two are open).
 3. Revisit the default after the upstream pull request and the Retry defect (2.5 b and c), through a new
    decision row of ADR 0003. Until then the default is off (decided 2026-10-23, with ADR 0003 section 6, question 3).
 
 ### 2.5 Required work, in order (the conditions of the S7 verdict)
 
-Each row is a condition of the configuration S7 measured, with the finding behind it and what must be built. None is built yet.
+Each row is a condition of the configuration S7 measured, with the finding behind it and what must be built. Row b is built: the
+patch is in the product with its settings off, and its pull request is prepared, not sent.
 
 | # | Finding | Condition |
 |---|---|---|
 | a | `libp2p-stream 0.5.0-alpha` drops inbound streams when its accept channel is full (`mpsc::channel(0)`, capacity 1; "Channel is full, dropping inbound stream"; 0 to 8 of 256 requests per GiB in S7) | The product uses its own `ConnectionHandler` for the stream protocol, with a bounded queue and backpressure, and a test that floods inbound streams and loses none |
 | b | libp2p-quic: Cubic is the released default and collapses on every loss event | A vendored, pinned patch of libp2p-quic (a selectable congestion controller such as BBR, Retry or an incoming-connection filter, `max_incoming`, the expected PeerId of a dial) with its own tests, and an upstream pull request prepared |
 | c | 6 of 36 member connects fail while a transfer keeps the server's egress queue full (hypothesis: a Retry or the retried Initial dropped by the full queue) | Find the cause of the Retry connect failures. Retry is not relied on until it is solved or shown to be a lab artefact |
-| d | Not tested in S7 | Test TCP+pnet for a cap on pending connections, held-open connections, a stall after the `pnet` nonce and many sources |
+| d | Not tested in S7; measured on 2026-12-26 on the listener of a private network: the threat model, section 2.9, has the figures | Test TCP+pnet for a cap on pending connections, held-open connections, a stall after the `pnet` nonce and many sources |
 | e | Not measured (2.4, item 1); the CPU-bound cases come from a shared 4-vCPU VM (3) | Measure several TCP+pnet connections per peer under loss, and re-measure the CPU-bound cases on hardware without foreign load |
 | f | A per-packet limit would meet a member's own 90 000 packets per second at 1 Gbit, so E1 matches Initials only; the values S7 proposes are not built yet | Document the E1 host rule in the node image, matching Initials only, with a positive and a negative control; sweep `max_incoming` and the pending-connection cap after the pull request |
 

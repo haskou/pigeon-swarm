@@ -5,10 +5,13 @@
 //! start while the variable is present closes that path for every binary
 //! through this one module, before any transport exists.
 //!
-//! The dependency is real: `libp2p-tls` always sets `rustls::KeyLogFile` in
-//! both its client and server builders, with no option to turn it off.
+//! The dependency is real: the release of `libp2p-tls` always sets
+//! `rustls::KeyLogFile` in both its client and server builders, with no option
+//! to turn it off. The copy the product builds, `vendor/libp2p-tls`, sets no
+//! key log; this refusal stays as the second lock.
 //! `libp2p_tls_is_the_reviewed_version` fails when the locked `libp2p-tls`
-//! version changes, so an upgrade forces a re-read. The variable counts as
+//! version changes or comes from a registry, so an upgrade or a lost patch
+//! entry forces a re-read. The variable counts as
 //! present when set at all, even empty; its value is a file path, treated as
 //! sensitive, and never read into a message. Notes: ADR 0004 section 13.6,
 //! `key_log.rs`.
@@ -73,14 +76,15 @@ mod tests {
     const CHILD_MARKER: &str = "PIGEON_KEY_LOG_CHILD";
     const CHILD_TEST: &str = "key_log::tests::child_reports_the_real_environment";
 
-    /// The `libp2p-tls` version whose key log use was reviewed: it
-    /// unconditionally installs `rustls::KeyLogFile`, which reads
-    /// `SSLKEYLOGFILE`. `platform` cannot depend on libp2p, so the lock file
-    /// is read as text.
+    /// The `libp2p-tls` version whose vendored copy was reviewed: the copy
+    /// installs no key log, while the release installs `rustls::KeyLogFile`,
+    /// which reads `SSLKEYLOGFILE`. `platform` cannot depend on libp2p, so the
+    /// lock file is read as text.
     const REVIEWED_LIBP2P_TLS_VERSION: &str = "0.7.0";
 
-    /// Versions of the `libp2p-tls` package listed in `lock_text`.
-    fn locked_libp2p_tls_versions(lock_text: &str) -> Vec<String> {
+    /// The `libp2p-tls` packages listed in `lock_text`: the version of each, and
+    /// whether it has a `source`, which a path package (the copy) does not.
+    fn locked_libp2p_tls(lock_text: &str) -> Vec<(String, bool)> {
         let mut versions = Vec::new();
         let mut lines = lock_text.lines();
         while let Some(line) = lines.next() {
@@ -92,24 +96,34 @@ mod tests {
                 .and_then(|next| next.strip_prefix("version = \""))
                 .and_then(|rest| rest.strip_suffix('"'))
                 .unwrap_or_else(|| panic!("`libp2p-tls` entry has no version line"));
-            versions.push(version.to_owned());
+            let from_registry = lines
+                .next()
+                .is_some_and(|next| next.starts_with("source ="));
+            versions.push((version.to_owned(), from_registry));
         }
         versions
     }
 
     fn assert_libp2p_tls_reviewed(lock_text: &str, reviewed: &str) {
-        let versions = locked_libp2p_tls_versions(lock_text);
+        let versions = locked_libp2p_tls(lock_text);
         assert!(
             !versions.is_empty(),
             "libp2p-tls is missing from Cargo.lock; if libp2p dropped it, review whether \
              the SSLKEYLOGFILE start-up guard in key_log.rs is still needed"
         );
         assert!(
-            versions.iter().all(|version| version == reviewed),
+            versions.iter().all(|(version, _)| version == reviewed),
             "locked libp2p-tls {versions:?} differs from the reviewed {reviewed}. \
-             libp2p-tls always installs rustls::KeyLogFile (reads SSLKEYLOGFILE). Re-read \
-             its key_log use in src/lib.rs, confirm the start-up guard in key_log.rs still \
-             covers it, then update REVIEWED_LIBP2P_TLS_VERSION"
+             The release of libp2p-tls installs rustls::KeyLogFile (reads SSLKEYLOGFILE). \
+             Re-read its key_log use in src/lib.rs, confirm that the vendored copy sets no key \
+             log and the start-up guard in key_log.rs stays, then update \
+             REVIEWED_LIBP2P_TLS_VERSION"
+        );
+        assert!(
+            versions.iter().all(|(_, from_registry)| !from_registry),
+            "locked libp2p-tls comes from a registry and not from vendor/libp2p-tls: the \
+             release installs a key log and offers classical key exchange groups. Put the \
+             `[patch.crates-io]` entry back"
         );
     }
 
@@ -124,6 +138,14 @@ mod tests {
     #[should_panic(expected = "differs from the reviewed")]
     fn a_changed_libp2p_tls_version_demands_a_review() {
         let lock = "[[package]]\nname = \"libp2p-tls\"\nversion = \"0.8.0\"\n";
+        assert_libp2p_tls_reviewed(lock, "0.7.0");
+    }
+
+    #[test]
+    #[should_panic(expected = "comes from a registry")]
+    fn a_libp2p_tls_from_a_registry_demands_the_vendored_copy() {
+        let lock =
+            "[[package]]\nname = \"libp2p-tls\"\nversion = \"0.7.0\"\nsource = \"registry+x\"\n";
         assert_libp2p_tls_reviewed(lock, "0.7.0");
     }
 

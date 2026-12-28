@@ -23,7 +23,7 @@ use crate::{
         wire::Slot,
     },
     linking::{LinkedDevice, OwnLinking, PendingLinking, ProvisioningReceipt, StepFour},
-    port::{DirectoryConnector, LinkingConnector, NodeConnector},
+    port::{DirectoryConnector, LinkingConnector, NetworkEntry, NodeConnector},
     profile::Profile,
 };
 
@@ -107,7 +107,7 @@ where
         let profile = self.profile;
         let driven = self
             .interrupts
-            .drive(
+            .drive_linking_send(
                 mode,
                 &mut reply,
                 Box::pin(profile.send_linking(confirmed, authorization)),
@@ -188,7 +188,8 @@ async fn apply_is_ready(linking: &OwnLinking) -> Option<bool> {
         .map(|pending| pending.account_number_confirmed() && pending.holds_reply())
 }
 
-/// Step four from this device's own records, like the command line builds it.
+/// Step four from this device's own records, like the command line builds it. A linking runs in
+/// the public network, where the new device can read the list that names it.
 async fn apply<C>(
     profile: &Profile,
     connector: &C,
@@ -198,19 +199,15 @@ async fn apply<C>(
 where
     C: DirectoryConnector,
 {
-    let account = profile
-        .device_account()
-        .map_err(|_| SdkError::SeedUnreadable)?;
+    let account = profile.unsealed_account()?;
     let account_id = account.account_id()?;
     let records = profile
         .published_records(&account_id)?
         .ok_or(SdkError::OwnRecordsNotPublished)?;
     let (identity_doc_bytes, _) = records.records_to_hand_out()?;
-    let connected = connector
-        .connect_directory(roles.named())
+    let mut directory = DirectoryClient::connect(connector, NetworkEntry::public(), roles.named())
         .await
         .map_err(SdkError::from)?;
-    let mut directory = DirectoryClient::new(connected);
     let linked = linking
         .lock()
         .await

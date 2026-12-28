@@ -19,6 +19,7 @@ use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
 
 use super::{UsernameConfig, UsernameError, UsernameNode, verify_served};
 use crate::error::TransportError;
+use crate::linking_code::CheckCode;
 use crate::profile::{Profile, wall_clock::unix_seconds};
 
 /// Pages a search reads at most: the name key holds at most
@@ -61,6 +62,40 @@ impl AccountHandle {
             published_at: entry.published_at(),
         }
     }
+
+    /// The account number of the account that the directory answered for the name. It says
+    /// which account holds the name there, and is no proof of who the person is.
+    #[must_use]
+    pub fn account_number(&self) -> CheckCode {
+        CheckCode::of_hash_bytes(&self.account_id)
+    }
+}
+
+/// One account whose newest record under a full-handle key is a withdrawal, as the client
+/// verified it. It is a type of its own, with no conversion to [`AccountHandle`], so a
+/// withdrawn handle cannot be passed where an entry to add as a contact is taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WithdrawnHandle {
+    /// The account id.
+    pub account_id: [u8; ACCOUNT_ID_BYTES],
+    /// The canonical name the account withdrew.
+    pub name: HandleName,
+    /// The `version` of the withdrawal.
+    pub version: u64,
+    /// The `published_at` of the withdrawal.
+    pub published_at: u64,
+}
+
+impl WithdrawnHandle {
+    fn of(entry: &VerifiedHandleEntry) -> Self {
+        Self {
+            account_id: *entry.account_id().as_bytes(),
+            name: entry.name().clone(),
+            version: entry.version(),
+            published_at: entry.published_at(),
+        }
+    }
 }
 
 /// What an account says under a full-handle key.
@@ -71,7 +106,7 @@ pub enum LookedUp {
     Found(AccountHandle),
     /// The account's newest record is a withdrawal: the key still tells whose
     /// name it was.
-    Withdrawn(AccountHandle),
+    Withdrawn(WithdrawnHandle),
 }
 
 /// The answer to a lookup by full handle.
@@ -111,7 +146,7 @@ impl Profile {
                 .iter()
                 .map(|entry| match entry.kind() {
                     HandleKind::Entry => LookedUp::Found(AccountHandle::of(entry)),
-                    HandleKind::Withdrawal => LookedUp::Withdrawn(AccountHandle::of(entry)),
+                    HandleKind::Withdrawal => LookedUp::Withdrawn(WithdrawnHandle::of(entry)),
                 })
                 .collect(),
         ))

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The state of the expiry sweep of an open profile: when it is due.
+//! The state of the expiry sweep of an open profile: when it is due, and that a close leaves it so.
+
+use pigeon_crypto::mothers;
 
 use super::*;
+use crate::{closing::tests::already_requested, profile::environment::ProfileEnvironment};
 
 const DAY: u64 = 24 * 60 * 60;
 
@@ -81,4 +84,29 @@ fn after_a_sweep_the_next_is_due_one_period_later_and_not_before() {
 #[test]
 fn the_period_is_one_day() {
     assert_eq!(SWEEP_PERIOD.as_secs(), DAY);
+}
+
+/// The entries of a profile are first seen in 1970, so every one of them expired.
+#[test]
+fn a_sweep_that_a_close_ended_deletes_nothing_and_is_still_due() {
+    const ENTRIES: u32 = 150;
+    const SENT_MS: u64 = 5;
+    let folder = tempfile::tempdir().unwrap();
+    let profile = Profile::open_or_create_in(
+        &folder.path().join("profile.db"),
+        b"sweep test password",
+        mothers::provisioning_a(),
+        &ProfileEnvironment::for_open(),
+    )
+    .unwrap();
+    let account = *mothers::account_keys_b().unwrap().account_id();
+    profile.plant_shown_ids_for_a_test(&account, ENTRIES, (0, SENT_MS));
+    // A deleted entry leaves its sender time in the floor.
+    let floor = || profile.marks_for_a_test(&account).floor();
+
+    profile.sweep_seen_ids_until(&already_requested());
+
+    assert_eq!(floor(), None);
+    profile.sweep_seen_ids_until(&Closing::never());
+    assert_eq!(floor(), Some(SENT_MS), "a sweep that stopped is no sweep");
 }

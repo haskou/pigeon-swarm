@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Committing a transition: load after a restart, stale reads, rollback, answers, the cap and malformed records.
 
+use super::planted::{Planted, Subject, record};
 use super::support::{
     ANCHOR_RECORD, NOTICES_RECORD, OBSERVED_SET_RECORD, Owner, RAISED_AT, commit, set_of,
 };
@@ -20,7 +21,7 @@ use pigeon_proto::identity_records::{
 use pigeon_store::contacts::SignedRecord;
 use pigeon_store::error::{OwnDeviceError, OwnRecordError, StoreError};
 use pigeon_store::own_device_notices::{
-    ChangeId, answer, commit_in, load_observed_set, load_own_anchor, notices, pending_notices,
+    ChangeId, answer, commit_in, load_observation, notices, pending_notices,
 };
 use pigeon_store::own_records::{Observed, OwnRecords, replace_in};
 
@@ -275,7 +276,7 @@ fn a_malformed_stored_record_is_refused_and_never_overwritten() {
         .put(OBSERVED_SET_RECORD, &planted)
         .expect("planted");
     assert_eq!(
-        load_observed_set(&profile.database, owner.keys().account_id()),
+        load_observation(&profile.database, owner.keys().account_id()),
         Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))
     );
     assert_eq!(
@@ -329,7 +330,7 @@ fn compacted_list(
         &owner.identity,
         &owner.identity_pq,
         DEVICE_LIST_DOMAIN,
-        &message[DEVICE_LIST_DOMAIN.len()..],
+        &message[DEVICE_LIST_DOMAIN.as_bytes().len()..],
     )
     .expect("signs");
     Signed {
@@ -374,8 +375,9 @@ fn a_floor_that_drops_a_baseline_tombstone_writes_the_anchor_without_it_in_that_
 
     commit(&profile.database, &transition, RAISED_AT).expect("committed");
 
-    let stored = load_own_anchor(&profile.database, owner.keys().account_id())
+    let stored = load_observation(&profile.database, owner.keys().account_id())
         .expect("loads")
+        .1
         .expect("stored");
     assert_eq!(&stored, transition.next_anchor());
     assert_eq!(stored.baseline_tombstones(), []);
@@ -467,26 +469,23 @@ fn a_floor_deletes_the_answered_notices_of_the_keys_it_drops_and_folds_their_pen
     );
 }
 
-/// A notices record of `count` pending notices of change 1, each a
-/// `SiblingRemoved` of `key` under id 2, at list version 2, in the stored
-/// layout (module documentation of `own_device_notices`).
+/// A notices record of `count` pending notices of change 1, each a `SiblingRemoved` of `key`
+/// under id 2, at list version 2.
 fn planted_removals_of(key: &DeviceAuthPublicKey, count: u64) -> Vec<u8> {
-    let mut record = vec![0x02];
-    record.extend_from_slice(&(count + 1).to_be_bytes());
-    record.extend_from_slice(&2u64.to_be_bytes());
-    record.extend_from_slice(&u32::try_from(count).expect("fits").to_be_bytes());
-    for notice_id in 1..=count {
-        record.extend_from_slice(&notice_id.to_be_bytes());
-        record.extend_from_slice(&1u64.to_be_bytes());
-        record.push(OwnDeviceNoticeKind::SiblingRemoved.to_byte());
-        record.extend_from_slice(&2u64.to_be_bytes());
-        record.extend_from_slice(&RAISED_AT.to_be_bytes());
-        record.push(NoticeAnswerState::Pending.to_byte());
-        record.push(0x01);
-        record.push(2);
-        record.extend_from_slice(&key.serialize());
-    }
-    record
+    let planted: Vec<Planted> = (0..count)
+        .map(|_| Planted {
+            change: 1,
+            kind: OwnDeviceNoticeKind::SiblingRemoved,
+            answer: NoticeAnswerState::Pending,
+            list_version: 2,
+            raised_at_unix_seconds: RAISED_AT,
+            subject: Subject::Key {
+                device_id: 2,
+                key: key.serialize(),
+            },
+        })
+        .collect();
+    record(&planted)
 }
 
 #[test]

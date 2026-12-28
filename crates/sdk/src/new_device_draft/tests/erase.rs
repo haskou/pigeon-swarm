@@ -10,8 +10,9 @@ use super::{Drafted, drafted, drafter, seed};
 use crate::test_network::network;
 use crate::{
     linking::{DeviceDrafter, ProvisionedSeed},
-    mailbox_vault::MailboxVault,
+    mailbox_vault::{MailboxVault, RegisteredAt as _},
     new_device_draft::secrets::{Secrets, locked},
+    test_profile_net::ADDRESS_ONE,
     test_type_probes::assert_wiped_on_drop,
 };
 use pigeon_store::error::{KeyFileError, StoreError};
@@ -96,7 +97,7 @@ fn full() -> Drafted {
     vault
         .create(&SdkNetworkId::from_proto(network(b"private")), &SystemClock)
         .unwrap();
-    vault.mark_registered(&first, "node-a").unwrap();
+    vault.mark_at(&first, ADDRESS_ONE).unwrap();
     drafted
 }
 
@@ -258,8 +259,8 @@ fn a_vault_handle_that_outlives_the_erase_refuses_every_call() {
             .map(drop),
     );
     refused(survivor.rotate(&mailbox, clock).map(drop));
-    refused(survivor.registered_version(&mailbox, "node-a").map(drop));
-    refused(survivor.mark_registered(&mailbox, "node-a"));
+    refused(survivor.version_at(&mailbox, ADDRESS_ONE).map(drop));
+    refused(survivor.mark_at(&mailbox, ADDRESS_ONE));
 }
 
 #[test]

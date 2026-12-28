@@ -15,7 +15,7 @@ fn time_of(bob: &Party, sealed: &[u8]) -> Option<u64> {
     let (_armed, seen) = seen_times::collect();
     bob.profile
         .inbox(crate::profile::sessions::first_message::tests::clock())
-        .open_handing(&bob.account, sealed, BlobSource::IntroQueue)
+        .read_handing(&bob.account, sealed, BlobSource::IntroQueue)
         .unwrap();
     let seen = seen.borrow();
     assert_eq!(seen.len(), 1, "one opened message, one time");
@@ -50,7 +50,7 @@ async fn a_new_seal_carries_the_time_of_the_history_row_and_not_the_time_of_the_
     let original = bob
         .profile
         .inbox(crate::profile::sessions::first_message::tests::clock())
-        .open_handing(&bob.account, &intros[0].blob, BlobSource::IntroQueue);
+        .read_handing(&bob.account, &intros[0].blob, BlobSource::IntroQueue);
     assert!(
         matches!(original, Err(ReceiveError::AlreadyShown)),
         "the original seal of the shown message is a duplicate"

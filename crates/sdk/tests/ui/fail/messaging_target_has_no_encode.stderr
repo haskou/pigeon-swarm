@@ -1,0 +1,5 @@
+error[E0599]: no method named `encode` found for reference `&MessagingTarget` in the current scope
+ --> tests/ui/fail/messaging_target_has_no_encode.rs:7:12
+  |
+7 |     target.encode()
+  |            ^^^^^^ method not found in `&MessagingTarget`

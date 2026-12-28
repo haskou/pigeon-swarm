@@ -23,11 +23,19 @@ use pigeon_sdk::{
 };
 
 use super::screens::SENT_NOTE;
-use crate::commands::CommandError;
+use crate::{args::PUBLIC_NETWORK_HEX, commands::CommandError};
 
 /// Why a linking command ended without a link.
 #[derive(Debug, thiserror::Error)]
 pub enum LinkingFailure {
+    /// `approve-link` was given a private network: the new device replies in the public one only,
+    /// so a seed sent for this linking would be sent for nothing.
+    #[error(
+        "approve-link: linking runs through the public network only for now; give --network {}. \
+         Nothing was sent.",
+        PUBLIC_NETWORK_HEX
+    )]
+    NetworkNotPublic,
     /// The new device could not publish its invitation (N0): no code exists.
     #[error("no code was shown")]
     NotPublished(#[source] LinkingError),
@@ -44,8 +52,7 @@ pub enum LinkingFailure {
     CodeExpired,
     /// Two different accounts answered the invitation (N6).
     #[error(
-        "not linked: {}; nothing was accepted",
-        LinkingError::AnotherDeviceAnswered
+        "not linked: two different accounts answered the linking invitation; nothing was accepted"
     )]
     AnotherDeviceAnswered,
     /// The read of the invitation's queue failed: everything was wiped.
@@ -349,6 +356,7 @@ pub const fn send_stage(error: &SendError) -> SendStage {
         | SendError::OwnKeyStandby
         | SendError::OwnProfileUnreadable { .. }
         | SendError::OwnRecordUnusable
+        | SendError::NoMailboxNode
         | SendError::Grants(_)
         | SendError::Payload(_) => SendStage::NothingSent,
         // A reason the SDK adds later: the message may have reached the node.
@@ -373,7 +381,6 @@ const fn shared_send_stage(error: &LinkingError) -> SendStage {
         | LinkingError::AlreadyProvisioned
         | LinkingError::LinkingInProgress
         | LinkingError::CheckCodeMismatch
-        | LinkingError::AnotherDeviceAnswered
         | LinkingError::Provisioning(_)
         | LinkingError::Crypto(_)
         | LinkingError::ReplyUnreadable(_)

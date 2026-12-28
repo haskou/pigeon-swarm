@@ -36,7 +36,7 @@ use crate::intro::CombinedPurge;
 use crate::records::bundle::SqliteBundleStore;
 use crate::records::device_list::SqliteDeviceListStore;
 use crate::records::handle_entry::{HandleStoreSetup, SqliteHandleStore};
-use crate::records::identity_doc::{IdentityAdmission, ServedNetworks, SqliteIdentityDocStore};
+use crate::records::identity_doc::{IdentityAdmission, NetworkAdmission, SqliteIdentityDocStore};
 use crate::records::prekeys::PrekeyLimits;
 use crate::records::profile::ProfileStore;
 
@@ -57,7 +57,6 @@ pub(crate) fn users_limits() -> PrekeyLimits {
 pub(crate) fn open_admission(max_identities: u64) -> IdentityAdmission {
     IdentityAdmission::Open {
         max_identities: NonZeroU64::new(max_identities).unwrap(),
-        served_networks: ServedNetworks::new([network(SERVED)]).unwrap(),
     }
 }
 
@@ -165,6 +164,11 @@ impl Device {
         DeviceId::new(self.id).unwrap()
     }
 
+    /// The private half, for a proof that a test signs.
+    pub(crate) const fn key(&self) -> &DeviceAuthKey {
+        &self.key
+    }
+
     /// The authentication key of the device, the one a custodian lookup answers with.
     pub(crate) const fn public_key(&self) -> DeviceAuthPublicKey {
         self.public
@@ -258,7 +262,7 @@ pub(crate) fn service_over_profiles(
     let handles = Arc::new(
         SqliteHandleStore::open(
             &path,
-            IdentityAdmission::Closed,
+            NetworkAdmission::public(IdentityAdmission::Closed),
             HandleStoreSetup::for_tests(),
             gate.clone(),
         )
@@ -317,7 +321,7 @@ impl Fixture {
         let stores = DirectoryStores::open(
             &path,
             &peer,
-            admission,
+            NetworkAdmission::public(admission),
             users_limits(),
             HandleStoreSetup::for_tests(),
             &gate,

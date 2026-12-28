@@ -54,6 +54,10 @@ new_fixture() {
     SCRATCH=$FX/wts/scratch
     mkdir -p "$WT/docs" "$WT/src" "$SCRATCH" "$FX/outside"
     git init -q -b card/PS-9001 "$WT"
+    # The stub of the marker check of the worktree: red when the root it is given holds the file src/gated.
+    mkdir -p "$WT/tools/dev"
+    # shellcheck disable=SC2016 # the stub is source text
+    printf '%s\n' '[[ $1 == sync && -d $2/src ]] || exit 3' '[[ ! -e $2/src/gated ]] || { echo "FAIL: src/gated is in no marker list"; exit 1; }' >"$WT/tools/dev/product-artifact-check.sh"
     echo a >"$WT/docs/a.md"; echo a >"$WT/src/a.rs"; echo b >"$WT/src/b.rs"
     git -C "$WT" add -A
     git -C "$WT" -c user.name=t -c user.email=t@localhost.invalid commit -q -m base
@@ -242,6 +246,18 @@ case_a_bad_token_is_refused() {
     done
 }
 
+case_a_red_or_absent_marker_check_of_the_worktree_is_refused() {
+    local script=$1 want
+    covered_fixture marker-check
+    for want in "src/gated is in no marker list" "has no tools/dev/product-artifact-check.sh"; do
+        if [[ $want == src* ]]; then echo x >"$WT/src/gated"; commit_base src/gated
+        else rm "$WT/tools/dev/product-artifact-check.sh"; commit_base tools/dev; fi
+        if submit "$script" PS-9001; then fail "$want: the submit was accepted"; return 1; fi
+        grep -qF -- "$want" <<<"$OUT" || { fail "the reason lacks '$want': $OUT"; return 1; }
+        [[ -z $(remote_refs) ]] || { fail "$want: something was pushed: $(remote_refs)"; return 1; }
+    done
+}
+
 cases=(
     case_the_record_is_the_only_source
     case_a_changed_file_outside_the_record_is_refused
@@ -252,6 +268,7 @@ cases=(
     case_the_paths_only_mode_pushes_nothing
     case_the_list_is_written_through_a_private_temp_file
     case_a_bad_token_is_refused
+    case_a_red_or_absent_marker_check_of_the_worktree_is_refused
 )
 
 real=$root/.forgejo/scripts/ci-submit.sh
@@ -330,6 +347,10 @@ plants() {
     plant_must_fail missing-folder-accepted case_a_record_naming_a_path_outside_the_worktree_is_refused \
         '[[ $found -eq 1 || -d $wt/$entry ]] || die' ': || die'
 
+    plant_must_fail marker-check-red-ignored case_a_red_or_absent_marker_check_of_the_worktree_is_refused 'sync "$wt" 2>&1) || die' 'sync "$wt" 2>&1) || :'
+    # A script that is not there ends the call red too: this plant controls the reason text only.
+    plant_must_fail marker-check-absent-reason-lost case_a_red_or_absent_marker_check_of_the_worktree_is_refused '[[ -f $sync_check ]] || die' ': || die' "the reason lacks"
+    plant_must_fail marker-check-of-another-tree case_the_record_is_the_only_source 'sync_check=$wt/' 'sync_check=$repo_root/' "a covered tree was refused"
     plant_must_fail token-shape-unchecked case_a_bad_token_is_refused '[[ $token =~ ^[0-9a-f]{40}$ ]] || die' ': || die'
     plant_must_fail token-on-git-command-line case_the_record_is_the_only_source 'git -C "$wt" "$@"' 'git -C "$wt" -c "http.extraHeader=Authorization: token $token" "$@"' "the token was on one"
     plant_must_fail token-on-curl-command-line case_the_record_is_the_only_source "-K <(printf 'header = \"Authorization: token %s\"\\n' \"\$token\")" '-H "Authorization: token $token"' "the token was on one"

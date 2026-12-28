@@ -3,6 +3,7 @@
 """Main components of the Nest design file. Each is a component or a component set with properties."""
 
 from kit import F, IC, LINE, SP, T, X
+from msgreq_copy import CONTACT, CONTACT_DEVICES, PAUSED
 
 LOGO = "../docs/assets/logo.png"  # relative to design/, where the CLI runs
 A = "client/nest/assets/"
@@ -140,11 +141,11 @@ def define(d):
                                       w=288, pad=(10, 12), gap=10, cross="center", r="radius/md", fill="bg/field"))],
                 [("Name", "text", "Sam Rivera", "Name"), ("Status", "text", "Connected · 3 networks", "Status")], 380, y)
     d.component("Composer", [(None, F("", X("Icon button", {"Glyph": "plus"}, name="Attach"),
-                                      T("Message Alice", "body", "text/3", name="Placeholder", w="fill"),
+                                      T(CONTACT["shell-chat-placeholder"][0], "body", "text/3", name="Placeholder", w="fill"),
                                       X("Icon button", {"Glyph": "sticker"}, name="Stickers"), X("Icon button", {"Glyph": "smile"}, name="Emoji"),
                                       F("Send", IC("send", 17, "text/on-brand"), w=36, h=36, r="radius/pill", fill="brand", main="center", cross="center"),
                                       w=520, h=52, pad=(0, 8), gap=4, cross="center", r="radius/md", fill="bg/raised"))],
-                [("Placeholder", "text", "Message Alice", "Placeholder"), ("Emoji button", "boolean", True, "Emoji")], 720, y)
+                [("Placeholder", "text", CONTACT["shell-chat-placeholder"][0], "Placeholder"), ("Emoji button", "boolean", True, "Emoji")], 720, y)
     y += 120
     d.component("Message head", [(f"Who={w}", F("", T("Alice Martin", "body/strong", c, name="Name"), T("17:58", "time", "text/3", name="Time"), gap=8, cross="center"))
                                  for w, c in (("them", "text/contact"), ("me", "text/brand"))],
@@ -159,8 +160,8 @@ def define(d):
     d.component("Quote", [(None, F("", F("Bar", d=None, w=3, h=18, r=2, fill="border/strong"), IC("reply", 14, "text/3"), T("Sam", "support/strong", "text/2", name="Who"),
                                    T("This one? cocina.example/lemon-pasta", "support", "text/3", name="Text", w="fill", lines=1), w=420, gap=8, cross="center"))],
                 [("Who", "text", "Sam", "Who"), ("Text", "text", "This one?", "Text")], 40, y)
-    d.component("System line", [(None, F("", IC("shield", 13, "teal"), T("Alice added a new device", "label", "text/2", name="Text"), h=28, pad=(0, 14), gap=8, cross="center",
-                                         r="radius/pill", fill="bg/hover"))], [("Text", "text", "Alice added a new device", "Text"), ("Glyph", "instanceSwap", None, "Icon")], 460, y)
+    d.component("System line", [(None, F("", IC("shield", 13, "teal"), T(CONTACT_DEVICES["shell-chat-device-added"][0][0], "label", "text/2", name="Text"), h=28, pad=(0, 14), gap=8, cross="center",
+                                         r="radius/pill", fill="bg/hover"))], [("Text", "text", CONTACT_DEVICES["shell-chat-device-added"][0][0], "Text"), ("Glyph", "instanceSwap", None, "Icon")], 460, y)
     y += 110
     d.component("Link card", [(None, F("", F("Thumb", d=None, w=76, h=76, r="radius/sm", fill="bg/raised", clip=True),
                                        F("Words", T("cocina.example", "time", "text/3", name="Site"), T("Lemon pasta in 20 minutes", "body/strong", "text/brand", name="Title", w="fill"),
@@ -248,12 +249,12 @@ def more(d, y):
                                             stroke="border/focus" if s == "focus" else None, sw=2, sa="outside")) for s in ("default", "selected", "focus")],
                 [("Name", "text", "Alice Martin", "Name"), ("Username", "text", "alice#K7Q2-M9XD-3F6T-HW48", "Username")], 40, y, 460)
     y += 130
-    d.component("Menu row", [(f"Kind={k}", F("", IC("shield", 18, c), F("Words", T("Verify Alice", "body", c if k == "danger" else "text/1", name="Title", w="fill"),
-                                                                       T("Compare a number, once", "time", "text/3", name="Sub", w="fill"), d="v", w="fill"),
+    d.component("Menu row", [(f"Kind={k}", F("", IC("shield", 18, c), F("Words", T(CONTACT["shell-trust-compare-row-verify"][0], "body", c if k == "danger" else "text/1", name="Title", w="fill"),
+                                                                       T(CONTACT["shell-trust-compare-row-verify-line"][0], "time", "text/3", name="Sub", w="fill"), d="v", w="fill"),
                                              IC("chev", 16, "text/3", layer="Chevron"), w=304, pad=(11, 14), gap=12, cross="center",
                                              stroke="border/focus" if k == "focus" else None, sw=2, sa="inside"))
                              for k, c in (("default", "text/2"), ("danger", "danger"), ("focus", "text/2"))],
-                [("Title", "text", "Verify Alice", "Title"), ("Sub", "text", "Compare a number, once", "Sub"), ("Show sub", "boolean", True, "Sub"),
+                [("Title", "text", CONTACT["shell-trust-compare-row-verify"][0], "Title"), ("Sub", "text", CONTACT["shell-trust-compare-row-verify-line"][0], "Sub"), ("Show sub", "boolean", True, "Sub"),
                  ("Chevron", "boolean", True, "Chevron"), ("Glyph", "instanceSwap", None, "Icon")], 40, y, 340)
     d.component("Settings item", [(f"State={s}", F("", T("My networks", "body/strong" if s == "on" else "body", "text/1" if s == "on" else "text/2", name="Label", w="fill"),
                                                    w=256, pad=(9, 12), r="radius/sm", fill="bg/active" if s == "on" else None,
@@ -261,18 +262,20 @@ def more(d, y):
                 [("Label", "text", "My networks", "Label")], 760, y, 290)
     y += 130
     d.component("Hold bar", [(None, F("", IC("alert", 22, "danger"),
-                                      F("Words", T("Alice’s key may have been stolen or broken", "body/strong", name="Title", w="fill"),
-                                        T("Sending is paused. Talk to her outside Pigeon Swarm before you trust this chat.", "support", "text/2", name="Text", w="fill"), d="v", w="fill"),
+                                      F("Words", T(PAUSED["shell-trust-keys-changed-title"][0], "body/strong", name="Title", w="fill"),
+                                        T(PAUSED["shell-trust-hold-bar-text"][0], "support", "text/2", name="Text", w="fill"), d="v", w="fill"),
                                       X("Button small", {"Kind": "primary", "Label": "Compare number", "Icon": False}, name="Action"),
                                       w=700, pad=(14, 16), gap=14, cross="center", r="radius/md", fill="danger/bg", stroke="danger/edge"))],
-                [("Title", "text", "Alice’s key may have been stolen or broken", "Title"), ("Text", "text", "Sending is paused. Talk to her outside Pigeon Swarm.", "Text")], 40, y,
+                [("Title", "text", PAUSED["shell-trust-keys-changed-title"][0], "Title"), ("Text", "text", PAUSED["shell-trust-hold-bar-text"][0], "Text")], 40, y,
                 note="Shown for a verified contact whose key changed: sending stops. An unverified contact gets a warning and can still be written to. One button says what to do.")
     y += 140
     d.component("Nudge", [(None, F("", IC("shield", 16, "orange"), T("You have not checked that this is really Alice.", "support", "text/2", name="Text"),
                                    X("Button small", {"Label": "Verify", "Icon": False}, name="Action"), h=50, pad=(0, 8, 0, 14), gap=12, cross="center", r="radius/pill", fill="orange/bg"))],
                 [("Text", "text", "You have not checked that this is really Alice.", "Text")], 40, y)
-    d.component("Seed group", [(None, F("", T("1", "time", "text/3", name="Number"), T("lmsc", "code", name="Group"), d="v", w=112, pad=(8, 12), r="radius/sm", fill="bg/field", stroke="border/soft"))],
-                [("Number", "text", "1", "Number"), ("Group", "text", "lmsc", "Group")], 640, y)
+    d.component("Seed group", [(None, F("", T("1", "time", "text/3", name="Number"), F("Characters", T("lmsc", "code", name="Group"),
+                                                                                        F("Check box", T("u", "code", name="Check"), w=20, h=26, r=4, stroke="border/field", main="center", cross="center"),
+                                                                                        gap=5, cross="center"), d="v", w=112, gap=2, pad=(8, 12), r="radius/sm", fill="bg/field", stroke="border/soft"))],
+                [("Number", "text", "1", "Number"), ("Group", "text", "lmsc", "Group"), ("Check", "text", "u", "Check")], 640, y)
     d.component("Status line", [(None, F("", IC("clock", 13, "text/3"), T("Sent as a request.", "label", "text/3", name="Text"), gap=6, cross="center"))],
                 [("Text", "text", "Sent as a request.", "Text"), ("Glyph", "instanceSwap", None, "Icon")], 820, y)
     y += 140

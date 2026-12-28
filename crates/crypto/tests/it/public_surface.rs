@@ -108,7 +108,7 @@ use pigeon_crypto::mailbox_key::{
 };
 use pigeon_crypto::mailbox_proof::MailboxProofError;
 use pigeon_crypto::mailbox_registration::{
-    MailboxRegistration, REGISTRATION_CONTENT_LEN, REGISTRATION_SIGNED_LEN, RegistrationOutcome,
+    MailboxRegistration, REGISTRATION_CONTENT_LEN, REGISTRATION_FIELDS_LEN, RegistrationOutcome,
     VerifiedMailboxRegistration, VersionFloor,
 };
 use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
@@ -159,7 +159,8 @@ use pigeon_directory_charter::DirectoryCharter;
 use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_id::MailboxId;
-use pigeon_proto::mailbox_v1::{IntroQueueKey, LinkingBundleBytes};
+use pigeon_proto::mailbox_v1::{IntroQueueKey, LinkingBundleBytes, MAILBOX_KEYS_DOMAIN};
+use pigeon_proto::signing_domain::{self, DeviceAuth, Identity, SigningDomain};
 use pigeon_store_charter::StoreCharter;
 use zeroize::Zeroizing;
 
@@ -239,13 +240,20 @@ fn every_public_function_has_the_documented_signature() {
     let _: fn() -> Result<DeviceAuthPublicKey, CryptoError> = DeviceAuthPublicKey::stand_in;
     let _: fn(&DeviceAuthKey) -> Result<DeviceAuthPublicKey, CryptoError> =
         DeviceAuthKey::public_key;
-    let _: fn(&DeviceAuthKey, &[u8]) -> Result<DeviceAuthSignature, CryptoError> =
-        DeviceAuthKey::sign_for_tests;
+    let _: fn(
+        &DeviceAuthKey,
+        SigningDomain<DeviceAuth>,
+        &[u8],
+    ) -> Result<DeviceAuthSignature, CryptoError> = DeviceAuthKey::sign_for_tests;
     let _: fn(&[u8]) -> Result<DeviceAuthPublicKey, IdentityKeyError> =
         DeviceAuthPublicKey::from_serialized;
     let _: fn(&DeviceAuthPublicKey) -> [u8; 33] = DeviceAuthPublicKey::serialize;
-    let _: fn(&DeviceAuthPublicKey, &[u8], &DeviceAuthSignature) -> Result<(), CryptoError> =
-        DeviceAuthPublicKey::verify;
+    let _: fn(
+        &DeviceAuthPublicKey,
+        SigningDomain<DeviceAuth>,
+        &[u8],
+        &DeviceAuthSignature,
+    ) -> Result<(), CryptoError> = DeviceAuthPublicKey::verify;
     let _: fn(&[u8]) -> Result<DeviceAuthSignature, CryptoError> = DeviceAuthSignature::from_bytes;
     let _: for<'a> fn(&'a DeviceAuthSignature) -> &'a [u8; SIGNATURE_LEN] =
         DeviceAuthSignature::as_bytes;
@@ -609,6 +617,7 @@ fn every_local_protection_function_has_the_documented_signature() {
         &WrappedRootKey,
         &Password,
         RamPolicy,
+        &dyn Fn(),
         &UnlockEnvironment<'a>,
         &KeyProtectionCharter,
     ) -> Result<Unlocked, LocalProtectionError> = unlock_password_only;
@@ -648,6 +657,8 @@ fn every_local_protection_function_has_the_documented_signature() {
     let _: fn(&RootKey, &dyn Clock) -> Result<DeviceAuthKey, CryptoError> =
         DeviceAuthKey::generate_hedged;
     let _: fn() = pigeon_crypto::random::check_generator;
+    // self_test.rs (ADR 0001 section 2.15): no argument, no option.
+    let _: fn() -> Result<(), pigeon_platform::SelfTestFailed> = pigeon_crypto::self_test::run;
     // local_protection/database_key.rs (spec 3.3)
     let _: fn(&RootKey) -> Result<(DatabaseKey, WrappedDatabaseKey), LocalProtectionError> =
         create_database_key;
@@ -742,6 +753,18 @@ fn the_message_id_draw_has_the_documented_signature() {
     assert_eq!(pigeon_crypto::random::message_id::MESSAGE_ID_LEN, 16);
 }
 
+/// ADR 0013 row 46: the id of a history row is 16 bytes drawn per call from the
+/// operating system, with no argument.
+#[test]
+fn the_history_row_id_draw_has_the_documented_signature() {
+    let _: fn() -> [u8; pigeon_crypto::random::history_row_id::HISTORY_ROW_ID_LEN] =
+        pigeon_crypto::random::history_row_id::history_row_id_bytes;
+    assert_eq!(
+        pigeon_crypto::random::history_row_id::HISTORY_ROW_ID_LEN,
+        16
+    );
+}
+
 /// ADR 0013 rows 32 to 34 and 36: the bounded uniform draw takes a closed use, a
 /// non-zero bound, the root key and the clock port, and no generator.
 #[test]
@@ -772,14 +795,14 @@ fn every_hybrid_signature_function_has_the_documented_signature() {
     let _: fn(
         &IdentityPrivateKey,
         &IdentityPqKey,
-        &[u8],
+        SigningDomain<Identity>,
         &[u8],
     ) -> Result<DualSignature, CryptoError> = dual_sign;
     let _: fn(
         &IdentityPublicKey,
         &IdentityPqPublicKey,
         Option<&IdentityPqPublicKey>,
-        &[u8],
+        SigningDomain<Identity>,
         &[u8],
         &DualSignature,
     ) -> Result<(), CryptoError> = dual_verify;
@@ -1091,6 +1114,16 @@ fn every_mailbox_function_has_the_documented_signature() {
     // results.
     let _: fn(&RootKey, &dyn Clock) -> Result<MailboxKey, CryptoError> = MailboxKey::generate;
     let _: fn() -> Result<MailboxKey, CryptoError> = MailboxKey::generate_for_tests;
+    let _: fn(
+        &MailboxKey,
+        SigningDomain<signing_domain::MailboxKey>,
+        &[u8],
+    ) -> Result<MailboxSignature, CryptoError> = MailboxKey::sign_for_tests;
+    let _: fn(
+        &MailboxWriteKey,
+        SigningDomain<signing_domain::MailboxWriteKey>,
+        &[u8],
+    ) -> Result<MailboxSignature, CryptoError> = MailboxWriteKey::sign_for_tests;
     let _: fn() -> Result<MailboxPublicKey, CryptoError> = MailboxPublicKey::stand_in;
     let _: fn(&MailboxKey) -> Result<MailboxPublicKey, CryptoError> = MailboxKey::public_key;
     let _: fn(&[u8]) -> Result<MailboxPublicKey, IdentityKeyError> =
@@ -1146,12 +1179,15 @@ fn every_mailbox_function_has_the_documented_signature() {
         MailboxRegistration::write_public_key;
     let _: for<'a> fn(&'a MailboxRegistration) -> &'a MailboxSignature =
         MailboxRegistration::signature;
-    let _: fn(&MailboxRegistration) -> [u8; REGISTRATION_SIGNED_LEN] =
-        MailboxRegistration::signed_bytes;
+    let _: fn(&MailboxRegistration) -> [u8; REGISTRATION_FIELDS_LEN] =
+        MailboxRegistration::signed_fields;
     let _: fn(&MailboxRegistration) -> [u8; REGISTRATION_CONTENT_LEN] =
         MailboxRegistration::content_bytes;
     assert_eq!(MAILBOX_SIGNATURE_LEN, 64);
-    assert_eq!(REGISTRATION_SIGNED_LEN, 96);
+    assert_eq!(
+        MAILBOX_KEYS_DOMAIN.as_bytes().len() + REGISTRATION_FIELDS_LEN,
+        96
+    );
     assert_eq!(REGISTRATION_CONTENT_LEN, 138);
 }
 
@@ -1421,6 +1457,7 @@ fn every_factor_function_has_the_documented_signature() {
         Option<&Password>,
         FactorAccess<'a>,
         RamPolicy,
+        &dyn Fn(),
         &UnlockEnvironment<'b>,
         &KeyProtectionCharter,
     ) -> Result<Unlocked, LocalProtectionError> = unlock_with_factor;
@@ -1476,13 +1513,15 @@ fn every_factor_function_has_the_documented_signature() {
 /// The functions of `node_keys` that draw, build, seal or open a node key:
 /// each takes the node charter as its first argument (ADR 0031 sections 5.1
 /// and 5.2, ADR 0013 rows 11, 39, 40 and 44).
-const NODE_KEY_CHARTER_FUNCTIONS: [&str; 7] = [
+const NODE_KEY_CHARTER_FUNCTIONS: [&str; 9] = [
     "fn node_keys::draw_operator_key(",
     "fn node_keys::OperatorKey::from_file_block(",
     "fn node_keys::seal_new_node_secret(",
     "fn node_keys::seal_new_identity_seed(",
     "fn node_keys::open_node_secret(",
     "fn node_keys::open_identity_seed(",
+    "fn node_keys::open_network_key(",
+    "test-support fn node_keys::seal_network_key_for_tests(",
     "fn node_keys::NodeHedgeKey::derive(",
 ];
 

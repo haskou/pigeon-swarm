@@ -349,6 +349,20 @@ async fn a_mailbox_stream_is_refused_on_a_connection_that_carried_a_named_reques
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_mailbox_stream_is_refused_on_a_connection_that_asked_the_directory() {
+    let served = serve_notify(&[]).await;
+    let (mut client, node) = connected(&served).await;
+    // Class N: every directory request but `OpenNetwork` is about an account.
+    let fetch = DirectoryRequest::FetchRecord {
+        kind: RecordKind::Profile,
+        account_id: [1; 32],
+    };
+    client.directory_request(node, fetch).await.unwrap();
+    let mut stream = client.open_unsubscribed(node, NotifyKind::Mailbox).await;
+    assert_eq!(stream.read(&mut client, SOON).await, Read::End);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_intro_stream_is_refused_on_a_connection_that_carried_an_own_request() {
     let served = serve_notify(&[]).await;
     let (mut client, node) = connected(&served).await;

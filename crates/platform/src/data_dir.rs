@@ -11,23 +11,30 @@
 //! group or other bit); its entries, one level (owned by root or the node's
 //! user, a file has no second name). A missing directory is created `0700`,
 //! never below a missing or unsafe parent; an existing one is never changed
-//! with `chmod`. Linux only: other targets get [`DataDirError::Unsupported`].
+//! with `chmod`. One unix body for Linux and macOS (module `unix`); on macOS
+//! the directory, each ancestor and each entry is also refused when its
+//! extended ACL grants access or cannot be read (module `owner_only`); other
+//! targets get [`DataDirError::Unsupported`].
 //! [`prepare_locked`] and [`check_locked`] add the exclusive lock of the data
 //! directory between the directory and its entries (module `locked`).
+//! [`prepare_held`] is [`prepare`] for the folder of a profile, under the lock
+//! of the program that runs on it (module `profile_folder`).
 //! The threat class: ADR 0004 section 13.6, `data_dir.rs`.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
-#[cfg(target_os = "linux")]
-pub(crate) mod linux;
+use crate::AclRefusal;
+
 mod locked;
+mod profile_folder;
 #[cfg(test)]
 mod tests;
+#[cfg(unix)]
+pub(crate) mod unix;
 
 pub use locked::{DataDirLock, check_locked, prepare_locked};
-
-#[cfg(any(test, feature = "test-support"))]
-use std::io;
+pub use profile_folder::{HeldFolderError, prepare_held};
 
 /// A data directory that passed the checks of the module documentation.
 ///
@@ -144,6 +151,18 @@ pub enum DataDirError {
         /// The permission bits of the directory.
         mode: u32,
     },
+    /// On macOS: the extended ACL of the directory, an ancestor or an entry
+    /// has an allow entry, which macOS checks before the mode bits, or cannot
+    /// be read.
+    #[error("data directory {}: {}", .path.display(), .reason.refusal_of(.object.display()))]
+    ExtendedAcl {
+        /// The configured path.
+        path: PathBuf,
+        /// The directory, ancestor or entry whose ACL was refused.
+        object: PathBuf,
+        /// Why it was refused.
+        reason: AclRefusal,
+    },
     /// An entry of the directory belongs to a user other than root and the node.
     #[error(
         "data directory {} holds {entry}, owned by uid {owner}, neither root nor the node's user (uid {user}); another user may have planted it: remove it, or recreate the data directory",
@@ -159,9 +178,10 @@ pub enum DataDirError {
         /// The user the node runs as.
         user: u32,
     },
-    /// A file of the directory has more than one name.
+    /// A file of the directory has more than one name. Who made the second one
+    /// is not known, and removing the wrong one can lose the file.
     #[error(
-        "data directory {} holds {entry}, which has {links} hard links: another user may keep a second name for it; recreate the data directory",
+        "data directory {} holds {entry}, which has {links} hard links: this program, a copy or backup program, or a person who could reach the directory may have made the second name; find the other name before you remove one",
         .path.display()
     )]
     HardLinked {
@@ -187,8 +207,8 @@ pub enum DataDirError {
         /// Why the lock could not be taken.
         source: std::io::Error,
     },
-    /// A temporary file of a node key file could not be removed.
-    #[error("data directory {}: cannot remove the leftover temporary file {entry} of a node key file; remove it by hand", .path.display())]
+    /// A temporary file of a key file could not be removed.
+    #[error("data directory {}: cannot remove the leftover temporary file {entry} of a key file; remove it by hand", .path.display())]
     Sweep {
         /// The configured path.
         path: PathBuf,
@@ -197,9 +217,10 @@ pub enum DataDirError {
         /// Why the removal failed.
         source: std::io::Error,
     },
-    /// This target has no permission check, so the node does not start on it.
+    /// This target has no permission check, or the call is one of the node,
+    /// which runs only on Linux.
     #[error(
-        "data directory {}: the permission check runs only on Linux, and the node runs only on Linux (spec section 4.1)",
+        "data directory {}: not supported on this platform; the node runs only on Linux (spec section 4.1)",
         .path.display()
     )]
     Unsupported {
@@ -216,13 +237,13 @@ pub enum DataDirError {
 /// [`DataDirError`]: the path names nothing, the parent is missing or unsafe,
 /// the directory is a link, not a directory, not the node user's, open to the
 /// group or others, or holds an entry of a foreign user or a file with a
-/// second name; on every target but Linux, [`DataDirError::Unsupported`].
+/// second name; off unix, [`DataDirError::Unsupported`].
 pub fn prepare(path: &Path) -> Result<DataDir, DataDirError> {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
-        linux::prepare_as(path, true, crate::place_check::effective_user())
+        unix::prepare_as(path, true, crate::place_check::effective_user())
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         Err(DataDirError::Unsupported {
             path: path.to_owned(),
@@ -237,16 +258,39 @@ pub fn prepare(path: &Path) -> Result<DataDir, DataDirError> {
 ///
 /// The same as [`prepare`], and [`DataDirError::Missing`].
 pub fn check(path: &Path) -> Result<DataDir, DataDirError> {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
-        linux::prepare_as(path, false, crate::place_check::effective_user())
+        unix::prepare_as(path, false, crate::place_check::effective_user())
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         Err(DataDirError::Unsupported {
             path: path.to_owned(),
         })
     }
+}
+
+/// Gives the complete new folder `staging` its final name `folder`, on the disk
+/// before this returns: every file in it, the folder, the rename and the entry, in
+/// this order. A power cut leaves the whole folder under its name or no such name.
+///
+/// # Errors
+///
+/// The first step that fails. The folder may then be under either name, and it is
+/// not proven to be on the disk; [`io::ErrorKind::Unsupported`] off unix.
+pub fn name_complete_folder(staging: &Path, folder: &Path) -> io::Result<()> {
+    pigeon_fsio::barrier::name_folder(staging, folder)
+}
+
+/// Puts the entry of the new folder `folder` on the disk, so a power cut cannot take
+/// the folder away with what is made in it after this returns.
+///
+/// # Errors
+///
+/// The directory that holds `folder` cannot be synced;
+/// [`io::ErrorKind::Unsupported`] off unix.
+pub fn keep_new_folder(folder: &Path) -> io::Result<()> {
+    pigeon_fsio::barrier::keep_folder(folder)
 }
 
 /// Sets the permission bits of `path` (unix), for the tests that need a loose

@@ -63,7 +63,7 @@ fn adding_a_correspondent_removes_the_request_head_by_each_door_and_keeps_the_li
     type Add = fn(&Database, &Stranger);
     let doors: [(&str, Add); 3] = [
         ("add", |database, stranger| {
-            correspondents::add(database, &stranger.account).unwrap();
+            correspondents::add_for_a_test(database, &stranger.account).unwrap();
         }),
         ("add_in", |database, stranger| {
             database
@@ -101,6 +101,6 @@ fn adding_a_correspondent_removes_the_request_head_by_each_door_and_keeps_the_li
 fn adding_a_correspondent_that_has_no_request_head_still_succeeds() {
     let profile = Profile::new();
     let stranger = Stranger::new(1);
-    correspondents::add(&profile.database, &stranger.account).unwrap();
+    correspondents::add_for_a_test(&profile.database, &stranger.account).unwrap();
     assert!(correspondents::contains(&profile.database, &stranger.account).unwrap());
 }

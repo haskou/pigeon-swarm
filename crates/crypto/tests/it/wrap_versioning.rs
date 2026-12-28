@@ -56,6 +56,7 @@ fn the_frozen_v1_password_only_wrap_unlocks_with_its_password() {
         &wrapped,
         &password,
         RamPolicy::Checked,
+        &|| {},
         &environment,
         &KeyProtectionCharter::mint(),
     )

@@ -33,6 +33,25 @@ pub(super) enum Call<T: Wire> {
 }
 
 impl<T: Wire> Call<T> {
+    /// Puts `request` in `requests` now and gives the call that waits for `answer`: the one place
+    /// that says what a queue that takes nothing more answers. Nothing is queued then.
+    pub(super) fn queue<R>(
+        requests: &mpsc::Sender<R>,
+        request: R,
+        answer: Answer<T>,
+        back: Option<Back<T>>,
+    ) -> Self {
+        match requests.try_send(request) {
+            Ok(()) => Self::Queued(answer, back),
+            Err(mpsc::error::TrySendError::Full(_dropped)) => {
+                Self::Refused(Some(HandleError::Busy))
+            }
+            Err(mpsc::error::TrySendError::Closed(_dropped)) => {
+                Self::Refused(Some(HandleError::Closed))
+            }
+        }
+    }
+
     /// The answer that was sent but not read, taking the way to the caller's end shut. `None` when
     /// the answer was read, or never sent.
     fn take_unread(&mut self) -> Option<T> {

@@ -35,7 +35,6 @@ fn every_port_error() -> Vec<PortError> {
         PortError::CodeUnknownOrExpired,
         PortError::BundleFromTheFuture,
         PortError::BundleTooOld,
-        PortError::AnotherDeviceAnswered,
         PortError::NotConfirmed,
         PortError::NewDeviceOutOfOrder,
         PortError::NewDeviceKeys,

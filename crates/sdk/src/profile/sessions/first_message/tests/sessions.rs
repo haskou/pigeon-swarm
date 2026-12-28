@@ -12,13 +12,14 @@ use crate::identifiers::DeviceId as SdkDeviceId;
 use crate::identifiers::NetworkId as SdkNetworkId;
 use crate::profile::environment::ProfileEnvironment;
 use crate::size_class::SizeClass as SdkSizeClass;
+use pigeon_core::outbox::inbox_read::OwnMailboxes;
 use pigeon_core::registration::FirstRecords;
 use pigeon_crypto::prekeys::RETIRED_STATIC_PREKEY_GRACE;
-use pigeon_crypto::session::record::SessionRecordAddress;
+use pigeon_crypto::session::{Session, peer::SessionPeer, record::SessionRecordAddress};
 use pigeon_proto::directory::{DirectoryRequest, RecordKind};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::private_prekeys::HeldPrekeys;
-use pigeon_store::sessions::{plant_row_for_a_test, row_name};
+use pigeon_store::sessions::{SessionTable, plant_row_for_a_test, row_name};
 
 use super::*;
 use crate::linking::InboxOutcome;
@@ -28,19 +29,26 @@ use crate::{
     error::{PeerBundleCause, SdkError},
     profile::Received,
     scripted::MemoryDirectory,
-    test_signing,
+    test_support::signing,
 };
 use pigeon_crypto::error::DirectoryError;
 
+mod accept_gate;
+mod accepted_not_sent;
 mod base_key_lists;
 mod confirmation;
 mod contact_deletion;
+mod contact_local_name;
 mod contact_readd;
+mod deleted_while_asking;
 mod delivery_ack;
 mod first_send_after_open;
 mod grants;
+mod heard_from;
 mod history;
 mod identity_change;
+mod lazy_sweep;
+mod left;
 mod message_requests;
 mod outbox;
 mod outbox_paths;
@@ -55,10 +63,18 @@ mod own_races;
 mod own_rows;
 mod own_send;
 mod own_support;
+mod owner_stack;
 mod pending;
+mod pending_accepted;
+mod pending_no_receiver;
 mod pending_order;
 mod pending_scene;
+mod refused_grant;
+mod refused_ticket;
 mod request_ack;
+mod request_delete;
+mod request_texts;
+mod request_without_text;
 mod reseal;
 mod retention;
 mod revoked_receive;
@@ -66,17 +82,32 @@ mod revoked_rows;
 mod revoked_sends;
 mod revoked_support;
 mod revoked_sweep;
+mod revoked_sweep_rows;
 mod rolled_back_profile;
+mod row_ids;
 mod seen_messages;
 mod send_conflict;
+mod send_report;
 mod sender;
 mod sender_time;
+mod stored_ack;
+mod synthesized_target;
+mod unsent_sends;
+mod waiting_copy;
 mod watermark;
 
 /// The provenance byte of a session started here from a bundle, or confirmed.
 const SEND_READY: u8 = 0x02;
 /// The provenance byte of a session `bind` made and nothing confirmed.
 const BOUND_NOT_CONFIRMED: u8 = 0x01;
+
+/// Every row of the database of `party`, name and value: compared whole to prove that a refusal
+/// stored nothing.
+fn every_row_of(party: &Party) -> Vec<(String, Vec<u8>)> {
+    // The own mailbox that a reader has: made before the rows are read, not by the read after it.
+    party.profile.use_for_tests(b"public");
+    party.profile.rows_for_a_test()
+}
 
 /// A real profile with its published records, and the directory that serves
 /// what a node would about it.
@@ -129,7 +160,7 @@ async fn party_in(
     let account = profile.account(&seed).unwrap();
     let key = profile.device_key_for_test();
     let mut served = DirectoryClient::new(MemoryDirectory::default());
-    let mut records: FirstRecords = crate::test_signing::first_records(
+    let mut records: FirstRecords = crate::test_support::signing::first_records(
         &account,
         key,
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -207,6 +238,20 @@ impl Party {
             .unwrap()
     }
 
+    /// Stores the records that `peer` published when this party holds none of its account. A send
+    /// of the product stores the contact before it seals, and a seal without one is refused. The own
+    /// account is never a contact, and a contact that cannot be read is left as it is.
+    fn holds_the_contact(&self, peer: &Self) {
+        let account_id = peer.account_id();
+        if account_id != self.account_id() {
+            self.profile.hold_contact_for_a_test(
+                &account_id,
+                &peer.identity_doc,
+                &peer.device_list,
+            );
+        }
+    }
+
     /// Opens the profile file again, the way the next run does: nothing but the
     /// database file survives.
     fn restart(&mut self) {
@@ -272,6 +317,7 @@ async fn send_at(
     plaintext: &[u8],
     at: Arc<dyn Clock>,
 ) -> Result<Vec<u8>, SdkError> {
+    from.holds_the_contact(to);
     let (peer, device_id) = (to.account_id(), to.account.device_id());
     let handle = from.profile.device_account().unwrap();
     from.profile
@@ -282,7 +328,7 @@ async fn send_at(
             SdkDeviceId::from_crypto(device_id),
             plaintext,
             crate::test_network::SENT_MS,
-            &SdkNetworkId::from_proto(public()),
+            &from.profile.use_for_tests(b"public"),
             SdkSizeClass::MailboxPut,
             at,
             None,
@@ -295,9 +341,13 @@ fn public() -> NetworkId {
     network(b"public")
 }
 
-/// `party` opens `blob` with a fresh inbox: nothing is held in memory.
-fn open(party: &Party, blob: &[u8]) -> Result<Received, ReceiveError> {
-    party.profile.inbox(clock()).open(&party.account, blob)
+/// `party` opens `blob` of the network `public` with a fresh inbox: nothing is held in memory.
+fn open(party: &Party, blob: &[u8]) -> Result<Read, ReceiveError> {
+    party
+        .profile
+        .inbox(clock())
+        .reading(&party.profile.use_for_tests(b"public"))
+        .read(&party.account, blob)
 }
 
 fn bundle_fetches(directory: &DirectoryClient<MemoryDirectory>) -> usize {
@@ -427,12 +477,12 @@ async fn an_established_message_opens_on_the_cached_inbox_without_reading_the_he
     assert!(starts_session(&warming));
     let mut inbox = bob.profile.inbox(clock());
     assert_eq!(
-        inbox.open(&bob.account, &warming).unwrap().as_slice(),
+        inbox.read(&bob.account, &warming).unwrap().as_slice(),
         b"builds the inbox"
     );
     bob.profile.database.delete("prekeys.private.v1").unwrap();
 
-    let opened = inbox.open(&bob.account, &established);
+    let opened = inbox.read(&bob.account, &established);
 
     assert_eq!(opened.unwrap().as_slice(), b"second");
 }
@@ -545,7 +595,7 @@ async fn a_device_the_held_list_revokes_gets_no_send_on_its_send_ready_record() 
     let key = bob.profile.signer().public_key().unwrap();
     devices.add(bob.account.device_id(), key).unwrap();
     devices.revoke(&key).unwrap();
-    let revoking = test_signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
+    let revoking = signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
     alice
         .profile
         .accept_contact_crypto(&bob.account_id(), &bob.identity_doc, &revoking)
@@ -604,7 +654,7 @@ fn a_first_message_stores_its_session_with_the_contact_and_the_spent_prekey() {
 
     bob.profile
         .inbox(clock())
-        .open(&bob.device.account, &first)
+        .read(&bob.device.account, &first)
         .unwrap();
 
     let restarted = bob.restarted();
@@ -636,7 +686,7 @@ fn a_first_message_that_loses_the_prekey_swap_stores_no_session_and_no_contact()
     // round of the transaction loses it.
     let _hook = set_before_swap(move || other_handle_removes_the_last_id(&other));
 
-    let refused = inbox.open(&bob.device.account, &first);
+    let refused = inbox.read(&bob.device.account, &first);
 
     assert!(
         matches!(refused, Err(ReceiveError::Contended)),
@@ -672,7 +722,7 @@ fn a_session_written_by_another_handle_after_the_open_is_not_overwritten() {
     let third = alice.seal(&mut conversation, b"third");
     bob.profile
         .inbox(clock())
-        .open(&bob.device.account, &first)
+        .read(&bob.device.account, &first)
         .unwrap();
     let other = bob.restarted();
     let (account, third_for_other) = (other.account(&bob.seed).unwrap(), third.clone());
@@ -684,7 +734,7 @@ fn a_session_written_by_another_handle_after_the_open_is_not_overwritten() {
             // record and the commit of the second one.
             other
                 .inbox(clock())
-                .open(&account, &third_for_other)
+                .read(&account, &third_for_other)
                 .unwrap();
         }
     });
@@ -692,15 +742,15 @@ fn a_session_written_by_another_handle_after_the_open_is_not_overwritten() {
     let opened = bob
         .profile
         .inbox(clock())
-        .open(&bob.device.account, &second)
+        .read(&bob.device.account, &second)
         .unwrap();
 
     assert_eq!(opened.as_slice(), b"second");
     let mut later = bob.profile.inbox(clock());
     // Both are consumed in the stored record: neither opens again. A commit that
     // had overwritten the other handle's step would let the third open twice.
-    assert!(later.open(&bob.device.account, &third).is_err());
-    assert!(later.open(&bob.device.account, &second).is_err());
+    assert!(later.read(&bob.device.account, &third).is_err());
+    assert!(later.read(&bob.device.account, &second).is_err());
 }
 
 /// `party` opens `blob` through the public reader of its mailbox, the linking
@@ -805,4 +855,20 @@ pub(super) fn wipe_the_held_pair(receiver: &Receiver) -> usize {
 /// place the tests of the sessions write a row, whatever its name.
 pub(super) fn plant_row_in(profile: &Profile, name: &str, value: &[u8]) {
     plant_row_for_a_test(&profile.database, name, value).unwrap();
+}
+
+/// The conversation of `from` on the session it holds with the device of the contact `to`.
+fn conversation_with(from: &Party, to: &Party) -> OutboundConversation {
+    let session = Session::import_stored(
+        &SessionTable::new(&from.profile.database),
+        &from.account.identity().unwrap(),
+        from.account.keys().unwrap(),
+        from.account.device_id(),
+        from.account.registration_id(),
+        &SessionPeer::new(to.account.keys().unwrap(), &to.remote()).unwrap(),
+        clock(),
+    )
+    .unwrap()
+    .expect("a session row");
+    OutboundConversation::resume(&from.account, session).unwrap()
 }

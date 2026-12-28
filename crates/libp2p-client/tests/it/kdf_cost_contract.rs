@@ -42,7 +42,7 @@ use pigeon_crypto::{
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
-    NetworkId, Profile, ProfileError, RecoveryError, UnlockBudget,
+    NetworkId, PasswordChanged, Profile, ProfileError, RecoveryError, UnlockBudget,
     directory::DirectoryClient,
     new_device_draft::ProfileEnvironment,
     port::DirectoryConnector,
@@ -50,6 +50,7 @@ use pigeon_sdk::{
     recovery::{GateResult, RecoveryCandidate, begin_recovery, begin_recovery_in},
 };
 use pigeon_store::error::{KeyFileError, PrekeyError, StoreError};
+use pigeon_test_support::login_keychain;
 
 use crate::support::{self, node_process::NodeProcess};
 
@@ -99,13 +100,15 @@ const TEST_TUPLE: StoredTuple = StoredTuple {
     lanes: 4,
 };
 
-/// An environment that never raises, at the cost that `with_ports` gives, which
-/// is the production one in this build: `test_cost` lowers it.
+/// An environment that never raises and has no key store, at the cost that
+/// `with_ports` gives, which is the production one in this build: `test_cost`
+/// lowers it.
 fn quiet_environment() -> ProfileEnvironment {
     ProfileEnvironment::with_ports(
         Box::new(UnknownMemory),
         Box::new(ManualMonotonicClock::stopped()),
     )
+    .without_key_store()
 }
 
 fn key_file_of(database: &Path) -> PathBuf {
@@ -158,8 +161,11 @@ fn contract(environment: fn() -> ProfileEnvironment) {
     let wrong = Profile::open_existing_in(&database, WRONG_PASSWORD, &environment());
     assert!(is_wrong_password(&wrong), "a wrong password is refused");
 
-    let mut changing = Profile::open_existing_in(&database, PASSWORD, &environment()).unwrap();
-    changing.change_password(PASSWORD, NEW_PASSWORD).unwrap();
+    let changing = Profile::open_existing_in(&database, PASSWORD, &environment()).unwrap();
+    assert_eq!(
+        changing.change_password(PASSWORD, NEW_PASSWORD).unwrap(),
+        PasswordChanged::Changed
+    );
     assert_eq!(changing.protection().level(), ProtectionLevel::PasswordOnly);
     drop(changing);
     let old = Profile::open_existing_in(&database, PASSWORD, &environment());
@@ -243,8 +249,7 @@ fn is_malformed_key_file<T>(result: &Result<T, ProfileError>) -> bool {
     )
 }
 
-/// The network the node of the recovery canaries serves, and its hexadecimal
-/// for the node's `--served-network` flag.
+/// The network the node of the recovery canaries serves.
 const NETWORK: &[u8] = b"public";
 /// One-time prekeys a recovery of these tests publishes.
 const RECOVERY_PREKEYS: usize = 1;
@@ -281,7 +286,7 @@ fn node_with_account_a(runtime: &tokio::runtime::Runtime) -> (NodeProcess, Strin
         let sender = support::TestSender::new();
         let mut directory = DirectoryClient::new(
             crate::support::connector()
-                .connect_directory(&address)
+                .connect_directory(pigeon_sdk::port::NetworkEntry::public(), &address)
                 .await
                 .unwrap(),
         );
@@ -371,6 +376,10 @@ mod production {
     /// them reaches the test cost, whatever a test build compiles in.
     #[test]
     fn the_default_entries_write_the_floor_header() {
+        if login_keychain::is_the_key_store_of(std::env::consts::OS) {
+            eprintln!("{}", login_keychain::NOT_RUN);
+            return;
+        }
         for (entry, create) in creating_default_entries() {
             let directory = tempfile::tempdir().unwrap();
             let database = directory.path().join("profile.db");
@@ -390,6 +399,10 @@ mod production {
     /// entries above, because it starts a node.
     #[test]
     fn the_default_recovery_entry_writes_the_floor_header() {
+        if login_keychain::is_the_key_store_of(std::env::consts::OS) {
+            eprintln!("{}", login_keychain::NOT_RUN);
+            return;
+        }
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (_node, address) = node_with_account_a(&runtime);
         let directory = tempfile::tempdir().unwrap();
@@ -562,7 +575,7 @@ mod test_cost {
     fn a_profile_keeps_the_test_cost_through_a_password_change() {
         let directory = tempfile::tempdir().unwrap();
         let database = directory.path().join("profile.db");
-        let mut profile = Profile::open_or_create_in(
+        let profile = Profile::open_or_create_in(
             &database,
             PASSWORD,
             mothers::provisioning_b(),
@@ -571,7 +584,10 @@ mod test_cost {
         .unwrap();
         assert_eq!(stored_tuple(&database), TEST_TUPLE);
 
-        profile.change_password(PASSWORD, NEW_PASSWORD).unwrap();
+        assert_eq!(
+            profile.change_password(PASSWORD, NEW_PASSWORD).unwrap(),
+            PasswordChanged::Changed
+        );
         drop(profile);
 
         assert_eq!(stored_tuple(&database), TEST_TUPLE);

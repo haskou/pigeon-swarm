@@ -233,7 +233,11 @@ impl ScriptedConnector {
 impl LinkingConnector for ScriptedConnector {
     type Node = ScriptedNode;
 
-    async fn connect_linking(&self, _address: &str) -> Result<ScriptedNode, TransportError> {
+    async fn connect_linking(
+        &self,
+        _network: &crate::NetworkId,
+        _address: &str,
+    ) -> Result<ScriptedNode, TransportError> {
         Ok(ScriptedNode {
             proven_peer: self.proven_peer.clone(),
             served: self.served.clone(),

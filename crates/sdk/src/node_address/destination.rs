@@ -14,20 +14,13 @@ use std::net::IpAddr;
 
 use pigeon_proto::address_class::{in_broadcast_class, in_multicast_class, in_unspecified_class};
 
-/// An address that a name resolved to and that no node can be at.
+/// An address that a name resolved to and that no node can be at. It carries no address: the
+/// answer of a lookup is network input, and the adapter reports the refusal as
+/// [`ConnectFailure::DestinationRefused`](super::ConnectFailure::DestinationRefused).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("the name resolves to an address no node can be at")]
-pub struct DestinationRefused {
-    address: IpAddr,
-}
-
-impl DestinationRefused {
-    /// The refused address.
-    #[must_use]
-    pub const fn address(&self) -> IpAddr {
-        self.address
-    }
-}
+#[non_exhaustive]
+pub struct DestinationRefused;
 
 /// Checks `address`, one of those a name resolved to.
 ///
@@ -40,7 +33,7 @@ pub fn check_destination(address: IpAddr) -> Result<(), DestinationRefused> {
         || in_multicast_class(canonical)
         || in_broadcast_class(canonical)
     {
-        return Err(DestinationRefused { address });
+        return Err(DestinationRefused);
     }
     Ok(())
 }

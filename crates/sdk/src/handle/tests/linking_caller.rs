@@ -4,18 +4,14 @@
 //! or a close arrived.
 
 use super::{
-    fixture::{network, roles, until, within},
+    fixture::{Home, network, no_deletions, no_unsent, roles, until, within},
     link_scene::LinkScene,
     net::Script,
 };
 use crate::{
     handle::{
-        HandleError, LinkConfirmation,
-        command::Reply,
-        delivery::Returned,
-        interrupts::{Interrupts, Recheck},
-        lifecycle::lifecycle,
-        wire::Slot,
+        HandleError, LinkConfirmation, command::Reply, delivery::Returned, interrupts::Interrupts,
+        lifecycle::lifecycle, wire::Slot,
     },
     messenger::MIN_RECEIVE_POLL_INTERVAL,
 };
@@ -137,12 +133,11 @@ fn shutdown_is_requested_by_the_request_and_by_the_last_handle_going() {
 
 #[test]
 fn a_command_is_cut_by_a_request_to_shut_down_or_by_a_departed_caller_and_by_nothing_else() {
+    let home = Home::new();
+    let profile = (home.opener())().unwrap();
     let cut = |shutdown_requested: bool, caller_left: bool| {
         let (shared, shutdown, _end) = lifecycle();
-        let interrupts = Interrupts {
-            recheck: Recheck::stopped(),
-            shutdown,
-        };
+        let interrupts = Interrupts::new(shutdown, no_deletions(&profile), no_unsent(&profile));
         let (reply, answer) = Reply::<()>::channel();
         if shutdown_requested {
             shared.request_shutdown();

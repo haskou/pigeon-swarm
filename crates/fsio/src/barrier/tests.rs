@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The order of the unix barrier: replace, move, exclusive create and removal, each step seen
+//! The order of the unix barrier: replace, move, exclusive create, removal and the
+//! naming of a new folder, each step seen
 //! through the seam `BarrierSteps` and failed one at a time, then the product
 //! steps `SystemBarrier` on the real file system, so a step whose body is
 //! dropped is told apart. A replace removes its own temporary when the file
@@ -21,7 +22,8 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use super::{
-    BarrierSteps, SystemBarrier, link_through, move_through, remove_through, replace_through,
+    BarrierSteps, SystemBarrier, keep_folder, link_through, move_through, name_folder,
+    name_folder_through, remove_through, replace_through,
 };
 use crate::owner_only::create_new;
 
@@ -418,7 +420,94 @@ fn a_removal_whose_barrier_fails_returns_the_error() {
     }
 }
 
+// ---- a new folder ----
+
+fn new_folder() -> PathBuf {
+    PathBuf::from("/data/networks/.new-one")
+}
+
+fn folder() -> PathBuf {
+    PathBuf::from("/data/networks/one")
+}
+
+fn files_of_the_new_folder() -> [PathBuf; 2] {
+    ["directory.db", "directory.db-wal"].map(|file| new_folder().join(file))
+}
+
+#[test]
+fn a_new_folder_gets_its_name_after_its_files_and_itself_are_synced() {
+    let spy = Spy::passing();
+    let [first, second] = files_of_the_new_folder();
+
+    name_folder_through(&spy, &files_of_the_new_folder(), &new_folder(), &folder()).expect("named");
+
+    assert_eq!(
+        *spy.seen.borrow(),
+        vec![
+            (Step::SyncFile, vec![first]),
+            (Step::SyncFile, vec![second]),
+            (Step::SyncFile, vec![new_folder()]),
+            (Step::Rename, vec![new_folder(), folder()]),
+            (Step::SyncDirectory, vec![folder()]),
+        ]
+    );
+}
+
+/// The naming of a folder with a failure at each of its five steps: the first
+/// failure stops it, is its result and removes nothing.
+#[test]
+fn a_new_folder_whose_step_fails_stops_there_and_removes_nothing() {
+    use Step::{Rename, SyncDirectory, SyncFile};
+    let all = [SyncFile, SyncFile, SyncFile, Rename, SyncDirectory];
+    for (failing, passes, seen) in [
+        (SyncFile, 0, 1),
+        (SyncFile, 1, 2),
+        (SyncFile, 2, 3),
+        (Rename, 0, 4),
+        (SyncDirectory, 0, 5),
+    ] {
+        let spy = Spy {
+            passes,
+            ..Spy::failing_at(failing)
+        };
+
+        let error = name_folder_through(&spy, &files_of_the_new_folder(), &new_folder(), &folder())
+            .expect_err("the step failed");
+
+        assert_eq!(error.kind(), FAILURE, "{failing:?} {passes}");
+        assert_eq!(spy.steps(), all[..seen], "{failing:?} {passes}");
+    }
+}
+
 // ---- the product steps on the real file system ----
+
+#[test]
+fn a_new_folder_is_moved_whole_to_its_name_on_the_real_file_system() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let staging = directory.path().join(".new-one");
+    let named = directory.path().join("one");
+    pigeon_test_support::files::create_dir(&staging).expect("a folder");
+    plant(&staging.join("directory.db"), b"rows").expect("planted");
+
+    name_folder(&staging, &named).expect("named");
+
+    assert!(std::fs::symlink_metadata(&staging).is_err(), "moved away");
+    assert_eq!(
+        std::fs::read(named.join("directory.db")).expect("moved"),
+        b"rows"
+    );
+    keep_folder(&named).expect("its entry is on the disk");
+}
+
+/// `/proc` takes no `fsync` on Linux (`EINVAL`), so an entry that is not synced is
+/// told apart from one that is.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_entry_of_a_folder_is_synced_in_the_directory_that_holds_it() {
+    let error = keep_folder(Path::new("/proc/one")).expect_err("no fsync on /proc");
+
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+}
 
 /// A file of `bytes` at `path`, made by the product exclusive create.
 fn plant(path: &Path, bytes: &[u8]) -> io::Result<()> {

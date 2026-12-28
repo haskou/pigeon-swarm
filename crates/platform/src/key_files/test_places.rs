@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Places and files for the tests of the node key files: a private temporary
-//! root with a data directory and a key directory, planted files with a given
-//! mode, a pipe, and the encodings under which a planted key must not appear.
-#![cfg(target_os = "linux")]
+//! Places and files for the tests of the node key files and the settings file:
+//! a private temporary root with a data directory and a key directory, planted
+//! files with a given mode, a pipe, and the encodings under which a planted key
+//! must not appear.
+#![cfg(unix)]
 
 use std::fmt::Write as _;
 use std::fs;
@@ -26,6 +27,13 @@ pub(super) struct Places {
     /// The resolved path of the root.
     pub(super) root: PathBuf,
     pub(super) data_dir: PathBuf,
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(
+            dead_code,
+            reason = "read by the node key tests, which run on Linux only"
+        )
+    )]
     pub(super) keys_dir: PathBuf,
 }
 

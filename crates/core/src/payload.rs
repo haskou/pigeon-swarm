@@ -21,10 +21,12 @@ use pigeon_crypto::{
     session::binding::SessionBinding,
     write_grant::{MAX_WRITE_GRANT_LEN, ReceivedWriteGrant, WriteGrant},
 };
+use pigeon_proto::identity_records::MAX_RECORD_BYTES;
 use pigeon_proto::payload_envelope::{
-    DELIVERY_ACK_BODY_BYTES, ENVELOPE_VERSION, EnvelopeLayout, MAX_WRITE_GRANT_BODY_BYTES,
-    MESSAGE_ID_BODY_BYTES, PayloadEnvelopeError, PayloadKind, SENDER_TIME_BODY_BYTES,
-    TEXT_BODY_VERSION, check_plan, entry_header, read_text_body, text_body_length,
+    DELIVERY_ACK_BODY_BYTES, ENVELOPE_VERSION, EnvelopeLayout, MAX_TEXT_ENVELOPE_BYTES,
+    MAX_WRITE_GRANT_BODY_BYTES, MESSAGE_ID_BODY_BYTES, PayloadEnvelopeError, PayloadKind,
+    SENDER_TIME_BODY_BYTES, TEXT_BODY_VERSION, check_plan, entry_header, read_text_body,
+    text_body_length,
 };
 use zeroize::Zeroizing;
 
@@ -47,6 +49,15 @@ const _: () = assert!(MESSAGE_ID_BODY_BYTES == MESSAGE_ID_LEN);
 const _: () = assert!(DELIVERY_ACK_BODY_BYTES == MESSAGE_ID_LEN);
 // The sender time entry is one big-endian `u64`.
 const _: () = assert!(SENDER_TIME_BODY_BYTES == u64::BITS as usize / 8);
+// The longest text fits the largest first message, with both records at their cap.
+const _: () = assert!(
+    frame::FRAME_OVERHEAD_BYTES + 2 * MAX_RECORD_BYTES + MAX_TEXT_ENVELOPE_BYTES
+        <= padding::MAX_SESSION_START_PAYLOAD_BYTES
+);
+// The longest text fits the 64 KiB bucket as a plain ratchet message.
+const _: () = assert!(
+    padding::RATCHET_HEADER_BYTES + MAX_TEXT_ENVELOPE_BYTES <= padding::PADDED_PLAINTEXT_BYTES[2]
+);
 
 /// The envelope rule of ADR 0021 section 2.6.2 on a located envelope, for
 /// every origin: see [`entry_rule`].

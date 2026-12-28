@@ -13,7 +13,7 @@
 use std::{io::Write, path::Path};
 
 use pigeon_platform::terminal::{Echo, SecretLines};
-use pigeon_sdk::{Profile, profile::ProtectionLevel};
+use pigeon_sdk::{PasswordChanged, Profile, ProfileError, profile::ProtectionLevel};
 use zeroize::Zeroizing;
 
 use super::{
@@ -74,7 +74,7 @@ pub fn unlock_command(
 ) -> Result<&'static str, CommandError> {
     refuse_missing_profile(&args.profile)?;
     let mut input = read_password_only(stdin, args.password_file.is_none())?;
-    let profile = super::unlock_profile(args, &mut input)?;
+    let profile = super::unlock_profile(args, &mut input, super::Needs::ProfileOnly)?;
     let mut notices = notice_reporter(&profile)?;
     notices.report();
     Ok(unlocked_line(profile.protection().level()))
@@ -112,9 +112,10 @@ pub fn refuse_missing_profile(path: &Path) -> Result<(), CommandError> {
 /// [`CommandError::File`], [`CommandError::PasswordFileNotPrivate`] and
 /// [`CommandError::Input`] when a password cannot be read;
 /// [`CommandError::PasswordMismatch`] when the two entries of the new password
-/// differ; [`CommandError::Profile`] for a wrong current password or factor, a
-/// new password that cannot be set, a key store that cannot answer now or lost
-/// the key, or a key file that cannot be written.
+/// differ; [`CommandError::Profile`] when the profile does not open (a wrong current password or
+/// factor, a key store that cannot answer now or lost the key);
+/// [`CommandError::PasswordUnchanged`] when the change is refused or fails and the old password
+/// stays; [`CommandError::PasswordChangeNotConfirmed`] when either password may be the one.
 pub fn change_password_command(
     args: &ChangePasswordArgs,
     stdin: &mut impl SecretLines,
@@ -123,10 +124,23 @@ pub fn change_password_command(
     refuse_missing_profile(&args.profile.profile)?;
     let current = existing_profile_password(&args.profile, stdin, notes)?;
     let new = new_password(args.new_password_file.as_deref(), stdin, notes)?;
-    let mut profile: Profile = open_with_password(&args.profile.profile, &current)?;
-    profile.change_password(&current, &new)?;
+    let profile: Profile =
+        open_with_password(&args.profile.profile, &current, super::Needs::ProfileOnly)?;
+    result_of_change(profile.change_password(&current, &new))?;
     tracing::info!("password changed");
     Ok(())
+}
+
+/// The end of `change-password` for the answer of the SDK. A change that was not confirmed is no
+/// success: the user must know which password to try first (ADR 0008 section 2.10).
+pub(super) fn result_of_change(
+    answer: Result<PasswordChanged, ProfileError>,
+) -> Result<(), CommandError> {
+    match answer {
+        Ok(PasswordChanged::Changed) => Ok(()),
+        Ok(PasswordChanged::NotConfirmed) => Err(CommandError::PasswordChangeNotConfirmed),
+        Err(cause) => Err(CommandError::PasswordUnchanged(cause)),
+    }
 }
 
 /// The new password: the first line of `file`, or the next line of standard

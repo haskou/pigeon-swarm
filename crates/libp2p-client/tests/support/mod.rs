@@ -14,6 +14,7 @@ pub mod existing;
 #[path = "../../../sdk/src/faulty.rs"]
 pub mod faulty;
 pub mod ids;
+pub mod invitation;
 pub mod log_capture;
 pub mod mailboxes;
 #[path = "../../../sdk/tests/support/networks.rs"]
@@ -48,13 +49,15 @@ use pigeon_libp2p_client::{
 };
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
-    AccountId, InboxOutcome, Profile, Receiver, RecordKind,
-    directory::{DirectoryClient, OwnAccount},
+    AccountId, InboxOutcome, NetworkNodes, Profile, Receiver, RecordKind,
+    directory::{DirectoryClient, FetchKind, OwnAccount},
     error::TransportError,
     linking::LinkingGuard,
     messenger::MIN_RECEIVE_POLL_INTERVAL,
     node_address::{ThirdPartyAddresses, TypedNodes},
-    port::{DirectoryConnector, IntroNode, NodeConnector, OwnMailboxNode, SendPermit},
+    port::{
+        DirectoryConnector, IntroNode, NetworkEntry, NodeConnector, OwnMailboxNode, SendPermit,
+    },
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 
@@ -85,19 +88,34 @@ pub fn connector() -> Libp2pConnector {
     )
 }
 
-/// A class U connection to the node at `address`, which the test started.
+/// A class U connection in the public network to the node at `address`, which the test started.
 pub async fn connect_own(address: &str) -> Result<Libp2pNode<ClassU>, TransportError> {
-    connector().connect_own(address).await
+    connector()
+        .connect_own(&pigeon_sdk::NetworkId::public(), address)
+        .await
 }
 
-/// A class N connection to the node at `address`, which the test started.
+/// A class N connection in the public network to the node at `address`, which the test started.
 pub async fn connect_outbound(address: &str) -> Result<Libp2pNode<ClassN>, TransportError> {
-    connector().connect_outbound(address).await
+    connector()
+        .connect_outbound(NetworkEntry::public(), address)
+        .await
 }
 
-/// A directory connection to the node at `address`, which the test started.
+/// A directory connection in the public network to the node at `address`, which the test started.
 pub async fn connect_directory(address: &str) -> Result<Libp2pDirectoryNode, TransportError> {
-    connector().connect_directory(address).await
+    connector()
+        .connect_directory(NetworkEntry::public(), address)
+        .await
+}
+
+/// The node at `address`, which the test started, as the one node of the public network: what a
+/// revocation in every network of an account in that network alone takes.
+pub fn public_node(address: &str) -> [NetworkNodes; 1] {
+    [NetworkNodes::new(
+        pigeon_sdk::NetworkId::public(),
+        vec![address.to_owned()],
+    )]
 }
 
 /// The account of a [`TestProfile`]: an account other than the one under test,
@@ -172,18 +190,43 @@ impl LinkingHolder {
     }
 }
 
-/// The plaintext of an outcome that must be a message, its sender confirmed or
+/// The plaintext of an outcome of `profile` that must be a message, its sender confirmed or
 /// not: a receiver confirms a sender only after a list fetch of its own open
-/// (`InboxOutcome::UnconfirmedMessage`), which these flows do not all make.
-pub fn message(outcome: InboxOutcome) -> zeroize::Zeroizing<Vec<u8>> {
+/// (`InboxOutcome::UnconfirmedMessage`), which these flows do not all make. For a message
+/// request it is the newest text the profile stores with the request.
+pub fn message(profile: &Profile, outcome: InboxOutcome) -> zeroize::Zeroizing<Vec<u8>> {
     match outcome {
         InboxOutcome::Message(plaintext, _) | InboxOutcome::UnconfirmedMessage(plaintext) => {
             plaintext
+        }
+        InboxOutcome::MessageRequest { account } => {
+            newest_text(profile.message_request_texts(&account).unwrap())
         }
         InboxOutcome::Control => panic!("a message was expected, a control message arrived"),
         InboxOutcome::Linking(_) => {
             panic!("the linking handler took a blob, no linking is pending")
         }
+    }
+}
+
+/// The newest of the `texts` of a message request, every text of which was kept.
+pub fn newest_text(texts: pigeon_sdk::MessageRequestTexts) -> zeroize::Zeroizing<Vec<u8>> {
+    assert!(!texts.text_not_kept(), "every text of the request was kept");
+    let newest = texts.into_texts().pop();
+    newest.expect("the request holds a text").into_text()
+}
+
+/// [`message`] for the profile that `handle` serves.
+pub async fn message_through(
+    handle: &pigeon_sdk::Handle,
+    outcome: InboxOutcome,
+) -> zeroize::Zeroizing<Vec<u8>> {
+    match outcome {
+        InboxOutcome::Message(text, _) | InboxOutcome::UnconfirmedMessage(text) => text,
+        InboxOutcome::MessageRequest { account } => {
+            newest_text(handle.message_request_texts(&account).await.unwrap())
+        }
+        InboxOutcome::Control | InboxOutcome::Linking(_) => panic!("a message was expected"),
     }
 }
 
@@ -224,7 +267,12 @@ pub async fn publish_and_observe(
     devices: &DeviceSet,
 ) {
     let sender = TestSender::new();
-    let mut directory = DirectoryClient::new(connector().connect_directory(address).await.unwrap());
+    let mut directory = DirectoryClient::new(
+        connector()
+            .connect_directory(NetworkEntry::public(), address)
+            .await
+            .unwrap(),
+    );
     let list = signed_device_list(account, version, devices);
     directory
         .publish_record(RecordKind::DeviceList, list, sender.permit())
@@ -260,19 +308,19 @@ pub async fn blobs_of(address: &str, mailbox: &OwnMailbox) -> Vec<Vec<u8>> {
         .unwrap()
 }
 
-/// Waits until `inbox` yields a text message and returns its plaintext.
-pub async fn text_of<N: OwnMailboxNode, I: IntroNode>(inbox: &mut Receiver<'_, N, I>) -> Vec<u8> {
+/// Waits until `inbox`, the receiver of `profile`, yields a text message and returns its plaintext.
+pub async fn text_of<N: OwnMailboxNode, I: IntroNode>(
+    profile: &Profile,
+    inbox: &mut Receiver<'_, N, I>,
+) -> Vec<u8> {
     loop {
         match inbox
             .receive(MESSAGE_WAIT, MIN_RECEIVE_POLL_INTERVAL)
             .await
             .unwrap()
         {
-            InboxOutcome::Message(plaintext, _) | InboxOutcome::UnconfirmedMessage(plaintext) => {
-                return plaintext.to_vec();
-            }
             InboxOutcome::Control => {}
-            InboxOutcome::Linking(_) => panic!("the linking took a blob of a messaging step"),
+            other => return message(profile, other).to_vec(),
         }
     }
 }
@@ -285,7 +333,9 @@ pub async fn control_of<N: OwnMailboxNode, I: IntroNode>(inbox: &mut Receiver<'_
         .unwrap()
     {
         InboxOutcome::Control => {}
-        InboxOutcome::Message(..) | InboxOutcome::UnconfirmedMessage(_) => {
+        InboxOutcome::Message(..)
+        | InboxOutcome::UnconfirmedMessage(_)
+        | InboxOutcome::MessageRequest { .. } => {
             panic!("a grant-only message was expected, a text arrived")
         }
         InboxOutcome::Linking(_) => panic!("the linking took a blob of a messaging step"),
@@ -310,13 +360,50 @@ pub fn kept_versions(
         .collect()
 }
 
+/// Publishes to the node at `to` the records of the account that the node at `from` serves: no node
+/// copies them to another one by itself.
+pub async fn relay_records(from: &str, to: &str, account_id: [u8; 32]) {
+    let [mut source, mut target] = [
+        DirectoryClient::new(
+            connector()
+                .connect_directory(NetworkEntry::public(), from)
+                .await
+                .unwrap(),
+        ),
+        DirectoryClient::new(
+            connector()
+                .connect_directory(NetworkEntry::public(), to)
+                .await
+                .unwrap(),
+        ),
+    ];
+    let identity_doc = source
+        .fetch_record(FetchKind::IdentityDoc, account_id)
+        .await
+        .unwrap();
+    // The relay is no device of the account: it reads the list as a contact.
+    let list = source.fetch_device_list(account_id).await.unwrap();
+    let device_list = list.of_contact(another_account()).unwrap();
+    let sender = TestSender::new();
+    for (kind, record) in [
+        (RecordKind::IdentityDoc, identity_doc),
+        (RecordKind::DeviceList, device_list),
+    ] {
+        let sent = target.publish_record(kind, record, sender.permit()).await;
+        sent.unwrap();
+    }
+}
+
 /// A connection to `address` through which `plan` sees every request.
 pub async fn through(
     address: &str,
     plan: &FaultPlan,
 ) -> DirectoryClient<Faulty<<Libp2pConnector as DirectoryConnector>::Node>> {
     DirectoryClient::new(Faulty::new(
-        connector().connect_directory(address).await.unwrap(),
+        connector()
+            .connect_directory(NetworkEntry::public(), address)
+            .await
+            .unwrap(),
         plan.clone(),
     ))
 }

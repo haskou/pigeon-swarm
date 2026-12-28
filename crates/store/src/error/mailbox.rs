@@ -44,6 +44,11 @@ pub enum MailboxError {
     /// The registration version cannot go up: it is already the highest value.
     #[error("the registration version cannot be advanced")]
     OwnMailboxVersionExhausted,
+    /// This device does not use the network, or it uses it again since the work began: the use
+    /// ended on this device (ADR 0021 section 2.6.2, "The end of the use of a network"). Nothing
+    /// was written.
+    #[error("the use of the network ended on this device")]
+    NetworkNotInUse,
     /// A sealed mailbox key or write key does not open for the mailbox it is
     /// stored for: another root key, an edited record, a key of another kind,
     /// or a record moved to another mailbox or version. The caller opens it
@@ -52,7 +57,9 @@ pub enum MailboxError {
     #[error("the sealed mailbox key does not open for this mailbox")]
     MailboxKeyDoesNotOpen,
     /// A stored received-grant record, or the name of one, is not exactly what
-    /// the store writes. Nothing is rewritten over it.
+    /// the store writes; nothing is rewritten over it. The sdk returns it too
+    /// for a received or carried grant whose node is not a canonical node
+    /// address: nothing is stored then (ADR 0021 section 2.16.1, item 3).
     #[error("the received write grant record is malformed")]
     ReceivedGrantMalformed,
     /// A sender device address that is not the canonical name of ADR 0011
@@ -64,7 +71,8 @@ pub enum MailboxError {
     /// mailbox, so this is not a rotation; nothing was written.
     #[error("the sender already granted another mailbox in this network")]
     ReceivedGrantMailboxChanged,
-    /// A grant at the held version of the same mailbox with another write key; nothing written.
+    /// A grant at the held version of the same mailbox with another write key or another node;
+    /// nothing written.
     #[error("the grant conflicts with the one held at the same version")]
     ReceivedGrantConflict,
     /// The stored grant is no longer the one the caller read, or appeared in

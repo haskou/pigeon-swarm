@@ -3,8 +3,9 @@
 //! and 3.5; ADR 0011 section 2.6; ADR 0014 sections 2.4 and 2.9; ADR 0025 A9).
 //!
 //! Two steps, in this order, so a mistyped seed leaves nothing behind:
-//! 1. [`begin_recovery`] derives the account from the typed seed, fetches and verifies its
-//!    `IdentityDoc` and `DeviceList` and writes nothing to disk. A typo ends in
+//! 1. [`RecoverySeed::parse`] derives the account from the typed seed with no network, and
+//!    [`RecoverySeed::find`] fetches and verifies its `IdentityDoc` and `DeviceList`; neither writes
+//!    to disk ([`begin_recovery`] is both in one call). A typo ends in
 //!    [`RecoveryError::NoIdentity`]; a missing `DeviceList` is refused
 //!    ([`RecoveryError::DeviceListMissing`]): no device id can be chosen safely.
 //! 2. [`RecoveryCandidate::activate`] makes the profile with the lowest free id of the verified
@@ -13,7 +14,8 @@
 //! A recovery whose own `DeviceList` may have reached a node keeps its profile **unconfirmed** (ADR
 //! 0025 section 2.8.4): `resume` sends the same signed bytes again, `finish` and `give_up` settle
 //! it behind the [`GateResult`]. A publication stuck beyond the re-sign window leaves by
-//! [`RecoveryCandidate::give_up_stuck_publication`] (spec section 3.8.9; ADR 0014 section 2.13).
+//! [`RecoveryCandidate::give_up_stuck_publication`] (ADR 0014 section 2.13), and a device that was
+//! removed before its keys went out by [`RecoveryCandidate::delete_removed_device_profile`].
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::{
@@ -25,12 +27,13 @@ mod activate;
 mod candidate;
 pub(crate) mod discard;
 mod error;
-mod fetch;
 mod finish;
 mod gate;
 mod listing;
 mod publication;
+mod removed;
 mod resume;
+mod seed;
 
 #[cfg(test)]
 mod tests;
@@ -60,15 +63,16 @@ impl TypedSeedProof {
     pub(crate) fn for_test(account: &pigeon_core::account::Account) -> Self {
         Self {
             account_id: account.account_id().expect("the test account has an id"),
-            grant: crate::test_signing::listing_grant(account),
+            grant: crate::test_support::signing::listing_grant(account),
         }
     }
 }
 
-pub use crate::profile::RemovalPreview;
 pub use crate::profile::own_records::MAX_LISTING_ATTEMPTS;
+pub use crate::profile::{ProfileRemoved, RemovalPreview};
 pub use activate::Recovered;
 pub use candidate::{RecoveryCandidate, begin_recovery, begin_recovery_in};
 pub use error::RecoveryError;
 pub use finish::{Finish, Removal, StuckExit};
 pub use gate::GateResult;
+pub use seed::{FindRefused, RecoverySeed};

@@ -23,7 +23,7 @@ use pigeon_platform::clock::ManualClock;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 
 use crate::profile::UserAuthorization;
-pub(crate) use crate::test_seed::permanent_key;
+pub(crate) use crate::test_support::seed::permanent_key;
 use crate::{
     directory::DirectoryClient,
     error::TransportError,
@@ -40,6 +40,7 @@ use crate::{
     },
     port::DirectoryNode,
     profile::Profile,
+    test_support::read_limit::ReadLimit,
 };
 
 const NONCE: [u8; LINKING_NONCE_BYTES] = [8; LINKING_NONCE_BYTES];
@@ -75,6 +76,11 @@ pub(crate) enum Request {
 
 struct ListState {
     list: Option<Vec<u8>>,
+    doc: Option<Vec<u8>>,
+    /// The `IdentityDoc`s published so far; `requests` counts the list alone.
+    docs_published: Vec<Vec<u8>>,
+    /// The answer to the next publish of an `IdentityDoc`, which then stores nothing.
+    doc_refusal: Option<ErrorCode>,
     script: VecDeque<Publish>,
     requests: Vec<Request>,
     fetches: usize,
@@ -104,6 +110,9 @@ impl ListNode {
     pub(crate) fn serving(list: Vec<u8>) -> Self {
         Self(Arc::new(Mutex::new(ListState {
             list: Some(list),
+            doc: None,
+            docs_published: Vec::new(),
+            doc_refusal: None,
             script: VecDeque::new(),
             requests: Vec::new(),
             fetches: 0,
@@ -112,6 +121,28 @@ impl ListNode {
             served_on_stale: VecDeque::new(),
             served_after_publish: VecDeque::new(),
         })))
+    }
+
+    /// A node that holds no list of the account yet.
+    pub(crate) fn without_a_list() -> Self {
+        let node = Self::serving(Vec::new());
+        node.state().list = None;
+        node
+    }
+
+    /// Serves `doc` as the `IdentityDoc` of the account; a node holds none until then.
+    pub(crate) fn serve_doc(&self, doc: Vec<u8>) {
+        self.state().doc = Some(doc);
+    }
+
+    /// The `IdentityDoc`s published so far, in order.
+    pub(crate) fn docs_published(&self) -> Vec<Vec<u8>> {
+        self.state().docs_published.clone()
+    }
+
+    /// Refuses the next publish of an `IdentityDoc` with `code`.
+    pub(crate) fn refuse_next_doc(&self, code: ErrorCode) {
+        self.state().doc_refusal = Some(code);
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, ListState> {
@@ -254,6 +285,26 @@ impl DirectoryNode for ListNode {
                         }
                     }
                 }
+                DirectoryRequest::FetchRecord {
+                    kind: RecordKind::IdentityDoc,
+                    ..
+                } => {
+                    return Ok(state.doc.clone().map_or_else(
+                        || DirectoryResponse::error(ErrorCode::NotFound),
+                        |record| DirectoryResponse::FetchRecord { record },
+                    ));
+                }
+                DirectoryRequest::PublishRecord {
+                    kind: RecordKind::IdentityDoc,
+                    record,
+                } => {
+                    state.docs_published.push(record.clone());
+                    if let Some(code) = state.doc_refusal.take() {
+                        return Ok(DirectoryResponse::error(code));
+                    }
+                    state.doc = Some(record);
+                    return Ok(DirectoryResponse::PublishRecord { version: 0 });
+                }
                 _ => return Ok(DirectoryResponse::error(ErrorCode::Invalid)),
             }
         };
@@ -279,12 +330,15 @@ pub(crate) struct Scene {
     pub(crate) directory: DirectoryClient<ListNode>,
     pub(crate) node: ListNode,
     profile_dir: tempfile::TempDir,
+    /// Ends the test when a poll of a receiver never answers.
+    limit: ReadLimit,
 }
 
 /// What keeps the profile of a [`Scene`] usable after it left the scene: the
 /// folder that holds its files.
 pub(crate) struct ProfileHold {
     _profile_dir: tempfile::TempDir,
+    _limit: ReadLimit,
 }
 
 /// One linking from the offer to the provisioning the new device opened.
@@ -373,6 +427,7 @@ impl Scene {
             directory: DirectoryClient::new(node.clone()),
             node,
             profile_dir: directory_dir,
+            limit: ReadLimit::default(),
         }
     }
 
@@ -398,12 +453,14 @@ impl Scene {
         let Self {
             profile,
             profile_dir,
+            limit,
             ..
         } = self;
         (
             profile,
             ProfileHold {
                 _profile_dir: profile_dir,
+                _limit: limit,
             },
         )
     }

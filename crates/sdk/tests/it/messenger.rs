@@ -23,9 +23,7 @@ use std::{
 use pigeon_crypto::clock::Clock;
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_sdk::{
-    Messenger, NodeRoles, Profile,
-    error::{SdkError, TransportError},
-    messenger::MIN_RECEIVE_POLL_INTERVAL,
+    Messenger, NodeRoles, Profile, error::SdkError, messenger::MIN_RECEIVE_POLL_INTERVAL,
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 
@@ -34,8 +32,8 @@ use crate::support::networks::named_network as network;
 use support::fake_network::{Class, FakeNetwork};
 
 const ALICE_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
-const NODE_A: &str = "node-a";
-const NODE_B: &str = "node-b";
+const NODE_A: &str = "/ip4/10.0.0.1/tcp/4001/p2p/1AWR4A2YXCzotpPjJshv1QUwSTExoYWiwr33C4briAGpCY";
+const NODE_B: &str = "/ip4/10.0.0.2/tcp/4001/p2p/1AWUyTAqzDb7C3XpZP9DLKmpDDV81kBndfbSrifEkm29XF";
 const NOW_SECONDS: u64 = 1_700_000_000;
 
 struct TestClock;
@@ -270,12 +268,7 @@ async fn a_closed_node_is_reported_as_closed_and_nothing_is_rotated() {
         .publish_inbox(&public, &roles(&[NODE_A]))
         .await;
 
-    assert_eq!(
-        result.err(),
-        Some(SdkError::Transport(TransportError::Rejected(
-            ErrorCode::RegistrationClosed
-        )))
-    );
+    assert_eq!(result.err(), Some(SdkError::RegistrationClosed));
     assert_eq!(alice.mailbox(&public).registration_version(), 1);
 }
 

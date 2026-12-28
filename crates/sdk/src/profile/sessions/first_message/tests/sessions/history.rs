@@ -21,7 +21,7 @@ use std::{
 
 use pigeon_core::{
     history::{
-        charge::Scope,
+        charge::{ROW_OVERHEAD, Scope, pointer_charge},
         settings::{HistorySettings, HistoryValues},
     },
     outbox::MessageId,
@@ -30,8 +30,8 @@ use pigeon_core::{
 use pigeon_proto::{directory::DirectoryResponse, payload_envelope::MAX_TEXT_BYTES};
 use pigeon_store::{
     error::{HistoryError, StoreError},
-    history::Direction,
-    seen_messages::{Seen, lookup_in},
+    history::{Direction, value_len},
+    seen_messages::lookup_in,
 };
 
 use super::{
@@ -42,6 +42,7 @@ use super::{
 use crate::{
     ContactCard, Messenger, NodeRoles,
     error::TransportError,
+    hook_slot::{self, Armed, HookSlot},
     messenger::Delivery,
     port::{DirectoryConnector, DirectoryNode, NodeConnector, ViaClient},
     profile::{
@@ -52,7 +53,7 @@ use crate::{
         },
         history::fault_hook,
     },
-    test_mesh::Mesh,
+    test_support::mesh::Mesh,
 };
 
 /// The texts and directions of the conversation `owner` holds with `peer`, newest first.
@@ -98,7 +99,7 @@ async fn a_message_of_a_confirmed_sender_is_stored_once_as_received_under_its_ac
 
     let received = open(&alice, &blob).unwrap();
 
-    assert!(matches!(received, Received::Message(_, _, None)));
+    assert!(matches!(*received, Received::Message(_, _, None)));
     assert_eq!(received.as_slice(), b"from carol");
     assert_eq!(
         conversation(&alice, &carol),
@@ -140,16 +141,20 @@ async fn two_messages_of_a_sender_are_two_rows_in_the_order_they_were_opened() {
 async fn a_message_with_no_confirmed_sender_is_stored_nowhere() {
     let alice = party("alice", 3).await;
     let mut bob = party("bob", 3).await;
-    let first = send(&alice, &mut bob, b"hello bob").await.unwrap();
+    let first = send(&alice, &mut bob, b"may I?").await.unwrap();
+    open(&bob, &first).unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
+    let names = history_names(&bob);
+    let second = send(&alice, &mut bob, b"hello bob").await.unwrap();
 
-    let received = open(&bob, &first).unwrap();
+    let received = open(&bob, &second).unwrap();
 
     assert!(
-        matches!(received, Received::Unconfirmed(_)),
+        matches!(*received, Received::Unconfirmed(_)),
         "no list was fetched in this open"
     );
     assert_eq!(received.as_slice(), b"hello bob");
-    assert_eq!(history_names(&bob), Vec::<String>::new());
+    assert_eq!(history_names(&bob), names);
 }
 
 #[tokio::test]
@@ -171,7 +176,7 @@ async fn a_message_of_a_sibling_device_stores_no_row_and_names_no_history_error(
     let received = open(&siblings.two, &blob).unwrap();
 
     assert!(
-        matches!(received, Received::Control),
+        matches!(*received, Received::Control),
         "a sibling sends a grant batch, never a text; any text of an own device reaches the \
          outcome with no history error and no row"
     );
@@ -196,7 +201,7 @@ async fn a_failed_write_still_hands_out_the_text_with_the_error_and_the_next_mes
             "the text is not lost"
         );
         assert!(matches!(
-            received,
+            *received,
             Received::Message(_, _, Some(HistoryWriteError::Unavailable))
         ));
     }
@@ -209,7 +214,7 @@ async fn a_failed_write_still_hands_out_the_text_with_the_error_and_the_next_mes
     let next = send(&carol, &mut alice, b"kept").await.unwrap();
     let received = open(&alice, &next).unwrap();
 
-    assert!(matches!(received, Received::Message(_, _, None)));
+    assert!(matches!(*received, Received::Message(_, _, None)));
     assert_eq!(
         conversation(&alice, &carol),
         [("kept".to_owned(), Direction::Received)]
@@ -254,6 +259,21 @@ async fn the_sender_of_a_message_handed_out_through_the_inbox_names_why_it_has_n
 /// publish.
 pub(super) struct SharedDirectory(Arc<Mutex<MemoryDirectory>>);
 
+thread_local! {
+    /// What runs before the node answers a directory request, given that request: another handle
+    /// that writes while the answer is awaited. Empty unless a test sets it.
+    static BEFORE_ANSWER: HookSlot<BeforeAnswer> = const { hook_slot::empty() };
+}
+
+type BeforeAnswer = Box<dyn FnMut(&DirectoryRequest)>;
+
+/// Sets the hook of the directory requests of this test until the returned guard is dropped.
+pub(super) fn set_before_answer(
+    hook: impl FnMut(&DirectoryRequest) + 'static,
+) -> Armed<BeforeAnswer> {
+    hook_slot::arm(&BEFORE_ANSWER, Box::new(hook))
+}
+
 impl SharedDirectory {
     /// A connection to the node whose directory is `directory`.
     pub(super) const fn of(directory: Arc<Mutex<MemoryDirectory>>) -> Self {
@@ -271,6 +291,7 @@ impl DirectoryNode for SharedDirectory {
         request: DirectoryRequest,
         via: &ViaClient,
     ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
+        hook_slot::run(&BEFORE_ANSWER, |hook| hook(&request));
         let answer = pollster_ready(self.0.lock().unwrap().request(request, via));
         std::future::ready(answer)
     }
@@ -301,16 +322,18 @@ impl NodeConnector for OneNode {
 
     fn connect_own(
         &self,
+        network: &crate::NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<Self::Own, TransportError>> + Send {
-        self.mesh.connect_own(address)
+        self.mesh.connect_own(network, address)
     }
 
     fn connect_outbound(
         &self,
+        entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + Send {
-        self.mesh.connect_outbound(address)
+        self.mesh.connect_outbound(entry, address)
     }
 }
 
@@ -319,9 +342,12 @@ impl DirectoryConnector for OneNode {
 
     fn connect_directory(
         &self,
-        _address: &str,
+        entry: crate::port::NetworkEntry<'_>,
+        address: &str,
     ) -> impl Future<Output = Result<SharedDirectory, TransportError>> + Send {
-        std::future::ready(Ok(SharedDirectory(Arc::clone(&self.directory))))
+        // The mesh says whether the node at `address` answers.
+        let reached = pollster_ready(self.mesh.connect_directory(entry, address));
+        std::future::ready(reached.map(|_| SharedDirectory(Arc::clone(&self.directory))))
     }
 }
 
@@ -378,7 +404,12 @@ async fn a_send_stores_its_text_once_when_a_device_took_it_and_an_accept_or_an_e
         "one row for the send, under the account the node proved"
     );
 
-    let accepted = messenger.accept(&mut inbox, &card, &network).await.unwrap();
+    let accepted = messenger
+        .accept(&mut inbox, &card, &network)
+        .await
+        .unwrap()
+        .into_reply()
+        .unwrap();
     assert!(
         accepted
             .devices()
@@ -391,7 +422,7 @@ async fn a_send_stores_its_text_once_when_a_device_took_it_and_an_accept_or_an_e
         "a grant-only answer is no message of the conversation"
     );
 
-    // The node now serves the list that revokes Bob's key: the next send reaches no device.
+    // The node now serves the list that revokes Bob's key: the next send is refused.
     let revoking = revoking_list(&bob, FIRST_VERSION + 1);
     let mut publisher = DirectoryClient::new(SharedDirectory(directory));
     publisher
@@ -404,10 +435,12 @@ async fn a_send_stores_its_text_once_when_a_device_took_it_and_an_accept_or_an_e
         .unwrap();
     let nothing = messenger
         .send(&mut inbox, &card, &network, b"to no device")
-        .await
-        .unwrap();
+        .await;
 
-    assert!(nothing.devices().is_empty(), "{:?}", nothing.devices());
+    assert!(
+        matches!(nothing, Err(crate::error::SdkError::NoActiveDevice)),
+        "{nothing:?}"
+    );
     assert_eq!(
         conversation(&alice, &bob),
         [("to bob".to_owned(), Direction::Sent)],
@@ -428,12 +461,18 @@ fn small_bounds() -> HistorySettings {
     .unwrap()
 }
 
-/// Sets the small bounds on `owner` and fills its conversation with `peer` to the byte: four of
-/// the longest texts (259 025 bytes charged each) and one text of 11 442 bytes (12 476 charged).
+/// Sets the small bounds on `owner` and fills its conversation with `peer` to the byte: the longest
+/// texts that fit (62 134 bytes charged each, the pointer of the row included; 16 in an empty
+/// conversation) and one text that takes what is left.
 pub(super) fn fill_to_the_conversation_bound(owner: &Party, peer: &Party) {
-    owner.profile.set_history_settings(small_bounds());
+    owner.profile.set_history_bounds_for_test(small_bounds());
     let longest = "x".repeat(MAX_TEXT_BYTES);
-    for _ in 0..4 {
+    let left = || {
+        let usage = owner.profile.history_usage(&peer.account_id()).unwrap();
+        usage.conversation_bound() - usage.conversation_charged()
+    };
+    let charge = |text_len| ROW_OVERHEAD + pointer_charge(1) + value_len(text_len);
+    while left() > charge(MAX_TEXT_BYTES) {
         assert_eq!(
             owner
                 .profile
@@ -441,7 +480,7 @@ pub(super) fn fill_to_the_conversation_bound(owner: &Party, peer: &Party) {
             None
         );
     }
-    let rest = "x".repeat(11_442);
+    let rest = "x".repeat(usize::try_from(left() - charge(0)).unwrap());
     assert_eq!(
         owner
             .profile
@@ -501,7 +540,7 @@ async fn a_send_that_would_pass_a_bound_is_refused_before_any_node_is_asked_or_a
     );
     assert_eq!(
         conversation(&alice, &bob).len(),
-        5,
+        17,
         "nothing was deleted to make room"
     );
 }
@@ -570,13 +609,19 @@ async fn a_refusal_at_a_bound_in_the_transaction_of_the_first_copy_rolls_the_who
 
 /// `from` seals `text` for the device of `to` as one more copy of the send whose history row is
 /// `row`.
-async fn seal_copy_of(from: &Party, to: &mut Party, row: &Arc<SentRow>, text: &[u8]) {
+async fn seal_copy_of(
+    from: &Party,
+    to: &mut Party,
+    row: &Arc<SentRow>,
+    text: &[u8],
+) -> Result<(), SdkError> {
     let queue = QueueCopy::of_text(
         CopyRoute::Mailbox {
             network: b"public".to_vec(),
         },
         Arc::clone(row),
     );
+    from.holds_the_contact(to);
     let (peer, device_id) = (to.account_id(), to.account.device_id());
     let handle = from.profile.device_account().unwrap();
     from.profile
@@ -587,33 +632,40 @@ async fn seal_copy_of(from: &Party, to: &mut Party, row: &Arc<SentRow>, text: &[
             SdkDeviceId::from_crypto(device_id),
             text,
             crate::test_network::SENT_MS,
-            &SdkNetworkId::from_proto(public()),
+            &from.profile.use_for_tests(b"public"),
             SdkSizeClass::MailboxPut,
             clock(),
             Some(&queue),
         )
         .await
-        .unwrap();
+        .map(drop)
 }
 
 #[tokio::test]
-async fn a_second_copy_of_a_send_is_not_charged_again() {
+async fn a_second_new_copy_for_the_same_device_of_a_send_is_refused_and_charges_nothing() {
     let alice = party("alice", 3).await;
     let mut bob = party("bob", 3).await;
     let row = alice.profile.sent_row_now();
 
-    seal_copy_of(&alice, &mut bob, &row, b"to bob").await;
+    seal_copy_of(&alice, &mut bob, &row, b"to bob")
+        .await
+        .unwrap();
     let after_the_first = alice.profile.history_usage(&bob.account_id()).unwrap();
-    seal_copy_of(&alice, &mut bob, &row, b"to bob").await;
+    let second = seal_copy_of(&alice, &mut bob, &row, b"to bob").await;
 
+    assert_eq!(
+        second,
+        Err(SdkError::HistoryWrite(HistoryWriteError::Damaged)),
+        "the pointer of the row lists the device already"
+    );
     assert_eq!(
         alice.profile.history_usage(&bob.account_id()).unwrap(),
         after_the_first
     );
     assert_eq!(
         after_the_first.conversation_charged(),
-        1_040,
-        "one row: 6 text bytes, 10 header bytes, 1 024 overhead"
+        2_140,
+        "one row: 6 text bytes, 26 header bytes, 1 024 overhead and the pointer of a send to one device"
     );
     assert_eq!(conversation(&alice, &bob).len(), 1, "one row for the send");
 }
@@ -634,6 +686,7 @@ fn holds_grant_of(owner: &Party, sender: &Party) {
 
 /// `from` seals `text` as the copy `id` for the device of `to`.
 async fn send_id(from: &Party, to: &mut Party, text: &[u8], id: MessageId) -> Vec<u8> {
+    from.holds_the_contact(to);
     let (peer, device_id) = (to.account_id(), to.account.device_id());
     let handle = from.profile.device_account().unwrap();
     from.profile
@@ -648,7 +701,7 @@ async fn send_id(from: &Party, to: &mut Party, text: &[u8], id: MessageId) -> Ve
                 text,
                 id,
                 crate::test_network::SENT_MS,
-                &public(),
+                &from.profile.use_for_tests(b"public"),
                 SizeClass::MailboxPut,
             ),
             clock(),
@@ -659,7 +712,7 @@ async fn send_id(from: &Party, to: &mut Party, text: &[u8], id: MessageId) -> Ve
 }
 
 #[tokio::test]
-async fn a_text_received_at_a_bound_is_handed_out_once_not_stored_acknowledged_and_its_id_is_recorded()
+async fn a_text_received_at_a_bound_is_handed_out_once_not_stored_not_acknowledged_and_its_id_is_not_recorded()
  {
     let (mut alice, carol) = alice_wrote_to_carol().await;
     super::grants::with_mailbox(&alice, b"public");
@@ -683,19 +736,23 @@ async fn a_text_received_at_a_bound_is_handed_out_once_not_stored_acknowledged_a
     let mut inbox = alice.profile.inbox(clock());
 
     let (received, replies) = inbox
-        .open_handing(&alice.account, &blob, BlobSource::Mailbox)
+        .read_handing(&alice.account, &blob, BlobSource::Mailbox)
         .unwrap();
 
     assert_eq!(received.as_slice(), b"from carol");
     assert!(matches!(
-        received,
+        *received,
         Received::Message(_, _, Some(HistoryWriteError::ConversationFull))
     ));
     assert_eq!(conversation(&alice, &carol).len(), rows_before, "no row");
-    assert!(!seen(&alice).is_empty(), "the id is recorded as seen");
+    assert_eq!(
+        seen(&alice),
+        Vec::<String>::new(),
+        "no id is recorded as seen"
+    );
     assert!(
-        replies.ack.is_some(),
-        "the text still owes its acknowledgement"
+        replies.ack.is_none(),
+        "a text that was not stored owes no acknowledgement"
     );
     let account = carol.account_id();
     let owed = alice
@@ -703,7 +760,8 @@ async fn a_text_received_at_a_bound_is_handed_out_once_not_stored_acknowledged_a
         .database
         .transaction::<_, StoreError>(|transaction| lookup_in(transaction, &account, &id))
         .unwrap();
-    assert!(matches!(owed, Some(Seen::Owed(_))), "{owed:?}");
+    assert_eq!(owed, None);
+    assert!(alice.profile.owed_acks(None).is_empty());
 }
 
 #[tokio::test]
@@ -727,6 +785,8 @@ async fn a_full_history_does_not_stop_an_accept() {
             &network,
         )
         .await
+        .unwrap()
+        .into_reply()
         .unwrap();
 
     assert!(

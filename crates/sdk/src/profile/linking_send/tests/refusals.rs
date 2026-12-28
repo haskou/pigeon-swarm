@@ -92,7 +92,7 @@ impl Scene {
         let account_id = self.existing.account.account_id().expect("account id");
         let own_key = self.profile.signer().public_key().expect("own key");
         let mut devices =
-            crate::test_seed::first_devices(self.profile.device_id().to_crypto(), own_key);
+            crate::test_support::seed::first_devices(self.profile.device_id().to_crypto(), own_key);
         self.profile
             .keep_created_records(
                 &account_id,
@@ -103,7 +103,7 @@ impl Scene {
             .expect("first records kept");
         let sibling = pigeon_crypto::mothers::device_auth_public_key();
         devices
-            .add(crate::test_seed::device_id(2), sibling)
+            .add(crate::test_support::seed::device_id(2), sibling)
             .expect("sibling listed");
         devices.revoke(&own_key).expect("own key revoked");
         self.profile

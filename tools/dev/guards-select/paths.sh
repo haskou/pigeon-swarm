@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Why not a standard tool: a part of tools/dev/guards-select.sh, for the same reason.
-# The path tables of the card tier: which paths a family, the fuzz run, the cross-namespace reminder and the compile-fail run of the secret types read,
+# The path tables of the card tier: which paths a family, the fuzz run, the group-run cross-ns selection and the compile-fail run of the secret types read,
 # sourced by tools/dev/guards-select.sh (split out of it by the size rule of code-style.md).
 # Never run on its own: a part of the selector in the canonical form described in tools/dev/guards-select.sh.
 
 # The workspace members of the closure of `pigeon-crypto` (`cargo tree -p pigeon-crypto -e normal,build,dev --target all`: keys,
-# crypto-base, crypto-primitives, platform with its leaves fsio and secret-bus, proto, node-charter, store-charter, key-protection-charter and directory-charter on the Linux run target, win32 with `--target all`), the
+# crypto-base, crypto-primitives, platform with its leaves fsio and secret-bus, proto, node-charter, store-charter, key-protection-charter and directory-charter on the Linux run target, win32 and macos with `--target all`), the
 # crate itself first. One list for every rule that reads "the crypto crate and what it builds from": the compile-fail run of the secret types
 # (`gs_crypto_ui_for_path`).
-declare -- GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/key-protection-charter crates/directory-charter crates/fsio crates/secret-bus"
+declare -- GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/macos crates/node-charter crates/store-charter crates/key-protection-charter crates/directory-charter crates/fsio crates/secret-bus"
 
 # Status 0 when a change to the path asks for the host step cross-ns.sh (the closed list below), status 1
 # otherwise. Pure: no file is read. A path of a shape the table cannot read (empty, absolute, `..`, a
@@ -85,7 +85,7 @@ gs_crypto_closure_path ()
 #                          ignore file, toolchain file (the wording of every `.stderr`), clippy file or `.cargo` path
 #   crates/crypto/...      the crate, its cases, their `.stderr` files and the harness
 #   crates/platform/...,   the dependency closure of `pigeon-crypto` (`cargo tree -p pigeon-crypto -e normal,build,dev`:
-#   crates/proto/...,      platform and proto on the Linux run target, win32 with `--target all`); 22 cases import
+#   crates/proto/...,      platform and proto on the Linux run target, win32 and macos with `--target all`); 22 cases import
 #   crates/win32/...       `pigeon_platform`, whose `keystore.rs` holds `RawOutput` and `T1Value`
 #   docs/adr/vectors/...   the frozen vectors, which select `pigeon-crypto` (`gs_group_document_row`)
 # The other triggers are rows of `gs_group_path_class` that select every stage, not rows here: `Cargo.lock`, `justfile`,
@@ -148,6 +148,12 @@ gs_families_for_path ()
         ;;
         docs/* | design/* | .config/nextest.toml)
             GS_ROW=scan;
+            return 0
+        ;;
+        e2e/*)
+            if gs_e2e_light_path "$path"; then
+                GS_ROW=scan;
+            fi;
             return 0
         ;;
     esac;
@@ -213,6 +219,25 @@ gs_fuzz_for_path ()
     fi;
     case $1 in 
         fuzz/* | crates/platform/* | crates/secret-bus/*)
+            return 0
+        ;;
+    esac;
+    return 1
+}
+
+# Status 0 for the kinds of file under `e2e/` that only the e2e host step, `flows`, `shellcheck` and `reuse` read, status 1 for every
+# other path: a closed list, so a new kind of file selects everything. No image copies one of them and no guard self-test opens one;
+# the one test of a crate that reads one has a row of its own in `gs_group_path_class` (derive_oracle.py). Pure.
+gs_e2e_light_path () 
+{ 
+    if gs_is_build_shape "$1"; then
+        return 1;
+    fi;
+    case $1 in 
+        e2e/flows/*/*/* | e2e/harness/*/*)
+            return 1
+        ;;
+        e2e/README.md | e2e/flows.yaml | e2e/flows/*/*.sh | e2e/harness/*.sh | e2e/harness/derive_oracle.py)
             return 0
         ;;
     esac;

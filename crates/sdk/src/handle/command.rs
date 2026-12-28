@@ -2,7 +2,7 @@
 //! The closed set of commands that the handle sends to the owner thread, each with the channel of
 //! its one answer. Every field and every answer sits in a [`Slot`], so only a classed type fits:
 //! the `commands!` macro of `wire.rs` writes the enum and adds the `Slot` itself, so a raw field
-//! cannot be written.
+//! cannot be written. The reads of the profile are no commands (module `local_read`).
 
 use std::time::Duration;
 
@@ -12,29 +12,35 @@ use tokio::sync::oneshot;
 use super::{
     delivery::Handed,
     error::HandleError,
-    history::{HistoryCursor, HistoryPage},
+    history::MessagePlace,
     interrupts::Care,
-    limits::HistoryPageSize,
+    limits::ContactListPageSize,
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
-    paper_check_calls::PaperSeedCheck,
+    local_contact_name::LocalContactName,
+    message_requests::{DeletedMessageRequests, MessageRequestName},
+    new_password::NewPassword,
+    outbox::{ToSendCursor, ToSendPage},
+    own_device_notices::OwnDeviceChangeId,
     payload::{LinkingStatus, OutgoingText},
+    profile_command::ProfileCommand,
     receivers::ReceiverId,
     typed_number::TypedSafetyNumber,
-    typed_seed::TypedSeed,
     username_command::UsernameCommand,
     wire::{Slot, Wire, commands},
 };
 use crate::{
-    ContactCard, ContactProfileFetch, ContactTrust, NetworkId, NodeRoles, OwnDeviceRow, OwnProfile,
-    PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber,
-    error::{SdkError, TransportError, TrustError},
+    ContactCard, ContactDeviceChange, InboxReads, MessagingTarget, NetworkAtNode, NetworkId,
+    NodeRoles, NoticeAnswer, PendingRotation, RecheckSettings,
+    error::{SdkError, TrustError},
     identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
     messenger::{
-        AddedContact, DeliveryState, MessageId, ResendReport, RotationRunReport, SendReport,
+        AcceptReport, AddedContact, HistoryRowId, KeptText, ResendReport, RotationRunReport,
+        SendReport,
     },
+    node_address::KnownNode,
     own_recheck::NetworkNodes,
-    profile::HistoryUsage,
+    profile::{NetworkUse, NetworkUseEnded, PasswordChanged},
 };
 
 /// The answer of one command: sent once, by the owner thread.
@@ -101,28 +107,37 @@ impl<T: Wire> Reply<T> {
 commands! {
     /// One request to the owner thread. No `Debug`: a command may hold message plaintext.
     pub(super) enum Command {
-        ContactCard { roles: NodeRoles } -> ContactCard,
+        ContactCard { network: NetworkId, roles: NodeRoles } -> ContactCard,
         PublishInbox { network: NetworkId, roles: NodeRoles } -> ReceiverId,
-        AddContact { card: ContactCard } -> AddedContact,
+        AddContact { network: NetworkId, card: ContactCard } -> AddedContact,
         Send {
             receiver: ReceiverId,
-            card: ContactCard,
+            target: MessagingTarget,
             network: NetworkId,
             text: OutgoingText,
         } -> SendReport,
-        Accept { receiver: ReceiverId, card: ContactCard, network: NetworkId } -> SendReport,
-        ConfirmSenders { card: ContactCard } -> AccountId,
-        OwnProfile {} -> Option<OwnProfile>,
-        OwnDevices {} -> Vec<OwnDeviceRow>,
-        PublishOwnProfile { roles: NodeRoles, edit: ProfileEdit } -> OwnProfile,
-        FetchContactProfile { card: ContactCard } -> ContactProfileFetch,
-        ContactProfile { account: AccountId } -> Option<PublicProfile>,
+        SendUnsent {
+            receiver: ReceiverId,
+            target: MessagingTarget,
+            row: HistoryRowId,
+        } -> SendReport,
+        KeepText { account: AccountId, row: HistoryRowId } -> KeptText,
+        Accept { receiver: ReceiverId, target: MessagingTarget, network: NetworkId } -> AcceptReport,
+        ConfirmSenders { network: NetworkId, target: MessagingTarget } -> AccountId,
+        EndNetwork { network: NetworkId, even_if_a_revocation_waits: bool } -> NetworkUseEnded,
+        UseNetworkAgain { network: NetworkId } -> NetworkUse,
+        KeepNode { node: KnownNode } -> (),
+        NetworksAtNode { node: KnownNode } -> Vec<NetworkAtNode>,
+        AnswerOwnDeviceChange { change: OwnDeviceChangeId, answer: NoticeAnswer } -> (),
+        AcknowledgeContactDeviceChange { change: ContactDeviceChange } -> (),
         DeleteContact { account: AccountId } -> (),
-        ContactTrust { peer: AccountId } -> ContactTrust,
-        ContactSafetyNumber { peer: AccountId } -> SafetyNumber,
+        SetContactLocalName { account: AccountId, name: Option<LocalContactName> } -> (),
+        DeleteMessageRequest { account: AccountId } -> (),
+        DeleteMessageRequests { requests: Vec<MessageRequestName> } -> DeletedMessageRequests,
+        SetRefuseStrangers { refuse: bool } -> (),
         VerifyContact { peer: AccountId, typed: TypedSafetyNumber } -> (),
         ReconfirmContact { peer: AccountId, typed: TypedSafetyNumber } -> (),
-        CheckPaperSeed { typed: TypedSeed } -> PaperSeedCheck,
+        ChangePassword { current: GatePassword, new: NewPassword } -> PasswordChanged,
         RunDueRotations { network: NetworkId, roles: NodeRoles } -> RotationRunReport,
         RotationStatus {} -> Vec<PendingRotation>,
         StartRecheck { networks: Vec<NetworkNodes>, settings: RecheckSettings } -> (),
@@ -138,29 +153,25 @@ commands! {
         PollLinking { receiver: ReceiverId } -> Option<ReplyEvent>,
         Receive { receiver: ReceiverId, timeout: Duration, interval: Duration } -> Handed,
         ConfirmDelivered { receiver: ReceiverId } -> (),
-        LastMailboxError { receiver: ReceiverId } -> Option<TransportError>,
-        LastIntroError { receiver: ReceiverId } -> Option<TransportError>,
+        InboxReads { receiver: ReceiverId } -> InboxReads,
         CloseReceiver { receiver: ReceiverId } -> (),
-        HistoryPage {
-            account: AccountId,
-            cursor: Option<HistoryCursor>,
-            size: HistoryPageSize,
-        } -> HistoryPage,
+        MarkConversationRead { account: AccountId, place: MessagePlace } -> (),
         DeleteConversation { account: AccountId } -> (),
-        HistoryUsage { account: AccountId } -> HistoryUsage,
         SetHistoryRetention { retention: Option<RetentionSetting> } -> (),
-        HistoryRetention {} -> Option<RetentionSetting>,
-        OutboxState { id: MessageId } -> Option<DeliveryState>,
-        OutboxStates { ids: Vec<MessageId> } -> Vec<Result<Option<DeliveryState>, HandleError>>,
+        ContactsToSend {
+            cursor: Option<ToSendCursor>,
+            size: ContactListPageSize,
+        } -> ToSendPage,
         ResendQueued {
             receiver: ReceiverId,
             account: AccountId,
-            card: ContactCard,
+            target: MessagingTarget,
             network: NetworkId,
         } -> ResendReport,
     }
     groups {
         Username(UsernameCommand),
+        Profile(ProfileCommand),
     }
 }
 
@@ -176,28 +187,34 @@ impl Command {
     pub(super) const fn care(&self) -> Care {
         match self {
             Self::Username(command) => command.care(),
+            Self::Profile(command) => command.care(),
             Self::Poll { .. }
             | Self::PollLinking { .. }
             | Self::Receive { .. }
             | Self::RunDueRotations { .. }
-            | Self::FetchContactProfile { .. }
+            | Self::NetworksAtNode { .. }
             | Self::LinkOffer { .. } => Care::Interruptible,
             Self::ContactCard { .. }
             | Self::PublishInbox { .. }
             | Self::AddContact { .. }
             | Self::Send { .. }
+            | Self::SendUnsent { .. }
+            | Self::KeepText { .. }
             | Self::Accept { .. }
             | Self::ConfirmSenders { .. }
-            | Self::OwnProfile { .. }
-            | Self::OwnDevices { .. }
-            | Self::PublishOwnProfile { .. }
-            | Self::ContactProfile { .. }
+            | Self::EndNetwork { .. }
+            | Self::UseNetworkAgain { .. }
+            | Self::KeepNode { .. }
+            | Self::AnswerOwnDeviceChange { .. }
+            | Self::AcknowledgeContactDeviceChange { .. }
             | Self::DeleteContact { .. }
-            | Self::ContactTrust { .. }
-            | Self::ContactSafetyNumber { .. }
+            | Self::SetContactLocalName { .. }
+            | Self::DeleteMessageRequest { .. }
+            | Self::DeleteMessageRequests { .. }
+            | Self::SetRefuseStrangers { .. }
             | Self::VerifyContact { .. }
             | Self::ReconfirmContact { .. }
-            | Self::CheckPaperSeed { .. }
+            | Self::ChangePassword { .. }
             | Self::RotationStatus { .. }
             | Self::StartRecheck { .. }
             | Self::StopRecheck { .. }
@@ -208,16 +225,12 @@ impl Command {
             | Self::LinkingStatus { .. }
             | Self::CancelLinking { .. }
             | Self::ConfirmDelivered { .. }
-            | Self::LastMailboxError { .. }
-            | Self::LastIntroError { .. }
+            | Self::InboxReads { .. }
             | Self::CloseReceiver { .. }
-            | Self::HistoryPage { .. }
+            | Self::MarkConversationRead { .. }
             | Self::DeleteConversation { .. }
-            | Self::HistoryUsage { .. }
             | Self::SetHistoryRetention { .. }
-            | Self::HistoryRetention { .. }
-            | Self::OutboxState { .. }
-            | Self::OutboxStates { .. }
+            | Self::ContactsToSend { .. }
             | Self::ResendQueued { .. } => Care::Whole,
         }
     }

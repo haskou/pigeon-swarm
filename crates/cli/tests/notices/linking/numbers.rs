@@ -9,9 +9,14 @@ use super::{
     NUMBERS_QUESTION_END, SENT_NOTE, Scene, failure, memory_slot, shown_code,
     up_to_the_account_numbers,
 };
+use pigeon_test_support::login_keychain;
 
 #[test]
 fn a_refused_account_number_on_the_new_device_wipes_what_it_received() {
+    if login_keychain::is_the_key_store_of(std::env::consts::OS) {
+        eprintln!("{}", login_keychain::NOT_RUN);
+        return;
+    }
     let scene = Scene::new();
     let before = scene.served_version();
     let _slot = memory_slot();
@@ -45,6 +50,10 @@ fn a_refused_account_number_on_the_new_device_wipes_what_it_received() {
 
 #[test]
 fn a_refused_account_number_on_the_existing_device_lists_nothing() {
+    if login_keychain::is_the_key_store_of(std::env::consts::OS) {
+        eprintln!("{}", login_keychain::NOT_RUN);
+        return;
+    }
     let scene = Scene::new();
     let before = scene.served_version();
     let _slot = memory_slot();

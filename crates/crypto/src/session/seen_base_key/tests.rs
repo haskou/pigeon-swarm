@@ -201,6 +201,34 @@ fn a_replay_after_its_record_was_lost_is_refused_by_the_seen_set() {
     assert_eq!(refused.err(), Some(CryptoError::DuplicateMessage));
 }
 
+/// The key a session names is that of the state it seals on: the seal does not change it, the
+/// receiver of the first message finds the same key, and a new state has another one.
+#[test]
+fn the_current_base_key_is_the_one_the_receiver_of_the_first_message_finds() {
+    let (alice, bob) = (Party::of(SEED_A, 1), Party::of(SEED_B, 2));
+    let published = published_without_one_time_prekey(&bob);
+    let mut start = alice.initiate(&bob, &published, clock());
+    let before = start.current_base_key().unwrap();
+
+    let first = alice.send_first(&mut start, b"first");
+
+    assert_eq!(start.current_base_key().unwrap(), before);
+    let bound = receive_first(&bob, &published.private, &alice, &Vec::new(), &first).unwrap();
+    let fresh = bound.fresh_state.expect("the message started a new state");
+    assert_eq!(fresh.base_key(), &before);
+    start
+        .start_new_state(
+            &alice.identity,
+            &alice.keys,
+            alice.device_id,
+            &bob.contact,
+            &published.bundle,
+            None,
+        )
+        .unwrap();
+    assert_ne!(start.current_base_key().unwrap(), before);
+}
+
 // When the port is asked.
 
 #[test]

@@ -129,6 +129,7 @@ fn t1_set_up_through_the_real_store_opens_and_a_replaced_value_does_not() {
         Some(&password),
         access,
         RamPolicy::Checked,
+        &|| {},
         &environment,
         &KeyProtectionCharter::mint(),
     )
@@ -145,6 +146,7 @@ fn t1_set_up_through_the_real_store_opens_and_a_replaced_value_does_not() {
         Some(&password),
         FactorAccess::new(&source, &locator),
         RamPolicy::Checked,
+        &|| {},
         &environment,
         &KeyProtectionCharter::mint(),
     );
@@ -206,6 +208,7 @@ fn a_rewrap_through_the_real_store_opens_and_the_superseded_value_does_not() {
         Some(&password),
         FactorAccess::new(&source, &locator),
         RamPolicy::Checked,
+        &|| {},
         &environment,
         &KeyProtectionCharter::mint(),
     )
@@ -215,6 +218,7 @@ fn a_rewrap_through_the_real_store_opens_and_the_superseded_value_does_not() {
         Some(&password),
         FactorAccess::new(&source, &superseded),
         RamPolicy::Checked,
+        &|| {},
         &environment,
         &KeyProtectionCharter::mint(),
     );
@@ -244,6 +248,7 @@ fn t2_on_an_absent_keychain_needs_a_password() {
         &wrapped,
         &password,
         RamPolicy::Checked,
+        &|| {},
         &environment,
         &KeyProtectionCharter::mint(),
     )
@@ -254,6 +259,7 @@ fn t2_on_an_absent_keychain_needs_a_password() {
             &wrapped,
             &other,
             RamPolicy::Checked,
+            &|| {},
             &environment,
             &KeyProtectionCharter::mint()
         )

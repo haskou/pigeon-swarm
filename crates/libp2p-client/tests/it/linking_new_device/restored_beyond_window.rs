@@ -49,7 +49,7 @@ async fn served_list(address: &str, account: &Account) -> VerifiedDeviceList {
     let account_id = account.account_id().unwrap();
     let mut directory = DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
             .await
             .unwrap(),
     );

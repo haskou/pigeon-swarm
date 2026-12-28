@@ -94,7 +94,7 @@ fn a_no_password_wrap_is_created_and_opened_through_the_adapter() {
     assert_eq!(source.call_order(), "prr");
     assert_eq!(wrapped.factor_kind_id(), 0x01);
     let (opened, raised) =
-        unlock_with_factor_ungated(&wrapped, None, access, RamPolicy::Checked, &desktop)
+        unlock_with_factor_ungated(&wrapped, None, access, RamPolicy::Checked, &|| {}, &desktop)
             .expect("unlock")
             .into_parts_ungated();
     assert!(opened.same_as(&root_key));
@@ -177,6 +177,7 @@ fn no_factor_call_happens_when_the_gate_refuses_an_unlock() {
         None,
         FactorAccess::new(&source, &locator),
         RamPolicy::Checked,
+        &|| {},
         &desktop,
     );
     assert_eq!(result.err(), NOT_ALLOWED);
@@ -188,6 +189,7 @@ fn no_factor_call_happens_when_the_gate_refuses_an_unlock() {
         None,
         FactorAccess::new(&enforced, &locator),
         RamPolicy::Checked,
+        &|| {},
         &mandatory,
     );
     assert_eq!(result.err(), NOT_ALLOWED);
@@ -207,6 +209,7 @@ fn an_adapter_of_another_kind_cannot_open_the_wrap_and_is_not_asked() {
         None,
         FactorAccess::new(&other, &locator),
         RamPolicy::Checked,
+        &|| {},
         &environment(PasswordRule::Optional, &gate),
     );
     assert_eq!(
@@ -232,6 +235,7 @@ fn a_password_for_a_no_password_wrap_is_refused_before_the_factor_call() {
         Some(&password),
         FactorAccess::new(&source, &locator),
         RamPolicy::Checked,
+        &|| {},
         &environment(PasswordRule::Optional, &gate),
     );
     assert_eq!(
@@ -301,6 +305,7 @@ fn key_loss_reported_by_the_adapter_reaches_the_caller() {
         None,
         FactorAccess::new(&lost, &locator),
         RamPolicy::Checked,
+        &|| {},
         &environment(PasswordRule::Optional, &gate),
     );
     assert_eq!(
@@ -330,6 +335,7 @@ fn another_device_key_does_not_open_the_wrap() {
         None,
         FactorAccess::new(&other, &locator),
         RamPolicy::Checked,
+        &|| {},
         &environment(PasswordRule::Optional, &gate),
     );
     assert_eq!(

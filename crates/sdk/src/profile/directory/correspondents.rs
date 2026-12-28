@@ -3,14 +3,27 @@
 //! device started a conversation with, replied to, or added as a contact. Only
 //! their active devices are sent a write grant; a stranger whose first message
 //! was never answered gets none. Only a user action writes the set; a received
-//! first message makes its sender a contact, never a correspondent. Kept by
-//! `pigeon_store::correspondents`, read by one enumeration (`grantees.rs`).
+//! first message makes its sender a contact, never a correspondent. Every one of
+//! those actions goes through one function (`stored_contacts/accept.rs`), which
+//! refuses an account marked changed. Kept by `pigeon_store::correspondents`,
+//! read by one enumeration (`grantees.rs`). What the contact list says of an
+//! accepted contact besides its names is read here too ([`AcceptedContact`]).
 
 use pigeon_crypto::account::AccountId;
-use pigeon_store::correspondents;
+use pigeon_store::correspondents::{self, AcceptedBy};
 
 use crate::identifiers::AccountId as SdkAccountId;
 use crate::{error::SdkError, profile::Profile};
+
+/// What the profile file says of an accepted contact for the contact list alone. No rule reads it.
+/// It says who wrote to the user, so it has no `Debug`, `Display` or `Serialize`.
+#[derive(Clone, Copy)]
+pub(crate) struct AcceptedContact {
+    /// What the user did when the account was accepted on this device.
+    pub(crate) by: AcceptedBy,
+    /// Whether a text of it was stored in the chat on this device since then.
+    pub(crate) heard_from: bool,
+}
 
 impl Profile {
     /// Makes `peer` an accepted correspondent: the user started a conversation
@@ -18,11 +31,11 @@ impl Profile {
     /// changes nothing.
     ///
     /// # Errors
-    /// `Store` (`CorrespondentMalformed`; the stored record is not
-    /// overwritten).
+    /// `ChangedIdentityNotAccepted` for an account marked changed that is no
+    /// accepted correspondent yet; `Store` (`CorrespondentMalformed`; the stored
+    /// record is not overwritten).
     pub(crate) fn add_correspondent_crypto(&self, peer: &AccountId) -> Result<(), SdkError> {
-        correspondents::add(&self.database, peer)?;
-        Ok(())
+        self.accept_account(peer)
     }
 
     /// Makes `peer` an accepted correspondent: the user started a conversation
@@ -30,8 +43,10 @@ impl Profile {
     /// changes nothing.
     ///
     /// # Errors
-    /// `Store` (`CorrespondentMalformed`; the stored record is not
-    /// overwritten).
+    /// [`SdkError::ChangedIdentityNotAccepted`] for an account marked changed
+    /// that is no accepted correspondent yet: the user compares its safety
+    /// number and reconfirms it first. `Store` (`CorrespondentMalformed`; the
+    /// stored record is not overwritten).
     pub fn add_correspondent(&self, peer: &SdkAccountId) -> Result<(), SdkError> {
         self.add_correspondent_crypto(peer.as_crypto())
     }

@@ -23,15 +23,12 @@
 # The targets `just fuzz-run` accepts.
 FUZZ_TARGETS=(
     zbus_message secret_service_reply canary
-    mailbox_wire directory_wire identity_records message_layers grants_and_proofs
+    mailbox_wire directory_wire identity_records message_layers grants_and_proofs tls_certificate
     linking contact_card webp_image session_message opened_payload key_files yamux_frames notify_wire
 )
 
 # The product-only features (`<package>:<feature>`): what the product workspace resolves and the fuzz
-# workspace does not, measured on 2026-11-22, each with why it reaches no fuzzed parser. The features
-# half of the parity fails on a product-only pair that is not listed here (a product member may have
-# switched on a feature that changes a parser the harness fuzzes without it) and on a listed pair that
-# is no longer product-only (stale). Every other package resolves the same features in both workspaces.
+# workspace does not, measured on 2026-12-22, each with why it reaches no fuzzed parser.
 FUZZ_PRODUCT_ONLY_FEATURES=(
     # Float functions through libm instead of std; the users here (asn1-rs, der-parser, the bignum
     # crates) parse integers and bytes, not floats.
@@ -43,15 +40,29 @@ FUZZ_PRODUCT_ONLY_FEATURES=(
     rusqlite:hooks rusqlite:wal
     # The pseudo-terminal calls of the terminal module and its tests; no parser.
     rustix:pty
-    # `alloc` is implied by `std`, which both workspaces resolve (used by a proc-macro of hax-lib).
-    serde_json:alloc
+    # `alloc`, or a `default` that is `std`, beside the `std` both workspaces resolve: no code of its own.
+    base64:default serde:alloc serde_core:alloc serde_json:alloc tracing-core:default
     # Dev-dependency of the pigeon-sdk tests for the paused clock; resolver 3 keeps it out of normal
     # builds, and no fuzzed parser runs a tokio timer.
     tokio:test-util
     # Serde impls of TOML datetimes for proc-macro-crate, a build-time macro helper; no shipped parser.
     toml_datetime:serde
-    # `default` is `std` of tracing-core, logging only.
-    tracing-core:default
+    # The client. `std`: Error, io and path impls. smallvec: layout, const constructors. stable_deref_trait: markers.
+    # Serde impls of flag sets and byte buffers. tinystr, zerovec: owned containers; no fuzzed parser builds one.
+    crypto-common:std digest:alloc digest:std form_urlencoded:std futures-executor:default getrandom:std
+    idna:std rand_core:alloc rand_core:std siphasher:default siphasher:std url:default url:std
+    smallvec:const_new smallvec:union stable_deref_trait:alloc stable_deref_trait:default
+    stable_deref_trait:std bitflags:serde bitflags:serde_core bytes:serde tinystr:alloc tinystr:default zerovec:alloc
+    # Source positions of build-time macros, and the bindings of browser and Windows calls: no parser.
+    proc-macro2:span-locations web-sys:{ExtendableEvent,FetchEvent,Request,Response,ResponseType}
+    web-sys:{Window,console} windows-sys:Win32_Globalization
+    # `arboard`, which the client brings in through the feature `pasteboard` of pigeon-platform (off in the
+    # fuzz workspace): the system calls and clipboard messages of the X11 and Windows backends; no parser.
+    rustix:system linux-raw-sys:system
+    windows-sys:Win32_System_DataExchange windows-sys:Win32_System_Ole
+    # The key handshake of a private network, set by pigeon-node alone: it reads 24 raw bytes and runs a
+    # stream cipher, no parser; `shake` makes the fingerprint of the key with it.
+    libp2p:pnet shake:alloc shake:default
 )
 
 fuzz_fail() {
@@ -127,42 +138,31 @@ print(f"fuzz: parity: {len(closure)} packages of the product closure ({len(produ
 PY
 }
 
-# fuzz_parity_features <root cargo metadata JSON> <fuzz cargo metadata JSON>
+# fuzz_parity_features <root features> <fuzz features>: files of fuzz_features rows.
 fuzz_parity_features() {
     python3 -I - "$1" "$2" "${FUZZ_PRODUCT_ONLY_FEATURES[*]}" <<'PY'
-import json, sys
-
-def nodes(path):
-    try:
-        with open(path, encoding="utf-8") as handle:
-            return json.load(handle)["resolve"]["nodes"]
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        sys.exit(f"fuzz: parity: {path} is not cargo metadata with a resolve: {error}")
-
-def name_version(node_id):
-    # Package id specs: `<source>#<name>@<version>`, `<source>#<version>` (the name is the last path
-    # segment), or the older `<name> <version> (<source>)`.
-    if " " in node_id:
-        name, version = node_id.split(" ")[:2]
-        return name, version
-    head, _, tail = node_id.rpartition("#")
-    if "@" in tail:
-        name, _, version = tail.rpartition("@")
-        return name, version
-    return head.rstrip("/").rsplit("/", 1)[-1], tail
+import sys
 
 failures = []
 
 def resolved(path, label):
-    # Every resolved entry counts: a name and version resolved twice (two sources) is refused, so no
-    # second entry goes unread.
+    # A row is `<name> v<version> [(<source>)]|<features>`. The host and target rows of one package are
+    # joined; a name and version from two sources is refused, so no second entry goes unread.
     found = {}
-    for node in nodes(path):
-        found.setdefault(name_version(node["id"]), []).append(set(node.get("features", [])))
+    try:
+        with open(path, encoding="utf-8") as handle:
+            rows = [row.partition("|") for row in handle.read().splitlines()]
+    except OSError as error:
+        sys.exit(f"fuzz: parity: {path} cannot be read: {error}")
+    for package, bar, features in rows:
+        if bar:
+            name, version, *source = package.replace(" (proc-macro)", "").split()
+            found.setdefault((name, version[1:]), {}).setdefault(" ".join(source), set()).update(
+                filter(None, features.removesuffix(" (*)").split(",")))
     for (name, version), each in sorted(found.items()):
         if len(each) != 1:
             failures.append(f"the {label} workspace resolves {name} {version} {len(each)} times")
-    return {key: set().union(*each) for key, each in found.items()}
+    return {key: set().union(*each.values()) for key, each in found.items()}
 
 root, fuzz = resolved(sys.argv[1], "product"), resolved(sys.argv[2], "fuzz")
 allowed = set()
@@ -179,10 +179,6 @@ product_zbus = next(features for (name, _), features in root.items() if name == 
 harness_zbus = next(features for (name, _), features in fuzz.items() if name == "zbus")
 if product_zbus != harness_zbus:
     failures.append(f"zbus features differ: product {sorted(product_zbus)}, fuzz {sorted(harness_zbus)}")
-# Every product crate is built as the product builds it: with no feature but the one pair below (none has
-# a default, and `test-support` is for tests only). Every other package both workspaces resolve has the same features in
-# both, but for the listed product-only pairs: the harness never builds a feature the product lacks, and
-# the product builds no feature the harness lacks that nobody reviewed.
 # The pairs a product crate resolves here: `pigeon-sdk` enables the first, `pigeon-key-protection` the second.
 product_resolved = {("pigeon-platform", "tokio-timer"), ("pigeon-key-protection-charter", "mint")}
 shared, seen = 0, set()
@@ -251,6 +247,13 @@ fuzz_no_panic_abort() {
     esac
 }
 
+# fuzz_features <manifest> <output>: one row per package and target kind of every workspace member, with
+# the features it resolves; cargo tree marks a repeated row with ` (*)`.
+fuzz_features() {
+    "${FUZZ_CARGO:-cargo}" tree --workspace --target all --locked --offline --prefix none \
+        -e normal,build,dev -f '{p}|{f}' --manifest-path "$1" >"$2"
+}
+
 # fuzz_parity <repository root>: the lock half always, the feature half with cargo.
 fuzz_parity() {
     local root=$1 work status=0
@@ -262,13 +265,11 @@ fuzz_parity() {
         fuzz_fail "parity: no temporary folder"
         return 1
     }
-    if "${FUZZ_CARGO:-cargo}" metadata --format-version 1 --locked --offline \
-        --manifest-path "$root/Cargo.toml" >"$work/root.json" &&
-        "${FUZZ_CARGO:-cargo}" metadata --format-version 1 --locked --offline \
-            --manifest-path "$root/fuzz/Cargo.toml" >"$work/fuzz.json"; then
-        fuzz_parity_features "$work/root.json" "$work/fuzz.json" || status=1
+    if fuzz_features "$root/Cargo.toml" "$work/root.txt" &&
+        fuzz_features "$root/fuzz/Cargo.toml" "$work/fuzz.txt"; then
+        fuzz_parity_features "$work/root.txt" "$work/fuzz.txt" || status=1
     else
-        fuzz_fail "parity: cargo metadata failed" || status=1
+        fuzz_fail "parity: cargo tree failed" || status=1
     fi
     rm -rf "$work"
     return "$status"
@@ -300,19 +301,14 @@ fuzz_check_target() {
     fuzz_fail "unknown target '${1-}' (known: ${FUZZ_TARGETS[*]})"
 }
 
-# fuzz_warm_base_image <dev>: print the base image tag of the fuzz image and make sure that image is
-# there, with `dev @build` only when it is absent. run.sh calls this inside `$(...)`, where errexit does
-# not apply (bash 3.2), so each call here ends in `|| return 1`: a failing daemon, `dev @image` or
-# `dev @build` reaches stderr and stops the run, never read as "absent" and never swallowed.
-# `dev @image` and `dev @build` return before any `docker run`, so no call here starts a container: an
-# extra `dev true` would create the card worktree's target volume (pigeon-target-<card>) empty, and the
-# card tier would pay a cold build.
+# fuzz_warm_base_image <dev>: print the base image tag of the fuzz image, building it with `dev @build`
+# only when it is absent. run.sh calls this inside `$(...)`, where errexit does not apply (bash 3.2), so
+# each call ends in `|| return 1`: a failing daemon or `dev` reaches stderr and stops the run, never read
+# as "absent". No call here starts a container: `dev true` would create the card volume empty.
 fuzz_warm_base_image() {
     local dev=$1 base present
     base=$("$dev" @image) || return 1
-    # `image ls -q` prints the id of a present image and nothing for an absent one. Taken on a line of
-    # its own with `|| return 1`, so a daemon error reaches stderr and stops the run, never read as
-    # "absent".
+    # `image ls -q` prints an id for a present image and nothing for an absent one.
     present=$(docker image ls -q "$base") || return 1
     if [[ -z $present ]]; then
         # Its output goes to stderr: the tag is this function's stdout.

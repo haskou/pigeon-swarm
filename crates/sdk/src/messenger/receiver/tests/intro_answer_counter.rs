@@ -7,7 +7,7 @@
 //! a blob that must not get one: a second receiver of the same profile open, a
 //! blob read through the own mailbox by `take_grants_from_mailbox`, a token an
 //! earlier open left behind (what keeps a blob the linking state takes, rule A1,
-//! from being answered), two devices whose `Put`s both fail answering each
+//! from being answered), two devices that both answer by intro answering each
 //! other's grant-only messages, and a delivery every node refuses. Every test
 //! has its control: the same scene with the one difference that makes an answer
 //! due, so a test cannot pass because nothing is ever answered.
@@ -52,14 +52,18 @@ use crate::{
     identity::AccountCreation,
     linking::InboxOutcome,
     mailbox_vault::MailboxVault as _,
-    messenger::{Opens, ProfileOpens, Receiver, pacing::OutboxPacing, receiver::ReceiverParts},
+    messenger::{
+        Opens, ProfileOpens, Receiver,
+        pacing::OutboxPacing,
+        receiver::{ReceiverParts, Renewal},
+    },
     port::{IntroNode, IntroSigner, OutboundNode, OwnIntroQueue, PutPermit, SendPermit},
     profile::{
         Profile, ReceiveError, Received, ReceiverDirectory, Replies,
         devices::grants::gate::IntroAnswer,
     },
     scripted::MemoryDirectory,
-    test_signing,
+    test_support::signing,
 };
 
 const PASSWORD: &str = "intro answer counterexample password";
@@ -110,7 +114,7 @@ async fn peer(seed: &'static [u8; 64]) -> (Peer, Published) {
     let account = profile.account(seed).unwrap();
     let key = profile.device_key_for_test();
     let mut published = DirectoryClient::new(MemoryDirectory::default());
-    let mut records = test_signing::first_records(
+    let mut records = signing::first_records(
         &account,
         key,
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -135,6 +139,7 @@ async fn peer(seed: &'static [u8; 64]) -> (Peer, Published) {
     profile
         .create(&SdkNetworkId::from_proto(public()), &SystemClock)
         .unwrap();
+    crate::profile::test_mailboxes::register_at_the_test_node(&profile, &public());
     profile
         .keep_created_records(
             &account_id,
@@ -186,11 +191,22 @@ impl Peer {
     }
 
     /// A second open of this peer's profile file, as a restart or another
-    /// process makes: bound B1 starts empty there.
+    /// process makes: bound B1 starts empty there, and the inbox is opened at the test node.
     fn other_open(&self) -> Profile {
         let path = self.directory.path().join("profile.db");
-        Profile::sharing_the_file(|| Profile::open_or_create(&path, PASSWORD.as_bytes(), self.seed))
-            .unwrap()
+        let profile = Profile::sharing_the_file(|| {
+            Profile::open_or_create(&path, PASSWORD.as_bytes(), self.seed)
+        })
+        .unwrap();
+        profile.note_reading_node(&public(), crate::test_profile_net::ADDRESS_ONE);
+        profile
+    }
+
+    /// Stores the records that `peer` published when this peer holds none of its account: a send
+    /// of the product stores the contact before it seals.
+    fn holds_the_contact(&self, peer: &Self) {
+        self.profile
+            .hold_contact_for_a_test(&peer.id(), &peer.identity_doc, &peer.device_list);
     }
 
     /// `self` seals `text` for the device of `to` in class `class`; `to_them` is
@@ -202,6 +218,7 @@ impl Peer {
         text: &[u8],
         class: SdkSizeClass,
     ) -> Vec<u8> {
+        self.holds_the_contact(to);
         let handle = self.profile.device_account().unwrap();
         self.profile
             .seal_for_device(
@@ -211,7 +228,7 @@ impl Peer {
                 SdkDeviceId::from_crypto(to.account.device_id()),
                 text,
                 crate::test_network::SENT_MS,
-                &SdkNetworkId::from_proto(public()),
+                &self.profile.use_for_tests(b"public"),
                 class,
                 clock(),
                 None,
@@ -389,9 +406,15 @@ fn receiver_of<'p>(
             named: NamedConnection(node.clone()),
             sends: sends.clone(),
         },
+        used: owner.use_for_tests(b"public"),
         mailbox,
         directory: Some(directory),
+        intro_renewal: Renewal::none(),
+        directory_renewal: Renewal::none(),
+        named_node: String::new(),
         pacing: Arc::new(OutboxPacing::new()),
+        class_u_node: None,
+        closing: crate::closing::Closing::never(),
     })
 }
 
@@ -399,7 +422,11 @@ fn receiver_of<'p>(
 fn is_message(polled: Option<&InboxOutcome>) -> bool {
     matches!(
         polled,
-        Some(InboxOutcome::Message(..) | InboxOutcome::UnconfirmedMessage(_))
+        Some(
+            InboxOutcome::Message(..)
+                | InboxOutcome::UnconfirmedMessage(_)
+                | InboxOutcome::MessageRequest { .. }
+        )
     )
 }
 
@@ -668,7 +695,8 @@ async fn a_token_left_by_a_failed_open_is_never_spent_on_the_next_blob() {
     );
 }
 
-// Two devices whose `Put`s both fail: each grant-only answer is a message from
+// Two devices that answer each other: each grant-only answer goes to the intro
+// queue only (never by `Put`, ADR 0021 section 2.16), so it is a message from
 // the other's intro queue. B1 answers each key once, and the exchange ends.
 
 #[tokio::test]
@@ -697,8 +725,8 @@ async fn a_control_message_from_the_intro_queue_is_answered_at_most_once_per_key
     );
     assert_eq!(
         alice_side.1.counts(),
-        (1, 1),
-        "Alice answers Bob: her Put is DENIED, then one intro"
+        (0, 1),
+        "Alice answers Bob with one intro and no Put, though she holds his grant"
     );
     bob_side
         .0
@@ -718,7 +746,7 @@ async fn a_control_message_from_the_intro_queue_is_answered_at_most_once_per_key
     );
     assert_eq!(
         bob_side.1.counts(),
-        (1, 1),
+        (0, 1),
         "the control: Bob answers a control message from his intro queue once"
     );
     alice_side
@@ -731,7 +759,7 @@ async fn a_control_message_from_the_intro_queue_is_answered_at_most_once_per_key
     );
     assert_eq!(
         alice_side.1.counts(),
-        (1, 1),
+        (0, 1),
         "Alice answered Bob's device in this open: she answers nothing, the exchange ends"
     );
     drop(alice_receiver);
@@ -752,7 +780,7 @@ async fn a_control_message_from_the_intro_queue_is_answered_at_most_once_per_key
     );
     assert_eq!(
         alice_side.1.counts(),
-        (2, 2),
+        (0, 2),
         "another open of Alice answers Bob again: a second control for Bob's same key"
     );
     bob_side
@@ -767,26 +795,112 @@ async fn a_control_message_from_the_intro_queue_is_answered_at_most_once_per_key
     );
     assert_eq!(
         bob_side.1.counts(),
-        (1, 1),
+        (0, 1),
         "Bob answers no second control message of the same device, network and version in one open"
     );
 }
 
-// The answer goes to the own named node, which may not hold the peer's mailbox
-// or intro queue: a delivery no node stores is
-// tried again at the next intro message, at most once per message and with the
-// same bounded cost, and never again once a node stored one.
+// Across opens B1 is empty again, so the held grant ends the exchange: a control
+// message whose grant this device already holds at that version brought nothing
+// new and gets no answer, in any open. A message with text is still answered.
 
 #[tokio::test]
-async fn a_delivery_no_node_stores_is_tried_once_per_new_intro_message_and_never_after_one_is_stored()
- {
+async fn a_later_open_does_not_answer_a_leftover_control_whose_grant_it_holds() {
+    let (alice, mut to_alice) = peer(mothers::provisioning_a()).await;
+    let (bob, _to_bob) = peer(mothers::provisioning_b()).await;
+    bob.profile.add_correspondent_crypto(&alice.id()).unwrap();
+    alice.profile.add_correspondent_crypto(&bob.id()).unwrap();
+    let alice_side = (Node::default(), Sends::default());
+    let bob_side = (Node::default(), Sends::default());
+    bob.writes_to_intro_queue(&alice, &mut to_alice, &alice_side.0, b"hello alice")
+        .await;
+    let mut first_open = receiver_of(
+        &alice.profile,
+        &alice_side.0,
+        &alice_side.1,
+        records_of(&bob).await.0,
+    );
+    let opened = first_open.poll().await.unwrap();
+    drop(first_open);
+    assert!(is_message(opened.as_ref()), "Bob's message opens");
+    assert_eq!(
+        alice.profile.received_grants().unwrap().len(),
+        1,
+        "Alice keeps the grant Bob's message carried"
+    );
+    assert_eq!(
+        alice_side.1.counts(),
+        (0, 1),
+        "the control: open 1 of Alice answers Bob's message by his intro queue"
+    );
+    alice_side.0.drop_oldest(BlobSource::IntroQueue);
+    bob_side
+        .0
+        .put(BlobSource::IntroQueue, alice_side.1.last_intro());
+    let mut bob_receiver = receiver_of(
+        &bob.profile,
+        &bob_side.0,
+        &bob_side.1,
+        records_of(&alice).await.0,
+    );
+    let control = bob_receiver.poll().await.unwrap();
+    assert!(
+        matches!(control, Some(InboxOutcome::Control)),
+        "Alice's answer opens as a control message"
+    );
+    assert_eq!(
+        bob_side.1.counts(),
+        (0, 1),
+        "the control: Bob held no grant of Alice, so her answer brought one and he answers it"
+    );
+    alice_side
+        .0
+        .put(BlobSource::IntroQueue, bob_side.1.last_intro());
+    let alice_reopened = alice.other_open();
+    let mut later_open = receiver_of(
+        &alice_reopened,
+        &alice_side.0,
+        &alice_side.1,
+        records_of(&bob).await.0,
+    );
+
+    let leftover = later_open.poll().await.unwrap();
+
+    assert!(
+        matches!(leftover, Some(InboxOutcome::Control)),
+        "Bob's answer opens as a control message in a later open of Alice"
+    );
+    assert_eq!(
+        alice_side.1.counts(),
+        (0, 1),
+        "a later open of Alice holds the grant Bob's control carries at its version: \
+         no answer, the exchange ends across opens"
+    );
+    alice_side.0.drop_oldest(BlobSource::IntroQueue);
+    bob.writes_to_intro_queue(&alice, &mut to_alice, &alice_side.0, b"are you there")
+        .await;
+    let next = later_open.poll().await.unwrap();
+    assert!(is_message(next.as_ref()), "Bob's next message opens");
+    assert_eq!(
+        alice_side.1.counts(),
+        (0, 2),
+        "the control: a message with text from the intro queue is still answered in that open"
+    );
+}
+
+// The answer goes to the own named node, which may not hold the peer's mailbox
+// or intro queue: a delivery no node stores leaves the device to the fan-out,
+// and no later intro message of the open is answered.
+
+#[tokio::test]
+async fn a_delivery_no_node_stores_is_tried_once_and_leaves_the_device_to_the_fan_out() {
     let Pair {
         alice,
         bob,
         mut to_bob,
     } = bob_accepted_alice().await;
-    // Alice accepts Bob too: her messages carry her grant, so Bob's answer
-    // tries a `Put` first.
+    // Alice accepts Bob too: her messages carry her grant, and still Bob's
+    // answer never tries a `Put` (ADR 0021 section 2.16).
     alice.profile.add_correspondent_crypto(&bob.id()).unwrap();
     let (node, sends) = (Node::default(), Sends::refusing_everything());
     let (directory, asked) = records_of(&alice).await;
@@ -808,14 +922,15 @@ async fn a_delivery_no_node_stores_is_tried_once_per_new_intro_message_and_never
     assert_eq!(
         bob.profile.received_grants().unwrap().len(),
         1,
-        "Bob holds Alice's grant: every answer tries a Put first"
+        "Bob holds Alice's grant, and no answer puts with it"
     );
     assert_eq!(
         tries,
-        [(1, 1), (2, 2), (3, 3), (3, 3)],
-        "one Put and one intro per new intro message while no node stores the answer; \
-         the third is stored, and the fourth message gets no answer"
+        [(0, 1); 4],
+        "no Put and one intro, also once the node would take the answer"
     );
+    let record = bob.profile.stored_fanout(alice.id().as_bytes()).unwrap();
+    assert!(record.is_some(), "Alice is still to be told");
     assert_eq!(
         asked.calls(Op::FetchBundle),
         0,

@@ -4,13 +4,16 @@
 //! store. The rules that decide are in [`crate::contacts`]; this module only
 //! moves the records between them and the database.
 
+use std::cell::Cell;
+
 use pigeon_crypto::account::AccountId;
+use pigeon_crypto::handle::name::HandleName;
 use pigeon_crypto::identity_records::device_list::reload::StoredRevocations;
 use pigeon_store::{
-    contacts::{self, ContactRecord, RevokedKey},
-    correspondents,
+    contacts::{self, ContactRecord},
     database::Transaction,
     error::{ContactError, StoreError},
+    kept_nodes as stored_kept_nodes,
 };
 
 use crate::identifiers::AccountId as SdkAccountId;
@@ -24,21 +27,58 @@ use crate::{
     error::{SdkError, StoreCause},
 };
 
-/// The writes of a caller that go in the transaction of the contact they belong to.
-type TransactionWrites<'a> = &'a dyn Fn(&Transaction<'_>) -> Result<(), StoreError>;
+pub(in crate::profile) mod accept;
+mod kept_nodes;
+
+use self::accept::{Accepted, AcceptedFrom};
+
+/// The writes of a caller that go in the transaction of the contact they belong to, given that
+/// contact as the transaction leaves it.
+type TransactionWrites<'a> = &'a dyn Fn(&Transaction<'_>, &StoredContact) -> Result<(), StoreError>;
 
 /// A contact as the store holds it and as the SDK reads it back.
-pub(in crate::profile) struct ReadContact {
+pub(crate) struct ReadContact {
     /// The record exactly as stored (the `expected` of the next compare-and-swap).
     record: ContactRecord,
     /// The contact, both records verified again.
     pub(in crate::profile) contact: StoredContact,
 }
 
+/// What it means that the profile holds no contact when a call stores the records it fetched.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::profile) enum NoContact {
+    /// The account is new to the profile: its records make its contact.
+    New,
+    /// The contact was held when the call began, so it was deleted while the call waited for a
+    /// node: nothing is written back.
+    Deleted,
+}
+
+impl NoContact {
+    /// For a call that began with a held contact (`held_at_start`) or with none.
+    pub(in crate::profile) const fn after(held_at_start: bool) -> Self {
+        if held_at_start {
+            Self::Deleted
+        } else {
+            Self::New
+        }
+    }
+}
+
 impl ReadContact {
     /// The record exactly as stored.
     pub(in crate::profile) const fn record(&self) -> &ContactRecord {
         &self.record
+    }
+
+    /// The contact, both records verified again.
+    pub(crate) const fn contact(&self) -> &StoredContact {
+        &self.contact
+    }
+
+    /// The contact alone, for a caller that commits nothing on it.
+    pub(crate) fn into_contact(self) -> StoredContact {
+        self.contact
     }
 }
 
@@ -72,6 +112,8 @@ impl Profile {
         &self,
         account_id: &AccountId,
     ) -> Result<Option<ReadContact>, SdkError> {
+        #[cfg(test)]
+        super::contact_rows::read_probe::count_contact_record();
         let Some(record) = contacts::load(&self.database, account_id)? else {
             return Ok(None);
         };
@@ -119,7 +161,8 @@ impl Profile {
     /// makes: stored together or not at all (ADR 0011 section 2.6, step 6). The
     /// same transaction deletes the session rows of every key `contact` newly
     /// revokes (point 6.5) after `also` wrote, and raises one removed-device
-    /// notice for each unless no contact was stored before.
+    /// notice for each and counts the devices `contact` adds, unless no contact
+    /// was stored before (point 6.6).
     pub(in crate::profile) fn store_contact_with(
         &self,
         account_id: &AccountId,
@@ -148,14 +191,7 @@ impl Profile {
             record: contact.to_record()?,
             contact: contact.clone(),
         };
-        let newly_revoked = revoked_rows::newly_revoked_by_store(read, &stored);
-        self.store_record_with(
-            account_id,
-            read.map(ReadContact::record),
-            &stored.record,
-            &newly_revoked,
-            also,
-        )?;
+        self.store_record_with(account_id, read, &stored, also)?;
         Ok(stored)
     }
 
@@ -169,33 +205,33 @@ impl Profile {
         basis: &ReadContact,
         also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
     ) -> Result<(), SdkError> {
-        let newly_revoked = revoked_rows::newly_revoked_by_store(Some(basis), basis);
         self.store_record_with(
             basis.contact.account_id_crypto(),
-            Some(&basis.record),
-            &basis.record,
-            &newly_revoked,
+            Some(basis),
+            basis,
             |writes, _| also(writes),
         )
         .map_err(SdkError::from)
     }
 
-    /// The transaction behind both: the swap of the contact, `also`, the
-    /// deletion of the rows of the keys `record` newly revokes and, when a
-    /// contact was stored before, one notice for each of those keys (those
-    /// `record` does not hold as revoked are counted in the aggregate); the
-    /// event goes out after the commit.
+    /// The transaction behind every write of a contact: the swap of `held` for
+    /// `new`, `also`, the deletion of the rows of the keys `new` newly revokes
+    /// and, when a contact was stored before, one notice for each of those keys
+    /// (those `new` does not hold as revoked are counted in the aggregate) and
+    /// the count of the devices `new` adds; the wake fires after the commit, and so does the
+    /// change of a name.
     fn store_record_with<E: From<StoreError>>(
         &self,
         account_id: &AccountId,
-        expected: Option<&ContactRecord>,
-        record: &ContactRecord,
-        newly_revoked: &[RevokedKey],
+        held: Option<&ReadContact>,
+        new: &ReadContact,
         also: impl FnOnce(&Transaction<'_>, bool) -> Result<(), E>,
     ) -> Result<(), E> {
+        let (expected, record) = (held.map(ReadContact::record), new.record());
+        let newly_revoked = revoked_rows::newly_revoked_by_store(held, new);
         let keys: Vec<_> = newly_revoked.iter().map(|(_, key)| *key).collect();
         let queue = self.queue_drop();
-        let removed = self.database.transaction::<_, E>(|writes| {
+        let raised = self.database.transaction::<_, E>(|writes| {
             // Also when the contact is unchanged: replacing a record by itself
             // is how the transaction checks that the stored contact still is
             // the one read. Another handle may have stored a revocation in the
@@ -204,18 +240,31 @@ impl Profile {
             also(writes, tombstone_removed)?;
             revoked_rows::delete_rows(writes, account_id, &keys, &queue)?;
             // The notices come from the same diff, in the same transaction:
-            // the revocation and its notice are stored together or not at all
+            // the list and its notices are stored together or not at all
             // (ADR 0011 section 2.6, merge list, point 6.6).
             Ok(contact_device_notices::raise(
                 writes,
                 account_id,
-                expected,
-                record,
-                newly_revoked,
+                held,
+                new,
+                &newly_revoked,
             )?)
         })?;
         // After the commit only: a rolled-back transaction announces nothing.
-        self.contact_events.removed(removed);
+        if raised {
+            self.contact_device_notices.wake();
+        }
+        // Other keys can end the check of the held profile, and with it the name. The first record
+        // of an accepted account (one the linking carried over) makes it a listed contact; when the
+        // acceptance does not read back it is told too, for a change too many costs one read and a
+        // missing one leaves an old name on the screen.
+        let renamed = match expected {
+            Some(held) => held != record,
+            None => self.is_correspondent_crypto(account_id).unwrap_or(true),
+        };
+        if renamed {
+            self.name_changes.tell(account_id);
+        }
         Ok(())
     }
 
@@ -271,54 +320,108 @@ impl Profile {
             .map(|stored| stored.contact)
     }
 
-    /// As [`Profile::accept_contact_answers`] for records of `source`, returning
-    /// the contact with the record it was stored as (or read as, when the answers
-    /// taught nothing and nothing was written): the basis of the compare-and-swap
-    /// of a send that decides on the contact it just settled.
+    /// Adds the contact that `answers` prove, for an account that came from no card and no entry
+    /// of a lookup (the first sight of an account the linking carried): as
+    /// [`Profile::accept_contact_answers`], and then `account_id` joins the
+    /// accepted correspondents (ADR 0021 section 2.5) in a transaction of its
+    /// own ([`Profile::accept_on`]), only when the fold reports no refusal
+    /// (point 6.1) and the account is not marked changed. What the answers
+    /// taught, a mark included, stays stored when the account is not accepted.
+    /// Inside this crate only.
+    ///
+    /// # Errors
+    /// As there, and those of [`Profile::accept_on`];
+    /// `ChangedIdentityNotAccepted` also when the answers were refused and
+    /// brought the mark.
+    pub(crate) fn add_contact_from_answers(
+        &self,
+        account_id: &AccountId,
+        answers: &[(&[u8], &[u8])],
+    ) -> Result<StoredContact, SdkError> {
+        self.add_contact_answered(account_id, answers, AcceptedFrom::Other, &|_, _| Ok(()))
+            .map(|accepted| accepted.contact)
+    }
+
+    /// As [`Profile::add_contact_from_answers`] for the account of an entry a username lookup
+    /// found: the contact is also labelled with `username`, the name of that entry, in the same
+    /// write that makes it a correspondent. A refused add stores no label. The label is not an
+    /// identity: the account is the one the answers prove. An entry names no node, so the nodes
+    /// kept with the contact are deleted with that write; the answer says whether there were any.
+    pub(crate) fn add_contact_from_entry_answers(
+        &self,
+        account_id: &AccountId,
+        answers: &[(&[u8], &[u8])],
+        username: &HandleName,
+    ) -> Result<(Accepted, bool), SdkError> {
+        // Read after the commit only: a transaction that rolls back is the error of the add.
+        let removed = Cell::new(false);
+        let accepted = self.add_contact_answered(
+            account_id,
+            answers,
+            AcceptedFrom::Entry(username),
+            &|writes, _| {
+                removed.set(stored_kept_nodes::delete_in(writes, account_id)?);
+                Ok(())
+            },
+        )?;
+        Ok((accepted, removed.get()))
+    }
+
+    /// The body of every add: the contact with what the answers taught of it, whose active devices
+    /// then count as fetched in this open, then its correspondent record, the texts of its message
+    /// request, its label and the writes of `also` in one transaction.
+    fn add_contact_answered(
+        &self,
+        account_id: &AccountId,
+        answers: &[(&[u8], &[u8])],
+        from: AcceptedFrom<'_>,
+        also: TransactionWrites<'_>,
+    ) -> Result<Accepted, SdkError> {
+        let basis = self
+            .accept_answers_into_basis(Source::Served, account_id, answers)
+            .map_err(|refused| self.refusal_of_records(account_id, refused))?;
+        self.record_fetched_devices(basis.contact());
+        self.accept_on(basis, from, also)
+    }
+
+    /// [`Profile::accept_answers_after_wait`] for a caller to which an account with no contact is
+    /// always a new one: an add, and a caller that waited for no node since it read the contact.
     pub(in crate::profile) fn accept_answers_into_basis(
         &self,
         source: Source,
         account_id: &AccountId,
         answers: &[(&[u8], &[u8])],
     ) -> Result<ReadContact, SdkError> {
-        self.settle_answers(source, account_id, answers, None)
+        self.accept_answers_after_wait(source, account_id, answers, NoContact::New)
     }
 
-    /// Adds the contact the answers of a card's nodes prove: as
-    /// [`Profile::accept_contact_answers`], and `account_id` joins the accepted
-    /// correspondents (ADR 0021 section 2.5) in the **same** transaction, only
-    /// when the fold reports no refusal (point 6.1). Inside this crate only.
-    /// Errors: as there; `CorrespondentMalformed` writes nothing.
-    pub(crate) fn add_contact_from_answers(
-        &self,
-        account_id: &AccountId,
-        answers: &[(&[u8], &[u8])],
-    ) -> Result<StoredContact, SdkError> {
-        let add_correspondent =
-            |writes: &Transaction<'_>| correspondents::add_in(writes, account_id);
-        self.settle_answers(
-            Source::Served,
-            account_id,
-            answers,
-            Some(&add_correspondent),
-        )
-        .map(|stored| stored.contact)
-    }
-
-    /// The decision and the store behind both: folds `answers`, stores what
-    /// they taught in one compare-and-swap and, when `when_accepted` is given
-    /// and none was refused, makes its writes in that transaction; a lost swap
+    /// The decision and the store behind every acceptance of records, as
+    /// [`Profile::accept_contact_answers`] for records of `source`: folds
+    /// `answers` and stores what they taught in one compare-and-swap; a lost swap
     /// decides again (`SWAP_ROUNDS`). A proved identity change
-    /// (`contacts::conflict`) is marked on every exit.
-    fn settle_answers(
+    /// (`contacts::conflict`) is marked on every exit. Returns the contact with
+    /// the record it was stored as (or read as, when the answers taught nothing
+    /// and nothing was written): the basis of the compare-and-swap of a send or an
+    /// add that decides on the contact it just settled.
+    ///
+    /// `no_contact` says what it means that none is held now. It is asked of the read that each
+    /// swap is decided on, so a contact deleted between that read and the swap is caught too.
+    ///
+    /// # Errors
+    /// `ProfileNotAContact` for a contact that was deleted ([`NoContact::Deleted`]), with nothing
+    /// written; else as [`Profile::accept_contact_answers`].
+    pub(in crate::profile) fn accept_answers_after_wait(
         &self,
         source: Source,
         account_id: &AccountId,
         answers: &[(&[u8], &[u8])],
-        when_accepted: Option<TransactionWrites<'_>>,
+        no_contact: NoContact,
     ) -> Result<ReadContact, SdkError> {
         for _ in 0..SWAP_ROUNDS {
             let read = self.read_contact(account_id)?;
+            if read.is_none() && no_contact == NoContact::Deleted {
+                return Err(SdkError::ProfileNotAContact);
+            }
             let deleted = self.deleted_contact_revocations(account_id, read.as_ref())?;
             let held = read.as_ref().map(|read| &read.contact);
             let trust = self.trust_before_acceptance(account_id, held)?;
@@ -345,14 +448,10 @@ impl Profile {
                 }
                 Folded::Unchanged => {
                     let basis = read.ok_or(StoreError::Contact(ContactError::ContactMalformed))?;
-                    if when_accepted.is_none() && change.is_none() {
+                    if change.is_none() {
                         return Ok(basis);
                     }
-                    let writes = |transaction: &Transaction<'_>| {
-                        when_accepted.map_or(Ok(()), |writes| writes(transaction))?;
-                        mark(transaction)
-                    };
-                    match self.commit_on_unchanged_contact(&basis, writes) {
+                    match self.commit_on_unchanged_contact(&basis, mark) {
                         Ok(()) => return Ok(basis),
                         Err(SdkError::Store(StoreCause(StoreError::Contact(
                             ContactError::ContactChanged | ContactError::TrustChanged,
@@ -365,13 +464,8 @@ impl Profile {
             };
             before_fold_store();
             // What the answers taught is stored first, then the refusal is
-            // reported (ADR 0011 section 2.6, merge list, point 6.1); a refusal
-            // also keeps the writes of `when_accepted` out of the transaction.
-            let writes = when_accepted.filter(|_| refusal.is_none());
-            let stored = self.store_contact_with(account_id, read.as_ref(), &contact, |tx| {
-                writes.map_or(Ok(()), |writes| writes(tx))?;
-                mark(tx)
-            });
+            // reported (ADR 0011 section 2.6, merge list, point 6.1).
+            let stored = self.store_contact_with(account_id, read.as_ref(), &contact, mark);
             return match stored {
                 Ok(stored) => refusal.map_or(Ok(stored), Err),
                 Err(SdkError::Store(StoreCause(StoreError::Contact(
@@ -399,4 +493,4 @@ fn before_fold_store() {
 const fn before_fold_store() {}
 
 #[cfg(test)]
-mod tests;
+pub(in crate::profile) mod tests;

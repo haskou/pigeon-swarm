@@ -26,6 +26,7 @@ use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::notify::{
     IntroNotifySubscribe as IntroNotifyLayout, MailboxNotifySubscribe as MailboxNotifyLayout,
 };
+use pigeon_proto::mailbox_v1::{INTRO_NOTIFY_DOMAIN, MAILBOX_NOTIFY_DOMAIN};
 
 /// The device id of the intro vector.
 const DEVICE_ID: u8 = 3;
@@ -131,7 +132,11 @@ fn the_mailbox_vector_has_the_oracle_bytes_and_verifies() {
     let mailbox_id = MailboxId::new(from_hex(MAILBOX_ID).try_into().expect("32 bytes"));
     assert_eq!(key.mailbox_id(), mailbox_id);
     assert_eq!(
-        MailboxNotifySubscribe::signed_bytes(&peer, &mailbox_id, &nonce()),
+        MailboxNotifySubscribe::signed_fields(&peer, &mailbox_id, &nonce()).map(|fields| [
+            MAILBOX_NOTIFY_DOMAIN.as_bytes(),
+            &fields
+        ]
+        .concat()),
         Ok(from_hex(MAILBOX_SIGNED))
     );
     let subscribe = mailbox_subscribe(MAILBOX_SUBSCRIBE);
@@ -177,7 +182,8 @@ fn the_intro_vector_has_the_oracle_bytes_and_verifies() {
     let account: [u8; 32] = from_hex(ACCOUNT_ID).try_into().expect("32 bytes");
     let device = DeviceId::new(DEVICE_ID).expect("device id");
     assert_eq!(
-        IntroNotifySubscribe::signed_bytes(&peer, &account, device.get(), &nonce()),
+        IntroNotifySubscribe::signed_fields(&peer, &account, device.get(), &nonce())
+            .map(|fields| [INTRO_NOTIFY_DOMAIN.as_bytes(), &fields].concat()),
         Ok(from_hex(INTRO_SIGNED))
     );
     let subscribe = intro_subscribe(INTRO_SUBSCRIBE);

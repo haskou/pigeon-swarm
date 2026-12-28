@@ -1,13 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Running a node
 
-`pigeon-node` is the node of the public network. Today it keeps mailboxes:
+`pigeon-node` is the node of the public network, and of the private networks its
+owner lists. Today it keeps mailboxes:
 clients store end-to-end encrypted blobs in them for their owners. Registering,
 reading and writing a mailbox are served on `/pigeon/mailbox/1` (see
 [Mailbox registrations](#mailbox-registrations-and-the-database-schema) and
 [Writing to a mailbox](#writing-to-a-mailbox)); identity records are served on
-`/pigeon/directory/0`. The node never sees plaintext. Swarm storage,
-private networks and governance are not part of it yet.
+`/pigeon/directory/0`. The node never sees plaintext. A private network has its
+own connections and its own stores, which no released client opens yet
+(see [Private networks](#private-networks)). Swarm storage and
+governance are not part of the node yet.
 
 Build and tooling details are in [the developer guide](../dev.md); the
 companion client is described in [the command line client](cli.md).
@@ -28,8 +31,8 @@ companion client is described in [the command line client](cli.md).
 - An operator key file: 32 random bytes in an owner-only file outside the data directory, made once with
   `pigeon-node operator-key create` (see [The node key](#the-node-key)). The node refuses to serve without it.
 - Inbound reachability on the addresses it listens on.
-- At least 2 GiB of memory at the defaults with QUIC off; less memory, or QUIC on, needs lower limits (see
-  [Memory a node needs](#memory-a-node-needs)).
+- At least 2 GiB of memory at the defaults with QUIC off and no private network; private networks, QUIC or less memory
+  need more memory or lower limits (see [Memory a node needs](#memory-a-node-needs)).
 
 There is **no configuration file**. Every setting is a command-line flag with an
 environment variable fallback (`PIGEON_...`); a flag wins over its variable.
@@ -46,7 +49,7 @@ naming the flag when a value cannot work.
 
 **The node's own secrets in it.** The node keeps its identity across restarts (see [The node key](#the-node-key)); the files are sealed under the operator key, so a copy of the data directory alone does not hold the key. One process works on a data directory at a time: the node takes an exclusive lock on it before it reads a key file or opens a database, and so does every command that reads a key file or opens a node database. Such a command takes the lock with a try that never waits and refuses with an "in use" error while a node serves or another command runs; only `health` (it reads the status file) and `operator-key create` (it writes a file outside the data directory) take no lock and run beside a serving node.
 
-The check compiles on Linux only: extended ACLs of macOS and BSD and the DACLs of Windows are not in `st_mode`, and the node ships as one Linux image, so every other target refuses to start instead of checking nothing. Out of scope, as in the threat model (sections 2.3, 2.4 and 2.8): root and `CAP_DAC_OVERRIDE`, code running as the node's own user, and file systems whose mode comes from mount options (`vfat`, CIFS), which are trusted as the kernel reports them.
+The data-directory check runs on Linux and macOS (one unix body); on macOS it also refuses the directory, an ancestor or an entry whose access list (extended ACL) may give access to others, since macOS checks such a list before the mode bits, or whose access list cannot be read; deny entries, such as the `everyone deny delete` of a home folder, pass. The message names the refused object, which can be a folder above the directory, and which of the two it is: use a private folder of your own, or ask the administrator of the computer. The node ships as one Linux image and opens its key files on Linux only; every other target, macOS included, refuses (the DACLs of Windows are not in `st_mode`) instead of checking nothing. The macOS check above has been proven on a real Mac, but the node has not been built and run natively on a Mac, and no macOS build is supported. Out of scope, as in the threat model (sections 2.3, 2.4 and 2.8): root and `CAP_DAC_OVERRIDE`, code running as the node's own user, and file systems whose mode comes from mount options (`vfat`, CIFS), which are trusted as the kernel reports them.
 
 ## The node key
 
@@ -172,17 +175,139 @@ then refuses that port with its error, naming the protocol and the port, and the
 instance takes another port at its next allocation, so its address changes and
 the addresses that peers cached and the invitations that carry it go stale.
 
+### Private networks
+
+`--private-network <network id>` makes the node take part in a private network: it
+runs a second libp2p instance with an identity, a port and connection limits of its
+own. Only a node that holds the key of the network can connect to it. Today such an
+instance keeps connections between the nodes of the network and nothing more. Clients
+do not connect to it: they use the `--listen` addresses of the node for every network
+(see [The stores of a private network](#the-stores-of-a-private-network)).
+
+- **The key.** The node reads it from `pnet.<instance>.v1` in the data directory, a
+  file sealed under the operator key like the other node keys, where `<instance>` is
+  the SHA-256 of the network id in hexadecimal. No setting takes a key, and no
+  command of this release makes that file yet. Without the file the node warns once
+  with the path and serves everything else. A file that does not open (another
+  operator key sealed it, or it belongs to another network) refuses the start.
+- **The address.** One TCP address for each network, `0.0.0.0` with a port of the
+  [port range](#port-range) unless `--private-listen` gives another. The log line
+  `private network listening` shows the full address with the `PeerId`, for the
+  `--private-peer` of the other nodes. There is no QUIC.
+- **The peers.** The node dials the `--private-peer` addresses of each network again
+  while they are down, every `--redial-secs`. It learns no other address.
+- **The connections.** Each network takes `--private-max-incoming-connections` out of
+  `--max-incoming-connections`, one for each of its `--private-peer` addresses among
+  them. The public network keeps the rest, and the node refuses to start when that is
+  less than half: at the defaults, with more than 3 private networks. With 1, 2 or 3
+  networks the public network has 102, 86 or 70 connections, and
+  `--max-incoming-per-ipv6-32` falls with them, from 64 to 55, 46 or 37. Each private
+  network has `--max-pending-incoming` handshake slots of its own.
+
+### The stores of a private network
+
+A client names the network of a connection in its first request; a connection that
+names none is in the public network. Each private network has records and mailboxes of
+its own, in the folder `networks/<instance>/` of the data directory, with the same
+three files as the public ones: `directory.db`, `mailboxes.db` and `intro.db`. For a
+network that this node does not serve it gives the same answer as for one that the
+client is not in, 50 ms after the request, or a whole multiple of that on a busy node.
+What an outsider can still see is how busy the node is: a write in the public network
+waits for the same disk as the writes of a private one. A network whose place must stay
+hidden gets a host of its own.
+
+- **What the node serves today.** A client that names the network can register, read and
+  write a mailbox there. The command line names it with `--network`; the desktop client
+  names only the public one. The records and the intro queues of a private network
+  answer to a connection that proved a device of a member, and the command line makes
+  that proof.
+- **The members.** You decide who is in the network, with the commands of
+  [The members of a private network](#the-members-of-a-private-network).
+- **The mailboxes.** `--private-max-mailboxes <network id>=<n>` lets a private network
+  take mailboxes, each with an [admission token](#admission-tokens) of that network. It
+  has no default: without it the network takes none.
+- **The disk.** Each private network gets 1/8 of `--max-total-bytes`, of the intro
+  budget and of the share of the usernames. The public network keeps the rest. The
+  node refuses to start with more than 4 private networks, and with an
+  `--intro-budget-bytes` under 128 MiB when it has one: 1/8 of it must be a budget of
+  at least 16 MiB. The default budget is 128 MiB with a private network, 64 MiB
+  without: a node with private networks starts with the defaults. This budget comes on
+  top of `--max-total-bytes`, and the log names it at the start when it was raised.
+- **The files.** The node makes the folder at the first start of a network and logs one
+  line. From then on it never makes a file of it new. When one is missing, unreadable
+  or damaged, that network is closed until the next start: the node logs one error with
+  the path, writes nothing to the folder and serves everything else. Put the file back
+  from a backup of the whole folder and start again.
+- **The empty folder.** `networks/none/` holds no row, ever. The node refuses to start
+  when it does.
+- **The start.** The node checks every file of its private networks before it listens, so
+  full networks make a start longer (see [How long a start takes](#how-long-a-start-takes)).
+
+### The members of a private network
+
+A private network takes no new account from a client. You bring each one in, on the data
+directory of the node and with the same `--private-network`:
+
+```sh
+pigeon-node --data-dir /data --private-network 0a1b network-member add --network 0a1b <file>
+pigeon-node --data-dir /data --private-network 0a1b network-member list --network 0a1b
+pigeon-node --data-dir /data --private-network 0a1b network-member remove --network 0a1b <account id>
+```
+
+- `add` takes a file with the signed identity document and the signed device list of one
+  account. Both are public. The file holds, for each of the two in that order, its length
+  in 4 bytes (big-endian) and its bytes, 65 520 at most, and nothing else. The person makes
+  it with [`pigeon-cli join-network`](cli.md#join-network). The node checks both records as it checks a publish,
+  and the document must list the network. It prints three lines: `added <account id>`,
+  `device-list-version <number>` and `active-devices <number>`. The file does not say who
+  made it, nor whether its device list is the newest: compare the three with those that the person
+  gives you over another way. A lower version, or more active devices, means an older list,
+  in which a device that the person revoked can still be active: ask for a new file and
+  add that one too. With later records of a member it stores them, and he keeps his place.
+  When it refuses the device list of a member as older or because a revoked device is in
+  it, it still stores what the list revokes. When only the identity document is older, it
+  still stores the list. The refusal says what was stored.
+- A network holds at most 28 672 accounts. `add` refuses one more, says the number and
+  stores nothing.
+- `list` prints one line for each account: `<account id> lists_network yes active_devices 2`.
+  An account with `no` left the network by a newer document of its own. It has no access,
+  and it keeps its place until you remove it.
+- `remove` deletes the records of the account in this network and frees its place. Its
+  access ends at its next request, also on a connection that is open; a notice stream
+  that is open ends within seconds.
+- After `remove` the node has forgotten which devices of the account were revoked. Add it
+  again only with a file made now: an old one brings a revoked device back until another
+  device of the account, one that uses the network, checks its list at your node. That
+  device sends the newer list by itself, normally within 45 minutes while it is open.
+- `remove` leaves the mailboxes, because a mailbox names no account and the node cannot
+  tell whose it is. Who holds the key of a mailbox goes on using it, and it stays in the
+  count of `--private-max-mailboxes`; no command removes it. Take back a token that was
+  not used with `admission-token revoke`.
+- The running node deletes the first messages that wait for a device that you revoked or
+  removed. When the node was stopped, or did not have the account or the device in
+  memory, they stay until they expire, at most `--intro-expiry-days`. No revoked or
+  removed device can read them.
+
+The commands take no lock and run beside a serving node, which takes a new account within
+2 seconds. When it could not read a change, or more than 1 024 came at once, it reads
+every account again, which took up to 6.5 seconds for a full network. The commands make no file: start
+the node once with the network first. They refuse a file with other tables than this
+version writes and leave it as it is, as the start does. An account that you added is not
+in the log.
+
 ### QUIC listener
 
 The node does not listen on QUIC unless you ask for it. The default `--listen`
 is TCP only, and it stays so until a distributed DoS run in milestone M5 shows
 that the node holds up under a flood of QUIC Initials ([ADR 0003 section
 6.1](../adr/0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)).
-Planned work (a patched QUIC transport that can answer an Initial with a Retry,
-and a limit of Initials per source) lowers the cost for an owner who turns QUIC
-on; it does not change the default.
+The QUIC transport of the node can answer an Initial from an unknown source with
+a Retry and can cap the attempts that wait, but the node turns on neither of them
+yet. That, and a limit of Initials per source, is planned work that lowers the
+cost for an owner who turns QUIC on; it does not change the default.
 Dialling out over QUIC (`--peer` with a `quic-v1` address) is not affected: a
-node with no QUIC listener answers no QUIC handshake.
+node with no QUIC listener answers no QUIC handshake. When another node answers
+at the address of a peer, the dial fails before your node has shown its ID.
 
 To turn it on, pass a QUIC address to `--listen`, for example
 `--listen /ip4/0.0.0.0/tcp/4001 --listen /ip4/0.0.0.0/udp/4001/quic-v1` (in the
@@ -242,6 +367,11 @@ meaning and what validation refuses.
 | `--listen <multiaddr>` | `PIGEON_LISTEN` | `/ip4/0.0.0.0/tcp/0` (TCP on any interface, port 0) | Address to listen on. Repeat the flag, or comma-separate in the variable. At least one is required. Port 0 takes a free port of the port range; any other port is registered as given and refused when another listener holds it (see [Ports and addresses](#ports-and-addresses)). An address that is not plain TCP is accepted and warned about once at start (the cost is stated at the end of "Ports and addresses"). |
 | `--port-range-start <port>` | `PIGEON_PORT_RANGE_START` | 29169 | First port that automatic allocation hands out. 1024 to 65535, not above `--port-range-end` (see [Port range](#port-range)). |
 | `--port-range-end <port>` | `PIGEON_PORT_RANGE_END` | 29998 | Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start`. |
+| `--private-network <network id>` | `PIGEON_PRIVATE_NETWORKS` | none | A private network this node runs, as the lowercase hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the variable; a network twice is refused, and so is `7075626c6963`, the public network). At most 4. It runs only when its sealed key file is in the data directory (see [Private networks](#private-networks)). |
+| `--private-listen <network id>=<address>` | `PIGEON_PRIVATE_LISTEN` | none | The one listen address of a private network: `/ip4/<address>/tcp/<port>` or `/ip6/<address>/tcp/<port>`. A network without one listens on `/ip4/0.0.0.0/tcp/0`. Port 0 takes a port of the [port range](#port-range). |
+| `--private-peer <network id>=<address>` | `PIGEON_PRIVATE_PEERS` | none | A peer that a private network dials: `/ip4/<address>/tcp/<port>/p2p/<peer-id>`, or with `/ip6`. At most 8 for each network, each peer once. |
+| `--private-max-mailboxes <network id>=<n>` | `PIGEON_PRIVATE_MAX_MAILBOXES` | none | Most mailboxes of a private network; each new one needs an admission token. Without it the network takes no mailbox. The share of the network, 1/8 of `--max-total-bytes`, divided by this value must be at least 1 MiB (see [The stores of a private network](#the-stores-of-a-private-network)). |
+| `--private-max-incoming-connections <n>` | `PIGEON_PRIVATE_MAX_INCOMING_CONNECTIONS` | 16 | Connections of each private network, taken from `--max-incoming-connections`, one for each of its peers among them. More than the number of `--private-peer` of any network, and low enough that the public network keeps at least half of the total. |
 | `--accepted-pow-difficulty <bits>` | `PIGEON_ACCEPTED_POW_DIFFICULTY` | 28 | Bits of proof of work the node will require in the `PeerId` of every peer (see [The node key](#the-node-key)); every peer that opens node protocols is checked against it (see [Connection classes](#connection-classes)), and it is validated at start. The protocol floor, 28, to the ceiling, 40: zero, a value below the floor and a value above the ceiling are refused at start. A value above the floor will only isolate this node from peers that hold less, and the node grinds its own proof at the larger of this value and the difficulty of its release. |
 | `--proof-deadline-secs <n>` | `PIGEON_PROOF_DEADLINE_SECS` | 5 | Seconds a new connection has, from the moment it is established, to prove itself (a verified proof of work) or to open its first client request; a connection that has neither by then is closed, whatever it has sent. 1 to 30. |
 | `--peer-cache-entries <n>` | `PIGEON_PEER_CACHE_ENTRIES` | 256 | Most entries of the peer cache: the peers this node proved on connections it opened, kept in one file of the data directory so that a restart has somewhere to dial. 256 to 4096: zero, a value below 256 and a value above 4096 are refused at start. One group of source networks (an IPv4 `/16` or an IPv6 `/32`) holds at most a 32nd of the cap, so a cap of 256 needs 32 networks to fill. The cache holds no signature and no secret, and a file that is too large or not canonical is not loaded: the node starts with an empty cache and logs one line. The node reads the file at start and writes it as it proves peers (see [How a node finds its first peers](#how-a-node-finds-its-first-peers)). |
@@ -254,15 +384,14 @@ meaning and what validation refuses.
 | `--mailbox-admission <mode>` | `PIGEON_MAILBOX_ADMISSION` | closed | How a mailbox the node does not hold comes in: `closed` (none; the node only serves the mailboxes it already has), `token` (each new mailbox needs one single-use admission token that you issue, see [Admission tokens](#admission-tokens)) or `open` (anyone, one source prefix at most its share, see [The share of one source prefix](#the-share-of-one-source-prefix)). `token` and `open` need `--max-mailboxes`. |
 | `--mailbox-prefix-divisor <n>` | `PIGEON_MAILBOX_PREFIX_DIVISOR` | 64 | On an `open` node, one source prefix may hold at most `--max-mailboxes` divided by this number of mailboxes, and never fewer than 8 (see [The share of one source prefix](#the-share-of-one-source-prefix)). 2 to 1024. Unused by `closed` and `token`. |
 | `--max-mailboxes <n>` | `PIGEON_MAX_MAILBOXES` | none | Most mailboxes kept; over it, a registration of a mailbox the node does not hold gets a quota error (`QUOTA_EXCEEDED`) and nothing is removed. The same error also answers a new version of one mailbox that has used its commits (16 at once, then one a minute): both mean wait and retry later, never rotate to a new key. Greater than zero, and only valid with `--mailbox-admission token` or `open`. There is no default: the owner chooses. `--max-total-bytes` divided by this value must be at least 1 MiB (see [The share of one mailbox](#the-share-of-one-mailbox)). |
-| `--allow-new-identities` | `PIGEON_ALLOW_NEW_IDENTITIES` | off | Let a client bring a new identity into a network through this node. Needs `--max-identities` and `--served-network`. Identities that reach the node by replication or from a bridge are not affected. |
+| `--allow-new-identities` | `PIGEON_ALLOW_NEW_IDENTITIES` | off | Let a client bring a new identity into the public network through this node. The identity document must list that network. Needs `--max-identities`. A private network never takes a new identity from a client. With the switch off, the accounts that already entered through this node can still publish a new username. Identities that reach the node by replication or from a bridge are not affected. |
 | `--max-identities <n>` | `PIGEON_MAX_IDENTITIES` | none | Most identities that entered through this node; over it, a new identity gets a quota error and nothing is removed. Greater than zero, and only valid with `--allow-new-identities`. There is no default: the owner chooses. |
-| `--served-network <hex>` | `PIGEON_SERVED_NETWORKS` | none | A network this node serves, written as the hexadecimal of its id (1 to 255 bytes). A new identity is taken only if it lists one of them. Repeat the flag, or comma-separate in the variable. Needed with `--allow-new-identities`, and only valid with it. |
 | `--max-clock-skew-secs <n>` | `PIGEON_MAX_CLOCK_SKEW_SECS` | 300 | Seconds that the publication time of a username record may be ahead of the node's clock. 60 to 3600: the node refuses to start with 59 or 3601. The boundary window of the rendezvous epochs is not a setting yet; the top of the range equals its recommended value of one hour. |
 | `--max-handle-accounts-per-full-handle-key <n>` | `PIGEON_MAX_HANDLE_ACCOUNTS_PER_FULL_HANDLE_KEY` | 8 | Most accounts under one full-handle key (a name with its suffix). An account over it is answered `KeyFull` and none is evicted. 2 to 8. |
 | `--max-handle-accounts-per-name-key <n>` | `PIGEON_MAX_HANDLE_ACCOUNTS_PER_NAME_KEY` | 32 | Most accounts under one name key (a search by bare name), withdrawals included. An account over it is answered `KeyFull` and none is evicted. 2 to 32. |
 | `--max-handle-records-per-account <n>` | `PIGEON_MAX_HANDLE_RECORDS_PER_ACCOUNT` | 192 | Most username records, entries and withdrawals, that one account holds in one network on this node. A record under a new key over it is answered `AccountCapReached`; a replacement under a key the account already holds is always taken. An account that holds records counts against `--max-identities`. 184 to 1024. |
 | `--max-handle-share-percent <n>` | `PIGEON_MAX_HANDLE_SHARE_PERCENT` | 25 | Whole percent of `--max-total-bytes` that all the username records of one network may take together, withdrawals included (encoded bytes, until each record expires). A record under a new key over it is answered `ShareFull` and none is evicted; a replacement under a key the account already holds is always taken. 1 to 50. The share must hold at least `--max-handle-records-per-account` records of 7646 bytes, so a node needs a total of at least about 5.9 MB at the default. |
-| `--reserved-handle-name <name>` | `PIGEON_RESERVED_HANDLE_NAMES` | the 7 names pigeon, admin, administrator, support, system, security and root | A username that no record may use. Repeat the flag, or comma-separate in the variable; giving any replaces the whole default list. Every entry must be a canonical username and none may repeat. |
+| `--reserved-handle-name <name>` | `PIGEON_RESERVED_HANDLE_NAMES` | the 7 names pigeon, admin, administrator, support, system, security and root | A username that no account can publish or renew on this node. An entry published before you reserve the name stays visible until it expires, 90 days after its publication time; its account can withdraw it at any time. Repeat the flag, or comma-separate in the variable; giving any replaces the whole default list. Every entry must be a canonical username and none may repeat. |
 | `--max-total-bytes <n>` | `PIGEON_MAX_TOTAL_BYTES` | 1073741824 (1 GiB) | Most blob bytes stored in total in the mailboxes (the intro queues have a budget of their own). Greater than zero. It is also divided between the mailboxes: each may hold at most this value over the larger of the mailboxes the node holds at start and `--max-mailboxes`, and the node refuses to start when that share is under 1 MiB (see [The share of one mailbox](#the-share-of-one-mailbox)). |
 | `--max-blobs-per-mailbox <n>` | `PIGEON_MAX_BLOBS_PER_MAILBOX` | 10000 | Most blobs in one mailbox. Greater than zero, and at least `--intro-prefix-queue-divisor` (4 by default), because an intro queue holds the same number of blobs. |
 | `--redial-secs <n>` | `PIGEON_REDIAL_SECS` | 5 | Seconds between attempts to reconnect to peers that are down. Greater than zero. |
@@ -272,8 +401,8 @@ meaning and what validation refuses.
 | `--max-challenges <n>` | `PIGEON_MAX_CHALLENGES` | 65536 | Most read challenges open at once over all peers. 1 to 262144. |
 | `--max-challenges-per-peer <n>` | `PIGEON_MAX_CHALLENGES_PER_PEER` | 16 | Most read challenges open for one peer: a backstop next to the per-prefix limit. At least 1, at most `--max-challenges`. |
 | `--max-challenges-per-prefix <n>` | `PIGEON_MAX_CHALLENGES_PER_PREFIX` | 16 | Most read challenges open for one source prefix; beyond it the oldest challenge of that prefix is dropped, whatever peer ids hold them. At least 1, at most `--max-challenges`. |
-| `--max-incoming-connections <n>` | `PIGEON_MAX_INCOMING_CONNECTIONS` | 118 | Most established incoming connections over all sources (see [Memory a node needs](#memory-a-node-needs)). Greater than zero, and at most 262144: above that no `--max-parked-request-buckets` is valid (it must be at least this value and at most 262144), so the node refuses to start. |
-| `--max-notify-streams <n>` | `PIGEON_MAX_NOTIFY_STREAMS` | none | Most accepted new-message notice streams the node holds over all connections (see [New-message notice streams](#new-message-notice-streams)). 1 to `--max-incoming-connections`; unset, half of it (59 at the default). A client that gets no place polls as before. |
+| `--max-incoming-connections <n>` | `PIGEON_MAX_INCOMING_CONNECTIONS` | 118 | Most established incoming connections of the node over all sources (see [Memory a node needs](#memory-a-node-needs)). The private networks take their share of it. Greater than zero, and at most 262144: above that no `--max-parked-request-buckets` is valid (it must be at least this value and at most 262144), so the node refuses to start. |
+| `--max-notify-streams <n>` | `PIGEON_MAX_NOTIFY_STREAMS` | none | Most accepted new-message notice streams the node holds over all connections (see [New-message notice streams](#new-message-notice-streams)). 1 to `--max-incoming-connections` less the share of the private networks; unset, half of it (59 at the default). A client that gets no place polls as before. |
 | `--max-parked-request-buckets <n>` | `PIGEON_MAX_PARKED_REQUEST_BUCKETS` | 65536 | Most request buckets of closed connections kept over all source prefixes (see the paragraph after this table). At least `--max-incoming-connections`, at most 262144: raise it when you raise that one past 65536. |
 | `--max-pending-incoming <n>` | `PIGEON_MAX_PENDING_INCOMING` | 128 | Most incoming connections still in their handshake. Greater than zero, and above 8 (see `--max-pending-per-prefix`). |
 | `--max-pending-per-prefix <n>` | `PIGEON_MAX_PENDING_PER_PREFIX` | 8 | Most incoming connections still in their handshake from one source prefix, so that no fewer than 8 prefixes can fill `--max-pending-incoming`. 1 to the largest value that is at most `--max-incoming-per-prefix` and has 8 times it below `--max-pending-incoming` (15 at the defaults); the node refuses to start with any other value. |
@@ -294,7 +423,7 @@ meaning and what validation refuses.
 | `--prekey-requester-burst <n>` | `PIGEON_PREKEY_REQUESTER_BURST` | 5 | One-time prekeys one requester may take from one device at once after being idle. 1 to 20, and not above `--prekey-requester-per-hour`. |
 | `--prekey-target-per-hour <n>` | `PIGEON_PREKEY_TARGET_PER_HOUR` | 200 | One-time prekeys handed out per hour for one device, over all requesters. 1 to 1000, and not below `--prekey-requester-per-hour`. |
 | `--max-one-time-prekeys-per-device <n>` | `PIGEON_MAX_ONE_TIME_PREKEYS_PER_DEVICE` | 100 | Most one-time prekeys kept for one device; keys that do not fit are rejected and none is deleted. 1 to 100. |
-| `--intro-budget-bytes <n>` | `PIGEON_INTRO_BUDGET_BYTES` | none | Bytes of the intro storage budget (first messages from strangers), separate from `--max-total-bytes`. When not set it is 1/16 of `--max-total-bytes`. At least 16777216 (16 MiB): with a quota under 256 MiB the node refuses to start until this is set. One queue may hold at most `max(budget / 64, 1 MiB)`, and one source prefix over all queues at most `max(budget / 64, 256 KiB)`. |
+| `--intro-budget-bytes <n>` | `PIGEON_INTRO_BUDGET_BYTES` | none | Bytes of the intro storage budget (first messages from strangers), separate from `--max-total-bytes`. When not set it is 1/16 of `--max-total-bytes`, raised to 134217728 (128 MiB) with a private network. At least 16777216 (16 MiB), and 134217728 with a private network: with a quota under 256 MiB the node refuses to start until this is set. One queue may hold at most `max(budget / 64, 1 MiB)`, and one source prefix over all queues at most `max(budget / 64, 256 KiB)`. |
 | `--intro-linking-reserve-bytes <n>` | `PIGEON_INTRO_LINKING_RESERVE_BYTES` | none | Bytes of the intro budget kept for temporary linking queues; strangers' queues cannot use them and linking cannot use the rest. When not set it is 1/16 of the intro budget. At least 1048576 (1 MiB), and it must leave at least 256 KiB of the budget. |
 | `--intro-prefix-queue-divisor <n>` | `PIGEON_INTRO_PREFIX_QUEUE_DIVISOR` | 4 | One source prefix may hold at most `1 / n` of a queue's byte cap and of its blob cap (`--max-blobs-per-mailbox`, rounded down) in that one queue, so one prefix cannot fill a queue. At least 2. The node refuses to start when the queue's byte cap divided by `n` is under 256 KiB (one largest first message; 1 MiB / 4 at the default) or when `--max-blobs-per-mailbox` is below `n`. |
 | `--intro-expiry-days <n>` | `PIGEON_INTRO_EXPIRY_DAYS` | 30 | Days after which an unread intro blob is deleted. 1 to 30. |
@@ -341,7 +470,7 @@ protocol, before the request rate is checked, and an answer of about 1 MiB can b
 held for a slow reader until the request timeout. The byte budgets bound that
 memory (see [Mailbox byte budgets](#mailbox-byte-budgets) and
 [Directory byte budgets and the stream limit](#directory-byte-budgets-and-the-stream-limit)).
-A client sends one request at a time (the SDK transport is serial, and a client holds at most 2 connections to a node, ADR 0021 section 2.13.1), so 4 refuses no real client.
+A client sends one request at a time on each of its connections (the SDK transport is serial), so 4 refuses no real client.
 
 **What the log says about dropped requests.** A request dropped for its rate and
 an answer that could not be sent because the requester closed its stream are not
@@ -421,7 +550,8 @@ the database write lock holds its job until it is stored, and a flood of valid,
 public device bundles can fill the bound that way. At the defaults the requests
 held by the two classes are at most 32 MiB (512 requests of up to 64 KiB). The
 node allows one blocking thread for each job of both classes and one more for the
-intro sweep, so no job ever waits in an unbounded queue of the runtime.
+intro sweep of each network, and one for the look for changed members of each private
+network, so no job ever waits in an unbounded queue of the runtime.
 
 **Choosing values.** The default limit leaves half of the cores to the event loop
 and the fetches, since the checks run on threads that compete with it. A node
@@ -500,8 +630,8 @@ the answer. At the defaults the requests held by the three classes are at most
 64 MiB (a write or a read can hold up to 1 MiB of blobs and a `Register` a few
 hundred bytes), at the ceilings about 1 GiB. The node allows one blocking thread
 for each job of every class, the two directory classes included, and one more for
-the intro sweep: 593 at the defaults, so no job ever waits in an unbounded queue
-of the runtime.
+the intro sweep of each network: 593 at the defaults, and two more for each private
+network (its sweep and the look for changed members), so no job ever waits in an unbounded queue of the runtime.
 
 **The Register rate.** Before a `Register` takes a place, the node counts it
 against its source prefix (the same unit as `--max-incoming-per-prefix`):
@@ -581,7 +711,7 @@ the peer does not read, and that can last for three reasons:
 A peer that keeps these streams open needs about 8.2 MB/s (66 Mbit/s) to hold
 the 1.14 GiB (computed, ADR 0021 section 2.14). That is a stated residual (ADR
 0021 section 2.14, and the threat model section 2.9), and it is inside the memory
-budget below: the defaults are sized for a host of 2 GiB with QUIC off. If you turn QUIC on, its streams hold at most about 15 percent more
+budget below: the defaults are sized for a host of 2 GiB with QUIC off and no private network. If you turn QUIC on, its streams hold at most about 15 percent more
 than this (1.31 GiB, derived from the library source, not measured), and QUIC
 stays off by default until the M5 distributed DoS run ([ADR 0003 section 6.1](../adr/0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)).
 
@@ -626,7 +756,8 @@ while all established connections are below `--max-incoming-connections`, and
 `--max-connections-per-peer` still applies. The reserve goes by the peer id that
 the handshake authenticated, not by the address, so another key from a listed node's
 address gets no reserved slot. At the defaults and with 15 or more peers listed,
-strangers still need 7 source prefixes to hold their 103 slots.
+strangers still need 7 source prefixes to hold their 103 slots; beside 3 private
+networks they need 4 to hold 55.
 
 The reserve acts when the handshake is done: a listed node that dials in still needs
 a free handshake slot, so it cannot come in while the pending slots are full. The
@@ -641,7 +772,17 @@ code (computed from the terms of ADR 0021 section 2.14: the four byte budgets
 QUIC listener on. The 480 MiB counts each read budget twice, because its read buffer grows by doubling: 2 x 128 + 128 MiB for the mailbox pair and 2 x 32 + 32 MiB for the directory pair. The bound leaves out the system itself, the connections still in their handshake, the connections the node dials to its
 `--peer` nodes and the node's bounded tables (read challenges, kept request buckets, caches): a host with **2 GiB of memory** and QUIC
 off leaves about 198 MiB for them and is what the defaults are sized for; with QUIC on, 2 GiB leaves about 145 MiB, which is too
-little. On a smaller host, or with QUIC on, lower
+little. Each private network adds 25 MiB, and the first one 25 MiB more, for the page caches of its stores, and up to
+11.66 MiB for its members, which the node keeps in memory: with 3 private
+networks the bound is 1.87 GiB, 1.94 GiB with the runtime, and a 2 GiB host with QUIC off leaves about 64 MiB, which is too
+little. A private network holds at most 28 672 accounts.
+
+**With private networks 2 GiB is not enough at the defaults.** Give the node 2.25 GiB for up to 3 networks and 37 MiB more
+for each further one, or lower `--max-incoming-connections` by 6 for the first network and by 4 for each further one (118 to
+104 with 3), and by 17 in all with QUIC on and 3 networks (118 to 101): that keeps about 198 MiB for what the bound leaves
+out (computed). Fewer connections leave fewer slots for strangers: 41 and not 55 with 3 networks at 104.
+
+On a smaller host, or with QUIC on, lower
 `--max-incoming-connections` (the receive windows are 9.93 MiB and the frame
 body 1 MiB for each connection at the default stream cap) and `--max-streams-per-connection`, since
 the figure grows with both, and the four byte budgets (`--mailbox-read-budget-mib`,
@@ -649,7 +790,7 @@ the figure grows with both, and the four byte budgets (`--mailbox-read-budget-mi
 `--directory-response-budget-mib`): lowering a read budget by X saves 2X of the bound, a response budget by X saves X. The two read budgets of the
 mailbox and the directory protocol are not reached by the 118 established slots at the defaults (all of them hold 123 811 264 B of the mailbox read budget and 30 932 992 B of the directory one); the established slots need 8 IPv4 addresses and the handshake slots 16.
 
-**Why these defaults.** At 512 connections and 16 streams per protocol the receive windows alone would be 13.8 GiB, and a memory kill is a restart that gives every source prefix 256 KiB more intro allowance. At 118 connections and 4 streams (13 streams a connection with the notify stream) the node fits a 2 GiB host with QUIC off, and the SDK sends one request at a time per connection, so the extra streams bought nothing for the current client. The terms are in [ADR 0021 section 2.14.2](../adr/0021-mailbox-write-permission.md#2142-decision-row-defaults-sized-so-the-admitted-worst-case-fits-a-2-gib-host).
+**Why these defaults.** At 512 connections and 16 streams per protocol the receive windows alone would be 13.8 GiB, and a memory kill is a restart that gives every source prefix 256 KiB more intro allowance. At 118 connections and 4 streams (13 streams a connection with the notify stream) the node fits a 2 GiB host with QUIC off and no private network, and the SDK sends one request at a time per connection, so the extra streams bought nothing for the current client. The terms are in [ADR 0021 section 2.14.2](../adr/0021-mailbox-write-permission.md#2142-decision-row-defaults-sized-so-the-admitted-worst-case-fits-a-2-gib-host).
 
 ## New-message notice streams
 
@@ -665,7 +806,8 @@ and again (ADR 0036). The node serves `/pigeon/mailbox-notify/1` and
   never less than 1;
 - per node, `--max-notify-streams`, which is half of `--max-incoming-connections`
   when you do not set it (59 at the default of 118). The node refuses to start
-  with a value of 0 or above `--max-incoming-connections`.
+  with a value of 0 or above `--max-incoming-connections`. Private networks lower
+  both figures: what they take of the connections does not count here.
 
 A stream that holds a place has proved, with the key of a mailbox registered on
 this node or the key of a device of an account the node is the custodian of, that
@@ -790,6 +932,16 @@ directory and with the same `--mailbox-admission token` and `--max-mailboxes`:
 pigeon-node --data-dir /data --operator-key-file /keys/operator-key --mailbox-admission token --max-mailboxes 16 admission-token issue --ttl 7d
 pigeon-node --data-dir /data admission-token list
 pigeon-node --data-dir /data admission-token revoke <id>
+```
+
+`--network <network id>` makes each of the three work on a private network of the node,
+which `--private-network` must list, and not on the public one. The tokens of a network
+are its own: one opens nothing in another network. There the most tokens are the
+`--private-max-mailboxes` of the network, and `--mailbox-admission` and `--max-mailboxes`
+do not count:
+
+```sh
+pigeon-node --data-dir /data --operator-key-file /keys/operator-key --private-network 0a1b --private-max-mailboxes 0a1b=16 admission-token issue --network 0a1b
 ```
 
 - `issue` prints three lines, `token <64 hexadecimal digits>`, `id <16 digits>`
@@ -1105,6 +1257,40 @@ anything: a directory the node would refuse, or a missing one, is unhealthy
 with that reason, even when a fresh status file is in it.
 It takes no lock on the data directory, so it runs beside a serving node.
 
+### How long a start takes
+
+A node listens when every private network is open or closed. Until then no network
+answers, the public one included, and `health` exits 1. A client gets no connection and
+tries again.
+
+At each start the node reads every file of every private network whole and checks it, the
+networks beside each other. With 3 full networks (28 672 accounts of 3 devices each, 6 GB
+of files) that took:
+
+| Where the files are | Time to the first `LISTEN` line |
+| --- | --- |
+| in the page cache, as after a restart of the node alone | 7 s |
+| on an NVMe disk, as after a restart of the host | 10 to 12 s |
+| on the same disk, with 2.25 GiB of memory for the node | 50 s |
+
+Three things make a start long: large files, a slow disk, and too little memory to hold
+the files while the node checks them, because it then reads parts of them more than
+once. The networks of this table have 3 devices for each account and no mailboxes. More
+devices make the files larger, and so do mailboxes: with `--private-max-mailboxes` a
+network can hold up to 1/8 of `--max-total-bytes` more. A hard disk or a network volume
+can take longer than this table (not measured). The very first start also makes the
+proof of work of the node key (see [The node key](#the-node-key)).
+
+The health check of the container image has a start period of 120 s: a check that fails
+in it does not count. After that, 3 failed checks 10 s apart mark the container
+unhealthy. So a node that hangs in its start is marked after about 140 s; one that
+refuses to start exits at once. The check runs every second during the start, so a node
+that is ready sooner is healthy sooner. A container with a start period of its own needs
+the same 120 s: the option of `docker run` for it, `start_period` in a compose file, or
+a `startupProbe` in Kubernetes. Give it more when your node takes longer than a minute
+to print `LISTEN`. A supervisor that restarts an unhealthy container during the start
+only makes the node begin again.
+
 ## Stopping and exit codes
 
 `Ctrl-C` or `SIGTERM` stops the node cleanly and removes its status file.
@@ -1119,7 +1305,8 @@ second hard link, so check every file in it and remove what you did not create,
 or recreate the directory. Exit code 2 means the command line itself was refused before anything
 ran: an unknown flag, a value that is not a number, or `0` for
 `--requests-per-second` or `--request-burst`. Like `pigeon-cli`, the node disables core dumps and refuses to start
-when `SSLKEYLOGFILE` is set.
+when `SSLKEYLOGFILE` is set or when its cryptographic self-test gives a wrong
+answer.
 
 ## Not implemented yet
 
@@ -1128,4 +1315,6 @@ when `SSLKEYLOGFILE` is set.
   no mDNS, no public DHT and no peer exchange yet.
 - No replication: the node forwards nothing to its peers, and nothing sends it
   a replica yet. There is no discovery beyond the two sources above and no swarm storage.
-- No private networks, governance or administration commands.
+- In a private network, no replication; the desktop client names only the public network (see
+  [The stores of a private network](#the-stores-of-a-private-network)). No governance or administration
+  commands.

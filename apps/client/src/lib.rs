@@ -1,79 +1,45 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `Dioxus` UI (desktop and web from the same code).
+//! `Dioxus` UI of the desktop client.
 //!
-//! Placeholder. The library holds the start-up guards and what the binary prints
-//! at start so tests can reach them; the binary calls [`secure_start`] first.
+//! The library holds everything but `main`, so tests can reach it: the
+//! start-up guards ([`startup`]), the log filter ([`logging`]), the start
+//! arguments ([`args`]), the profile folder ([`profile_dir`]), that folder
+//! chosen and held ([`start_folder`]), why a start is refused
+//! ([`start_refusal`]), the window ([`app`]), the components ([`components`])
+//! and the screens ([`screens`]);
+//! and, as plain Rust with no type of the UI runtime, the state of each flow
+//! ([`model`]), what a flow needs from the account backend ([`port`]), the
+//! code that carries an effect of a model to the backend ([`driver`]), the
+//! text of a typed secret ([`secret`]) and the words of the client in the
+//! language of the person ([`text`]). The real backend ([`backend`]) is the
+//! only module that names the account library, apart from the generator
+//! check of [`startup`].
+//! The binary calls the guards first, then installs the log filter, then reads
+//! the arguments, then parses the messages, then makes, judges and locks the
+//! profile folder, then starts the real backend on the folder, then opens the
+//! one window over it.
 
-use std::io::Write;
-
-use pigeon_platform::{Hardening, StartupError, secure_process};
-
-/// The process guards of the client, in the order of ADR 0013 section 3.7: the
-/// call the binary makes first, with the generator check of `pigeon-sdk`.
-///
-/// # Errors
-/// [`StartupError`] when a guard other than the generator check fails; the
-/// process must exit.
-pub fn secure_start() -> Result<Hardening, StartupError> {
-    secure_process(pigeon_sdk::check_generator)
-}
-
-/// The line written once when the platform cannot disable core dumps. A
-/// constant: no environment value and no secret reaches it.
-pub const UNSUPPORTED_HARDENING_LINE: &str =
-    "pigeon-client: this platform cannot disable core dumps for the process\n";
-
-/// Writes [`UNSUPPORTED_HARDENING_LINE`] to `out` when `hardening` is
-/// [`Hardening::Unsupported`], and nothing otherwise.
-///
-/// The write result is ignored: a closed standard error must not stop the
-/// start (ADR 0013 section 3.6).
-pub fn report_hardening(hardening: Hardening, out: &mut impl Write) {
-    match hardening {
-        Hardening::Unsupported => {
-            let _ = out.write_all(UNSUPPORTED_HARDENING_LINE.as_bytes());
-        }
-        Hardening::CoreDumpsDisabled => {}
-    }
-}
+pub mod app;
+pub mod args;
+pub mod backend;
+pub mod components;
+pub mod driver;
+pub mod logging;
+pub mod model;
+pub mod port;
+pub mod profile_dir;
+pub mod removed_driver;
+pub mod screens;
+pub mod secret;
+pub mod shell_driver;
+pub mod shell_secret;
+pub mod start_folder;
+pub mod start_refusal;
+pub mod startup;
+pub mod text;
+pub mod webview_env;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod test_probes;
 
-    #[test]
-    fn an_unsupported_platform_writes_the_one_fixed_line() {
-        let mut out = Vec::new();
-
-        report_hardening(Hardening::Unsupported, &mut out);
-
-        assert_eq!(
-            out,
-            b"pigeon-client: this platform cannot disable core dumps for the process\n"
-        );
-    }
-
-    #[test]
-    fn disabled_core_dumps_write_nothing() {
-        let mut out = Vec::new();
-
-        report_hardening(Hardening::CoreDumpsDisabled, &mut out);
-
-        assert_eq!(out, Vec::<u8>::new());
-    }
-
-    #[test]
-    fn a_closed_standard_error_does_not_stop_the_start() {
-        struct Closed;
-        impl Write for Closed {
-            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-                Err(std::io::ErrorKind::BrokenPipe.into())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-
-        report_hardening(Hardening::Unsupported, &mut Closed);
-    }
-}
+pub use startup::{UNSUPPORTED_HARDENING_LINE, report_hardening, secure_start, start_language};

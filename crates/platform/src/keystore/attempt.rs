@@ -28,9 +28,10 @@ pub struct PreparedLocator {
 
 impl PreparedLocator {
     /// The name `locator` as the adapter prepared it. Compiled where a T1 adapter
-    /// that prepares names is (the Secret Service adapter of Linux; the adapters
-    /// of the other targets widen the `cfg`), and in this crate's tests.
-    #[cfg(any(test, target_os = "linux"))]
+    /// that prepares names is (the Secret Service adapter of Linux, the Keychain
+    /// adapter of macOS; the adapter of Windows widens the `cfg`), and in this
+    /// crate's tests.
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
     pub(in crate::keystore) const fn new(locator: KeyLocator) -> Self {
         Self { locator }
     }

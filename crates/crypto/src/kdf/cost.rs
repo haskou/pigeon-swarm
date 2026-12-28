@@ -18,7 +18,7 @@ use std::time::Duration;
 use pigeon_crypto_primitives::password::PwKey;
 use pigeon_platform::memory::MemInfo;
 
-use super::derivation::pw_key;
+use super::derivation::{check_free_memory, pw_key};
 use super::header::{HEADER_LEN, KdfHeader, SALT_LEN};
 use super::upgrade::plan_upgrade;
 use super::{HeaderError, KdfError, RamPolicy, UnlockBudget};
@@ -56,6 +56,21 @@ impl KdfCost {
         salt: [u8; SALT_LEN],
     ) -> Result<PasswordHeader, HeaderError> {
         self.0.write_header(requested_kib, salt)
+    }
+
+    /// Step 2 of ADR 0002 section 2.4.1 alone, for a new wrap asked at
+    /// `requested_kib`: the free-memory check a creation runs first, at the
+    /// `m` this policy writes, against `memory`. Nothing is allocated or
+    /// derived; an unknown reading passes.
+    pub(crate) fn check_memory_for_new_wrap(
+        self,
+        requested_kib: u32,
+        memory: Option<MemInfo>,
+    ) -> Result<(), KdfError> {
+        // The header is built only for the `m` this policy writes; its salt is
+        // never used.
+        let header = self.write_header(requested_kib, [0; SALT_LEN])?;
+        check_free_memory(header.memory_kib(), memory, RamPolicy::Checked)
     }
 
     /// The raised `m` in KiB after an unlock or a "Strengthen now", or `None`.

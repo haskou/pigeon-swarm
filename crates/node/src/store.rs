@@ -34,7 +34,11 @@ pub use corruption::Corruption;
 pub use mailbox_cap::{MIN_MAILBOX_BYTES, MailboxCapError, Shortfall};
 pub(crate) use mailbox_cap::{mailbox_byte_cap, mailbox_byte_cap_over};
 pub use memory::MemoryMailboxStore;
+pub(crate) use sqlite::empty_tables;
 pub use sqlite::{AdmissionTokenFile, REGISTRY_BUSY_TIMEOUT, SqliteMailboxStore};
+
+/// The file of the mailboxes in the folder of a set of stores.
+pub const MAILBOX_DB_FILE: &str = "mailboxes.db";
 
 /// Quota applied to every write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

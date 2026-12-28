@@ -19,7 +19,9 @@ use pigeon_core::linking::payload::{
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
     session::linking::plaintext::ProvisioningPlaintext,
-    write_grant::{MAX_WRITE_GRANT_LEN, ReceivedWriteGrant, WriteGrant},
+    write_grant::{
+        GrantNode, MAX_GRANT_NODE_LEN, MAX_WRITE_GRANT_LEN, ReceivedWriteGrant, WriteGrant,
+    },
 };
 use pigeon_proto::identity_records::{
     MAX_NETWORK_ID_BYTES, MAX_NETWORKS, NetworkId as ProtoNetworkId,
@@ -33,12 +35,14 @@ use crate::profile::{
     devices::grants::{gate::network_listed, listing::StoredGrant},
 };
 
-/// The bytes of a grant record around its network id (ADR 0021 section 2.5:
-/// the version, the length, the mailbox id, the private key and the
-/// registration version), which `pigeon-crypto` states as the longest record
-/// less the longest network id. A planned entry takes this and the network id
-/// length, so the planner needs no opened key.
-const GRANT_RECORD_FIXED_BYTES: usize = MAX_WRITE_GRANT_LEN - MAX_NETWORK_ID_BYTES;
+/// The bytes of a grant record around its network id and its node (ADR 0021
+/// section 2.5: the version, the two lengths, the mailbox id, the private key
+/// and the registration version), which `pigeon-crypto` states as the longest
+/// record less the longest network id and the longest node. A planned entry
+/// takes this, the network id length and the node length, so the planner needs
+/// no opened key.
+const GRANT_RECORD_FIXED_BYTES: usize =
+    MAX_WRITE_GRANT_LEN - MAX_NETWORK_ID_BYTES - MAX_GRANT_NODE_LEN;
 
 /// The record of an entry on its way out: a key this device made, a grant the
 /// account received that the store still holds sealed (it holds no key; the
@@ -150,6 +154,15 @@ impl CarriedGrant {
         }
     }
 
+    /// The node of the mailbox the grant names.
+    fn node(&self) -> &GrantNode {
+        match &self.grant {
+            OutgoingGrant::Own(grant) => grant.node(),
+            OutgoingGrant::Stored(row) => row.node(),
+            OutgoingGrant::Opened(grant) => grant.record().node(),
+        }
+    }
+
     /// The grant when it is one this account received and a test holds opened;
     /// `None` for a grant of a key this device made and for a sealed row.
     #[cfg(test)]
@@ -158,6 +171,17 @@ impl CarriedGrant {
         match &self.grant {
             OutgoingGrant::Opened(grant) => Some(grant.record()),
             OutgoingGrant::Own(_) | OutgoingGrant::Stored(_) => None,
+        }
+    }
+
+    /// The node the grant names when it is one of a key this device made; `None` for any
+    /// other entry.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn own_node(&self) -> Option<&pigeon_crypto::write_grant::GrantNode> {
+        match &self.grant {
+            OutgoingGrant::Own(grant) => Some(grant.node()),
+            OutgoingGrant::Stored(_) | OutgoingGrant::Opened(_) => None,
         }
     }
 
@@ -175,7 +199,10 @@ impl CarriedGrant {
     /// The bytes the entry takes in the payload, from public fields only.
     #[must_use]
     pub(crate) fn entry_len(&self) -> usize {
-        GRANT_SENDER_BYTES + GRANT_RECORD_FIXED_BYTES + self.proto_network_id().as_bytes().len()
+        GRANT_SENDER_BYTES
+            + GRANT_RECORD_FIXED_BYTES
+            + self.proto_network_id().as_bytes().len()
+            + self.node().as_bytes().len()
     }
 
     /// The order of the payload: sender, then network id.
@@ -438,8 +465,14 @@ mod tests {
     }
 
     /// Bytes of one entry with the network id `public`: 64 for the sender, 80
-    /// for the grant record.
-    const ENTRY: usize = 144;
+    /// for the grant record up to its node, then the node field (a length byte and the 45 bytes
+    /// of the test node: ip4, tcp and a peer id).
+    const ENTRY: usize = 64 + 80 + 1 + 45;
+
+    #[test]
+    fn the_entry_size_of_the_tests_is_that_of_their_grants() {
+        assert_eq!(grant(1, b"public").entry_len(), ENTRY);
+    }
 
     fn senders(grants: &[CarriedGrant]) -> Vec<u8> {
         grants
@@ -687,15 +720,18 @@ mod tests {
 
     #[test]
     fn an_entry_takes_the_sender_and_the_record_whose_length_the_network_id_sets() {
-        // Planned from public fields (64 + 74 + network id length), the same
-        // bytes the record of the opened grant takes, for the shortest, a
-        // usual and the longest network id.
+        // Planned from public fields (64 + 75 + network id length + node
+        // length), the same bytes the record of the opened grant takes, for the
+        // shortest, a usual and the longest network id.
         let longest = vec![b'n'; MAX_NETWORK_ID_BYTES];
         for network in [b"a".as_slice(), b"public".as_slice(), longest.as_slice()] {
             let carried = grant(1, network);
             let record = carried.received_grant().expect("opened in a test");
-            assert_eq!(GRANT_RECORD_FIXED_BYTES, 74);
-            assert_eq!(carried.entry_len(), GRANT_SENDER_BYTES + 74 + network.len());
+            assert_eq!(GRANT_RECORD_FIXED_BYTES, 75);
+            assert_eq!(
+                carried.entry_len(),
+                GRANT_SENDER_BYTES + 75 + network.len() + carried.node().as_bytes().len()
+            );
             assert_eq!(
                 carried.entry_len(),
                 GRANT_SENDER_BYTES + record.encoded_len()

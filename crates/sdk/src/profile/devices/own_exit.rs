@@ -1,30 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The two ways a device leaves an account on its own say-so (ADR 0027 sections
 //! 2.3 and 2.4), each behind the password confirmation.
-//! [`Profile::publish_own_key_revocation`] signs, keeps and publishes the
+//! [`Profile::revoke_own_key_in_networks`] signs, keeps and publishes the
 //! `DeviceList` that revokes this device's own key: the one revocation a
 //! standby device may make (an active one may too; a removed one signs
 //! nothing). It is the intended change, so no notice is raised; the device
-//! rotates nothing from the keep on (section 2.8, point 4).
+//! rotates nothing from the keep on (section 2.8, point 4). This module holds
+//! the error of both.
 //! [`Profile::delete_this_device_profile`] removes the files, every locator and
 //! the T1 item under the profile lock; the identity stays in the network (ADR
 //! 0020).
 
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::{account::AccountId, device_auth::DeviceAuthPublicKey};
 use pigeon_key_protection::t1_store::T1Store;
 use pigeon_store::{
+    database::Transaction,
     error::{KeyFileError, StoreError},
     key_files::{FileSystem, PlatformFiles, ProfileRemoved},
+    own_device_notices,
 };
 
 use crate::profile::{KeyStoreClass, Profile, ProfileError, UserAuthorization};
 use crate::{
-    directory::DirectoryClient,
     error::{SdkError, StoreCause},
-    identity::publish_revocation,
-    port::DirectoryNode,
     profile::AuthorizationError,
-    revocation::{RevocationError, Revoked},
+    revocation::RevocationError,
 };
 
 /// Why this device could not leave the account.
@@ -43,10 +43,13 @@ pub enum OwnExitError {
     /// The profile's own seed could not be opened.
     #[error(transparent)]
     Profile(#[from] ProfileError),
-    /// A file of the profile could not be removed before the key file went:
-    /// the key file goes only after every database file, and the locators only
-    /// after the key file, so the profile still opens, and a deletion after
-    /// the next open tries again.
+    /// A file of the profile could not be removed. The key file is kept, since
+    /// it goes only after every database file, and the locators only after it.
+    /// The database may already be gone: then the profile opens no more,
+    /// [`Profile::stored_in`] answers that a key file is there without its
+    /// database, and [`Profile::remove_in`] finishes the removal. While the
+    /// database is there the profile still opens, and a deletion after the next
+    /// open tries again.
     #[error("a file of this device's profile could not be removed ({0:?})")]
     FilesNotRemoved(std::io::ErrorKind),
     /// The key store is not ready (locked, not answering, or still holding an
@@ -76,6 +79,31 @@ impl From<AuthorizationError> for OwnExitError {
 }
 
 impl OwnExitError {
+    /// The error of an exit, from the error of the revocation of the own key: a refusal before the
+    /// keep is [`Self::Refused`].
+    pub(crate) fn of_revocation(error: RevocationError) -> Self {
+        match error {
+            RevocationError::Sdk(refused) => Self::Refused(refused),
+            other => Self::Revocation(other),
+        }
+    }
+
+    /// What a deletion of a profile left, as the result of an exit: `Ok` only for a removal that
+    /// left nothing. The one place that maps [`ProfileRemoved`] to this error, arm by arm with no
+    /// catch-all, so a new outcome does not compile until it is handled.
+    ///
+    /// # Errors
+    /// [`Self::KeyStoreItemKept`], [`Self::UnusableLocatorKept`] and [`Self::LocatorKept`], each
+    /// for the outcome of its name; the profile itself is gone.
+    pub const fn of_removal(removed: ProfileRemoved) -> Result<(), Self> {
+        match removed {
+            ProfileRemoved::Complete => Ok(()),
+            ProfileRemoved::T1ItemKept => Err(Self::KeyStoreItemKept),
+            ProfileRemoved::UnusableT1LocatorKept => Err(Self::UnusableLocatorKept),
+            ProfileRemoved::LocatorKept => Err(Self::LocatorKept),
+        }
+    }
+
     /// Whether a keep of the failed call returned `Ok`: the list that revokes
     /// this device's own key is kept here whatever the node answered (spec
     /// section 3.2, "A revocation that no node confirmed"). The same fact as
@@ -115,31 +143,15 @@ impl OwnExitError {
 }
 
 impl Profile {
-    /// Signs, keeps and publishes the `DeviceList` that revokes this device's
-    /// own key, kept before it leaves with the rotation mark (ADR 0027 section
-    /// 2.8 trigger b); active and standby devices only (2.4); `authorization`
-    /// is spent first.
-    ///
-    /// # Errors
-    /// `OwnExitError::Refused`, `Revocation`, `Profile`.
-    pub async fn publish_own_key_revocation<N: DirectoryNode>(
-        &self,
-        authorization: UserAuthorization,
-        directory: &mut DirectoryClient<N>,
-    ) -> Result<Revoked, OwnExitError> {
-        let account = self.stored_account()?;
-        publish_revocation(&account, self, authorization, directory, None)
-            .await
-            .map_err(|error| match error {
-                RevocationError::Sdk(refused) => OwnExitError::Refused(refused),
-                other => OwnExitError::Revocation(other),
-            })
-    }
-
     /// Removes the profile of this device from the disk: database, key file,
     /// locators and the T1 item. Final for this device; its key stays listed
     /// until another device revokes it. `authorization` is spent first, even on
-    /// a refused call.
+    /// a refused call. The item goes from the key store of the environment the
+    /// profile was opened in.
+    ///
+    /// A copy of the folder names the same item of the key store. When that item
+    /// was the second factor of the profile, the copy does not open after this
+    /// call, even with the right password.
     ///
     /// # Errors
     /// `OwnExitError`, named per cause (nothing removed, or what is left).
@@ -147,17 +159,13 @@ impl Profile {
         self,
         authorization: UserAuthorization,
     ) -> Result<(), OwnExitError> {
-        self.delete_this_device_profile_through(
-            authorization,
-            &PlatformFiles,
-            &T1Store::of_this_target(),
-        )
+        let source = self.key_store();
+        self.delete_this_device_profile_through(authorization, &PlatformFiles, &source)
     }
 
     /// [`Profile::delete_this_device_profile`] through the store's file-system
     /// port and a T1 store, so a test can watch the removals and the
-    /// store calls. The outcome is mapped arm by arm, with no catch-all for the
-    /// key-store classes.
+    /// store calls. What the removal left is mapped by [`OwnExitError::of_removal`].
     pub(crate) fn delete_this_device_profile_through(
         self,
         authorization: UserAuthorization,
@@ -167,10 +175,7 @@ impl Profile {
         let account = self.stored_account()?;
         let _spent = authorization.spend_for(&account)?;
         match self.remove_files(files, source) {
-            Ok(ProfileRemoved::Complete) => Ok(()),
-            Ok(ProfileRemoved::T1ItemKept) => Err(OwnExitError::KeyStoreItemKept),
-            Ok(ProfileRemoved::UnusableT1LocatorKept) => Err(OwnExitError::UnusableLocatorKept),
-            Ok(ProfileRemoved::LocatorKept) => Err(OwnExitError::LocatorKept),
+            Ok(removed) => OwnExitError::of_removal(removed),
             Err(ProfileError::Store(StoreCause(StoreError::KeyFile(
                 KeyFileError::KeyStoreNotReady,
             )))) => Err(OwnExitError::KeyStoreNotReady),
@@ -191,13 +196,29 @@ impl Profile {
 
     /// Whether this device was removed from the account: its own key is revoked
     /// in the observed set (ADR 0027 section 2.4); a removed device sends
-    /// nothing. Reads the set under the account id derived at open. Errors:
-    /// [`SdkError`] on a read.
+    /// nothing. Reads the set under the account id derived at open and checks
+    /// no key of it; a set or an anchor whose layout is wrong is an error, so
+    /// nothing is sent. Errors: [`SdkError`] on a read.
     pub(crate) fn own_device_is_removed(&self) -> Result<bool, SdkError> {
         let own_key = self.signer().public_key()?;
         Ok(self
-            .observed_device_set(&self.account_id)?
-            .is_revoked(&own_key))
+            .raw_observation()?
+            .is_some_and(|observed| observed.is_revoked(&own_key)))
+    }
+
+    /// As [`Profile::own_device_is_removed`], inside `transaction`, for a caller that writes only
+    /// while this device belongs to the account. `own_key` is the key of this device, which the
+    /// caller reads before it opens the transaction.
+    ///
+    /// # Errors
+    /// The errors of [`own_device_notices::load_raw_observation_in`].
+    pub(in crate::profile) fn own_device_is_removed_in(
+        &self,
+        transaction: &Transaction<'_>,
+        own_key: &DeviceAuthPublicKey,
+    ) -> Result<bool, StoreError> {
+        let observed = own_device_notices::load_raw_observation_in(transaction, &self.account_id)?;
+        Ok(observed.is_some_and(|observed| observed.is_revoked(own_key)))
     }
 }
 

@@ -11,6 +11,7 @@ use crate::mailbox_read_proof::MailboxReadProof;
 use crate::mailbox_registration::MailboxRegistration;
 use crate::mailbox_write_key::MailboxWriteKey;
 use crate::mailbox_write_proof::MailboxWriteProof;
+use pigeon_keys::test_support::libsignal_accepts;
 
 const TIME: u64 = 1_800_000_000_123;
 const PEER: &[u8] = &[0x00, 0x24, 0x08, 0x01, 0x12, 0x20, 0xaa, 0xbb];
@@ -37,13 +38,10 @@ fn digests(count: usize) -> MailboxBlobDigests {
     .expect("ascending digests")
 }
 
-/// The confirm statement of `key` with its first `domain_len` bytes replaced
-/// by `domain`: the same fields under another domain.
-fn fields_under(domain: &[u8], key: &MailboxKey, list: &MailboxBlobDigests) -> Vec<u8> {
-    let signed = MailboxConfirmProof::signed_bytes(&public(key).mailbox_id(), TIME, list);
-    let mut message = domain.to_vec();
-    message.extend_from_slice(&signed[MAILBOX_CONFIRM_DOMAIN.len()..]);
-    message
+/// The whole message that the signer of a confirm puts together.
+fn confirm_message(mailbox_id: &MailboxId, list: &MailboxBlobDigests) -> Vec<u8> {
+    let fields = MailboxConfirmProof::signed_fields(mailbox_id, TIME, list);
+    [MAILBOX_CONFIRM_DOMAIN.as_bytes(), &fields].concat()
 }
 
 #[test]
@@ -81,19 +79,21 @@ fn the_signed_mailbox_id_is_derived_from_the_key() {
     let key = mailbox_key();
     let list = digests(1);
     let proof = MailboxConfirmProof::sign(&key, TIME, &list).expect("sign");
-    let signed = mailbox_confirm_signed_bytes(&public(&key).mailbox_id(), TIME, &list);
+    let signed = confirm_message(&public(&key).mailbox_id(), &list);
     assert_eq!(&signed[25..57], public(&key).mailbox_id().as_bytes());
     assert_eq!(
         public(&key).verify(
-            &signed,
+            MAILBOX_CONFIRM_DOMAIN,
+            &signed[25..],
             &MailboxSignature::from_bytes(proof.as_bytes()).expect("64")
         ),
         Ok(())
     );
-    let other = mailbox_confirm_signed_bytes(&MailboxId::new([0x4d; 32]), TIME, &list);
+    let other = mailbox_confirm_signed_fields(&MailboxId::new([0x4d; 32]), TIME, &list);
     assert!(
         public(&key)
             .verify(
+                MAILBOX_CONFIRM_DOMAIN,
                 &other,
                 &MailboxSignature::from_bytes(proof.as_bytes()).expect("64")
             )
@@ -116,31 +116,40 @@ fn a_confirm_names_the_digest_the_write_proof_signs() {
     let confirmed = confirm_digest(&digest);
     assert_eq!(confirmed.as_bytes(), digest.as_bytes());
     let mailbox_id = MailboxId::new([0x61; 32]);
-    let write_signed = MailboxWriteProof::signed_bytes(&mailbox_id, TIME, &digest);
+    let write_signed = MailboxWriteProof::signed_fields(&mailbox_id, TIME, &digest);
     assert_eq!(
         &write_signed[write_signed.len() - 32..],
         confirmed.as_bytes()
     );
     let list = MailboxBlobDigests::new(vec![confirmed]).expect("one digest");
-    let confirm_signed = MailboxConfirmProof::signed_bytes(&mailbox_id, TIME, &list);
+    let confirm_signed = confirm_message(&mailbox_id, &list);
     assert_eq!(&confirm_signed[66..98], &VECTOR_BLOB_DIGEST);
 }
 
+/// The typed `verify` cannot take a changed domain, so the domain bytes are
+/// flipped in the whole message, for libsignal alone.
 #[test]
 fn any_flipped_byte_of_the_mailbox_confirm_statement_fails() {
     let key = mailbox_key();
     let list = digests(2);
     let proof = MailboxConfirmProof::sign(&key, TIME, &list).expect("sign");
     let signature = MailboxSignature::from_bytes(proof.as_bytes()).expect("64");
-    let signed = MailboxConfirmProof::signed_bytes(&public(&key).mailbox_id(), TIME, &list);
-    assert_eq!(public(&key).verify(&signed, &signature), Ok(()));
-    for index in 0..signed.len() {
+    let signed = confirm_message(&public(&key).mailbox_id(), &list);
+    let (domain, fields) = signed.split_at(MAILBOX_CONFIRM_DOMAIN.as_bytes().len());
+    let accepts =
+        |message: &[u8]| libsignal_accepts(&public(&key).serialize(), message, proof.as_bytes());
+    assert!(accepts(&signed));
+    for index in 0..domain.len() {
         let mut changed = signed.clone();
         changed[index] ^= 0x01;
-        assert!(
-            public(&key).verify(&changed, &signature).is_err(),
-            "byte {index}"
-        );
+        assert!(!accepts(&changed), "domain byte {index}");
+    }
+    let verify = |fields: &[u8]| public(&key).verify(MAILBOX_CONFIRM_DOMAIN, fields, &signature);
+    assert_eq!(verify(fields), Ok(()));
+    for index in 0..fields.len() {
+        let mut changed = fields.to_vec();
+        changed[index] ^= 0x01;
+        assert!(verify(&changed).is_err(), "field byte {index}");
     }
 }
 
@@ -150,11 +159,15 @@ fn a_truncated_or_extended_mailbox_statement_fails() {
     let list = digests(2);
     let proof = MailboxConfirmProof::sign(&key, TIME, &list).expect("sign");
     let signature = MailboxSignature::from_bytes(proof.as_bytes()).expect("64");
-    let signed = MailboxConfirmProof::signed_bytes(&public(&key).mailbox_id(), TIME, &list);
-    let mut extended = signed.clone();
+    let fields = MailboxConfirmProof::signed_fields(&public(&key).mailbox_id(), TIME, &list);
+    let mut extended = fields.clone();
     extended.push(0);
-    for changed in [&signed[..signed.len() - 1], &extended[..]] {
-        assert!(public(&key).verify(changed, &signature).is_err());
+    for changed in [&fields[..fields.len() - 1], &extended[..]] {
+        assert!(
+            public(&key)
+                .verify(MAILBOX_CONFIRM_DOMAIN, changed, &signature)
+                .is_err()
+        );
     }
 }
 
@@ -180,7 +193,11 @@ fn a_mailbox_confirm_is_not_a_read_proof_or_a_registration_and_back() {
     let confirm_signature = MailboxSignature::from_bytes(confirm.as_bytes()).expect("64");
     assert!(
         public(&key)
-            .verify(&registration.signed_bytes(), &confirm_signature)
+            .verify(
+                MAILBOX_KEYS_DOMAIN,
+                &registration.signed_fields(),
+                &confirm_signature
+            )
             .is_err()
     );
 
@@ -197,18 +214,21 @@ fn a_mailbox_confirm_is_not_a_read_proof_or_a_registration_and_back() {
 
     // The confirm fields signed under the other two domains of the same key.
     for other_domain in [MAILBOX_READ_DOMAIN, MAILBOX_KEYS_DOMAIN] {
-        let signature = key
-            .sign(&fields_under(other_domain, &key, &list))
-            .expect("sign");
+        let fields = MailboxConfirmProof::signed_fields(&public(&key).mailbox_id(), TIME, &list);
+        let signature = key.sign(other_domain, &fields).expect("sign");
         let proof = MailboxConfirmProof::from_bytes(signature.as_bytes()).expect("64 bytes");
         assert_eq!(proof.verify(&public(&key), TIME, &list), refused);
     }
 
-    // The write key's signature over the confirm bytes.
+    // The write key's signature over the confirm bytes, by its scalar: the typed
+    // signer takes no domain of the mailbox key.
     let write_key = MailboxWriteKey::generate_for_tests().expect("write key");
-    let signed = MailboxConfirmProof::signed_bytes(&public(&key).mailbox_id(), TIME, &list);
-    let by_write_key = write_key.sign(&signed).expect("sign");
-    let proof = MailboxConfirmProof::from_bytes(by_write_key.as_bytes()).expect("64 bytes");
+    let signed = confirm_message(&public(&key).mailbox_id(), &list);
+    let by_write_key = write_key
+        .scalar()
+        .sign_whole_message(&signed)
+        .expect("sign");
+    let proof = MailboxConfirmProof::from_bytes(&by_write_key).expect("64 bytes");
     assert_eq!(proof.verify(&public(&key), TIME, &list), refused);
 }
 

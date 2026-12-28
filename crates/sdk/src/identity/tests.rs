@@ -34,25 +34,15 @@ use pigeon_proto::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode
 use crate::directory::DirectoryClient;
 use crate::error::{ConfirmCause, CoreCause, StoreCause};
 use crate::profile::test_environment::a_locked_store;
-use crate::test_seed::publish_request;
+use crate::test_support::seed::publish_request;
 use crate::{
     PublicationStatus,
     profile::{
         FirstRunChoice, KeyStoreClass, ProtectionLevel, StoredRecord, UnlockMode,
         pending_publication::PendingPublication, test_environment::with_key_store,
     },
-    scripted::{MemoryDirectory, ScriptedNode},
+    scripted::{MemoryDirectory, ScriptedDirectories, ScriptedNode},
 };
-
-// The witness for the tests of the keep, which stand in for account creation.
-// It is declared here and not in `identity.rs` so that the impl blocks of that
-// file are the same in the library and in its test unit.
-impl AccountCreation {
-    /// The witness for the tests of the keep.
-    pub(crate) const fn for_tests() -> Self {
-        Self(())
-    }
-}
 
 impl DeviceIdentity {
     /// Drops the creation witness, as a first publication that failed after
@@ -62,8 +52,21 @@ impl DeviceIdentity {
     }
 }
 
+// The witness for the tests of the keep, which stand in for account creation: the one maker is
+// `for_tests` of `identity.rs`, which a feature build of the test scene also reaches.
+impl AccountCreation {
+    /// The witness for the tests of the keep.
+    pub(crate) const fn for_tests() -> Self {
+        super::for_tests()
+    }
+}
+
 mod creation_witness;
+mod first_resend;
+mod never_signed_removal;
+mod node_refusals;
 mod observation;
+mod opened_account;
 mod publish_order;
 mod removed;
 
@@ -685,7 +688,7 @@ fn the_held_ids_are_used_ids_even_when_no_used_record_names_them() {
     let created = created_identity();
     let account = &created.identity.account;
     let device_key = created.identity.profile.device_key_for_test();
-    let mut records = crate::test_signing::first_records(
+    let mut records = crate::test_support::signing::first_records(
         account,
         device_key,
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -822,6 +825,56 @@ async fn the_published_bytes_are_the_ones_the_profile_returns_after_a_restart() 
     assert_eq!(returned.identity_doc_bytes(), records.identity_doc_bytes());
 }
 
+fn node_at(index: u8) -> String {
+    format!(
+        "/ip4/10.0.0.{index}/tcp/4001/p2p/{}",
+        crate::test_network::fixed_peer_id(index)
+    )
+}
+
+#[tokio::test]
+async fn a_publication_keeps_the_node_that_took_it_and_the_profile_reads_it_after_a_restart() {
+    let mut created = created_identity();
+    let request = PublishRequest {
+        node_address: node_at(1),
+        ..publish_request(2)
+    };
+
+    created
+        .identity
+        .publish(&ScriptedDirectories::honest(), &request, &TestClock)
+        .await
+        .unwrap();
+
+    let reopened = reopened_profile(&created).unwrap();
+    let node = reopened.stored_node().unwrap().unwrap();
+    assert_eq!(node.address().to_string(), node_at(1));
+    assert_eq!(*node.peer_id(), crate::test_network::fixed_peer_id(1));
+}
+
+#[tokio::test]
+async fn a_publication_that_a_node_took_replaces_the_kept_node() {
+    let mut created = created_identity();
+    created
+        .identity
+        .profile
+        .keep_node(&crate::StoredNode::from_text(&node_at(9)).unwrap())
+        .unwrap();
+    let request = PublishRequest {
+        node_address: node_at(1),
+        ..publish_request(2)
+    };
+
+    created
+        .identity
+        .publish(&ScriptedDirectories::honest(), &request, &TestClock)
+        .await
+        .unwrap();
+
+    let node = created.identity.profile.stored_node().unwrap().unwrap();
+    assert_eq!(node.address().to_string(), node_at(1));
+}
+
 #[tokio::test]
 async fn the_bytes_are_stored_before_the_first_request_leaves() {
     let mut created = created_identity();
@@ -854,7 +907,7 @@ async fn records_signed_again_at_the_stored_version_stop_the_publication_before_
     let mut created = created_identity();
     let identity = &mut created.identity;
     let account_id = identity.account.account_id().unwrap();
-    let first = crate::test_signing::first_records(
+    let first = crate::test_support::signing::first_records(
         &identity.account,
         identity.profile.device_key_for_test(),
         network_ids(&[b"public".to_vec()]).unwrap(),

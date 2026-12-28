@@ -24,12 +24,12 @@ pub(crate) use rotation_retry::{RegisterKind, RotationRegisterOutcome, RotationR
 use pigeon_crypto::{
     clock::Clock, mailbox_registration::MailboxRegistration, mailbox_write_key::MailboxWriteKey,
 };
-use pigeon_proto::mailbox_v1::ErrorCode;
+use pigeon_proto::{directory::ErrorCode as DirectoryErrorCode, mailbox_v1::ErrorCode};
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 use crate::{
     error::{SdkError, TransportError},
-    mailbox_vault::MailboxVault,
+    mailbox_vault::{ProvenNode, RegisteringVault},
     port::OwnMailboxNode,
 };
 
@@ -94,26 +94,31 @@ pub(crate) enum Ensured<S> {
 /// mailbox as it stands after that (rotated, if the node refused its record).
 ///
 /// A mailbox whose current version the device already recorded as accepted by
-/// this node (`MailboxVault::registered_version`) is left alone: a fresh signature over
-/// the same version is other bytes, which the node refuses, and the answer to
-/// that would be a pointless rotation at every start. After a crash between
-/// the node's answer and that record, the next start sends the version again,
-/// is refused, and rotates once.
+/// this node (`MailboxVault::registered_version`, by the peer id that `node` proved) is
+/// left alone: a fresh signature over the same version is other bytes, which the
+/// node refuses, and the answer to that would be a pointless rotation at every
+/// start. At another address of that node only the recorded address changes.
+/// After a crash between the node's answer and that record, the next start sends
+/// the version again, is refused, and rotates once.
 ///
 /// `vault` is generic so that a caller with a `Sync` vault (the shared vault of a
-/// new device's draft) gets a `Send` future, which `&dyn MailboxVault` would not
-/// give; a `&dyn MailboxVault` still works (`?Sized`).
+/// new device's draft) gets a `Send` future, which `&dyn RegisteringVault` would not
+/// give; a `&dyn RegisteringVault` still works (`?Sized`).
 ///
 /// `resend` decides what happens around the sends. The rotation after a `DENIED`
 /// stays here, the one place that makes a new write key.
 ///
 /// # Errors
+/// Before any send, the errors of `ProvenNode::of`: a connection that names no
+/// node is an error, never "no record".
 /// [`SdkError::RegistrationRefused`] when the node refuses the record also
-/// after one rotation; [`SdkError::Transport`] for any other failure, including
-/// the distinct codes `REGISTRATION_CLOSED` and `QUOTA_EXCEEDED`.
+/// after one rotation; [`SdkError::RegistrationClosed`] when the node answers `REGISTRATION_CLOSED`
+/// to the first registration at it (a join attempt); [`SdkError::Transport`] for any other
+/// failure, including `QUOTA_EXCEEDED`, and `REGISTRATION_CLOSED` for a mailbox that the node
+/// accepted before.
 pub(crate) async fn ensure_registered_with<
     N: OwnMailboxNode,
-    V: MailboxVault + ?Sized,
+    V: RegisteringVault + ?Sized,
     R: Resend<N>,
 >(
     resend: &mut R,
@@ -123,25 +128,89 @@ pub(crate) async fn ensure_registered_with<
     clock: &dyn Clock,
     mailbox: OwnMailbox,
 ) -> Result<Ensured<R::Stop>, SdkError> {
-    let recorded = vault.registered_version(&mailbox, node_address)?;
-    if recorded == Some(mailbox.registration_version()) {
+    let reached = ProvenNode::of(node, node_address)?;
+    let recorded = vault.registered_version(&mailbox, reached.peer_id())?;
+    if let Some(accepted) = &recorded
+        && accepted.version() == mailbox.registration_version()
+    {
+        if accepted.address() != reached.address() {
+            vault.move_registered(&mailbox, &reached)?;
+        }
         return Ok(Ensured::Registered(mailbox));
     }
     // A node that accepted no version of the mailbox yet is the only one a token can admit.
     let first_at_node = recorded.is_none() && resend.may_carry_admission();
-    match register(resend, node, vault, clock, mailbox, first_at_node).await? {
+    let ensured = register(resend, node, vault, clock, mailbox, first_at_node)
+        .await
+        .map_err(|error| closed_at_join(error, first_at_node))?;
+    match ensured {
         Ensured::Registered(registered) => {
-            vault.mark_registered(&registered, node_address)?;
+            // `resend` may have opened a new connection: the one that got the answer is named.
+            vault.mark_registered(&registered, &ProvenNode::of(node, node_address)?)?;
             Ok(Ensured::Registered(registered))
         }
         stopped @ Ensured::Stopped(_) => Ok(stopped),
     }
 }
 
+/// `error`, except that the answer `REGISTRATION_CLOSED` to the first registration at a node is
+/// its own state: only then does it say that the node takes no new mailbox. A mailbox that the
+/// node accepted before is not a join, and its refusals stay transport answers.
+fn closed_at_join(error: SdkError, first_at_node: bool) -> SdkError {
+    match error {
+        SdkError::Transport(transport) if first_at_node && is_registration_closed(&transport) => {
+            SdkError::RegistrationClosed
+        }
+        other => other,
+    }
+}
+
+/// Whether `error` is the answer `REGISTRATION_CLOSED` of a node, in either of the two forms it
+/// comes in: a mailbox answer ([`TransportError::Rejected`]) or a directory answer
+/// ([`TransportError::DirectoryRefused`]). The one test of the closed state, for the first
+/// registration of a mailbox and for the first publication of an account.
+pub(crate) const fn is_registration_closed(error: &TransportError) -> bool {
+    matches!(
+        error,
+        TransportError::Rejected(ErrorCode::RegistrationClosed)
+            | TransportError::DirectoryRefused {
+                code: DirectoryErrorCode::RegistrationClosed,
+                ..
+            }
+    )
+}
+
+/// `error` of a send of the first publication, as the error of the caller: the answer
+/// `REGISTRATION_CLOSED` is [`SdkError::RegistrationClosed`] (the node takes no new account), every
+/// other failure is the transport error it was. Nothing is signed or kept by this mapping: the
+/// state of the profile stays what it was.
+pub(crate) fn first_publication_failure(error: TransportError) -> SdkError {
+    if is_registration_closed(&error) {
+        SdkError::RegistrationClosed
+    } else {
+        SdkError::Transport(error)
+    }
+}
+
+/// `error` of the send of the first `IdentityDoc`, as the error of the caller: the answer
+/// `QUOTA_EXCEEDED` of the directory is [`SdkError::AccountLimitReached`], every other failure is
+/// [`first_publication_failure`]. Only this send has the first meaning: a node counts accounts
+/// (`max_identities`) for a first document alone, so the same code to another record, or in a
+/// mailbox answer, says nothing about accounts (ADR 0014 section 2.4.1).
+pub(crate) fn first_identity_doc_failure(error: TransportError) -> SdkError {
+    match error {
+        TransportError::DirectoryRefused {
+            code: DirectoryErrorCode::QuotaExceeded,
+            ..
+        } => SdkError::AccountLimitReached,
+        other => first_publication_failure(other),
+    }
+}
+
 /// Sends the record of the current version; after a refusal, rotates once and
 /// sends the next version. `first_at_node` says whether the sends may carry the
 /// admission token.
-async fn register<N: OwnMailboxNode, V: MailboxVault + ?Sized, R: Resend<N>>(
+async fn register<N: OwnMailboxNode, V: RegisteringVault + ?Sized, R: Resend<N>>(
     resend: &mut R,
     node: &mut N,
     vault: &V,
@@ -180,7 +249,7 @@ enum Submitted<S> {
 /// Signs the record of the mailbox at its stored version, once, and sends it
 /// until the node answers or `resend` ends it. Every send carries the same
 /// signed bytes.
-async fn submit<N: OwnMailboxNode, V: MailboxVault + ?Sized, R: Resend<N>>(
+async fn submit<N: OwnMailboxNode, V: RegisteringVault + ?Sized, R: Resend<N>>(
     resend: &mut R,
     node: &mut N,
     sending: &Sending<'_, V>,
@@ -255,7 +324,7 @@ struct Sending<'a, V: ?Sized> {
 /// Sends `record` once. A removed device sends nothing (ADR 0027 section 2.4):
 /// the vault refuses first, and is asked again for every send, so a device
 /// removed while a retry waits sends no more.
-async fn send_once<N: OwnMailboxNode, V: MailboxVault + ?Sized>(
+async fn send_once<N: OwnMailboxNode, V: RegisteringVault + ?Sized>(
     node: &mut N,
     sending: &Sending<'_, V>,
     mailbox: &OwnMailbox,

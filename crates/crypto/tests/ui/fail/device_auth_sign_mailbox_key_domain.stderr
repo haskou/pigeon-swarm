@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/device_auth_sign_mailbox_key_domain.rs:9:36
+  |
+9 |         let _ = key.sign_for_tests(MAILBOX_READ_DOMAIN, b"fields");
+  |                     -------------- ^^^^^^^^^^^^^^^^^^^ expected `SigningDomain<DeviceAuth>`, found `SigningDomain<MailboxKey>`
+  |                     |
+  |                     arguments to this method are incorrect
+  |
+  = note: expected struct `SigningDomain<DeviceAuth>`
+             found struct `SigningDomain<pigeon_proto::signing_domain::MailboxKey>`
+note: method defined here
+ --> src/device_auth.rs
+  |
+  |     pub fn sign_for_tests(
+  |            ^^^^^^^^^^^^^^

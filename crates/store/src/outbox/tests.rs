@@ -7,15 +7,17 @@
 //! sequence is planted, which no sequence of calls can reach.
 
 use pigeon_core::outbox::attempt::Attempt;
+use pigeon_core::outbox::inbox_read::OwnMailboxes;
 use pigeon_core::outbox::settings::OutboxSettings;
-use pigeon_core::outbox::state::{Admission, DeliveryState, DropReason, Trigger};
+use pigeon_core::outbox::state::{Admission, CopyKind, DeliveryState, DropReason, Round, Trigger};
 use pigeon_crypto::mothers;
 
 use super::names::{NameRange, queued_name, terminal_name};
 use super::test_support::{Profile, account, address_of, id};
 use super::{
-    QueuedCopy, Route, delivery_state, drop_address_in, drop_history_gone_in, enqueue_in,
-    expire_account_in, finish_in, head_of_line, prune_terminal_in, queued_accounts,
+    ExpiredCopies, QueuedCopy, Route, SealedBlob, delivery_state, drop_address_in,
+    drop_history_gone_in, enqueue_in, expire_account_in, finish_in, head_of_line,
+    prune_terminal_in, queued_accounts,
 };
 use crate::database::{Database, RawRecords};
 use crate::error::{OutboxError, StoreError};
@@ -32,7 +34,7 @@ fn enqueue(
         NOW,
         Route::Mailbox { network: vec![1] },
         Attempt::Control,
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap();
     database
@@ -62,16 +64,31 @@ fn finished_rows(database: &Database) -> usize {
 
 type Damage = fn(Vec<u8>) -> Vec<u8>;
 
-const DAMAGES: [(&str, Damage); 9] = [
+/// Where the attempt byte of a queued value is, after the format, the id, the sequence, the
+/// enqueue time, the route, the length 1 and the network id.
+const ATTEMPT_AT: usize = 1 + 16 + 8 + 8 + 1 + 1 + 1;
+
+/// Where the state of a text copy is, after the attempt byte and the history index.
+const STATE_AT: usize = ATTEMPT_AT + 1 + 8;
+
+const DAMAGES: [(&str, Damage); 10] = [
     ("the format byte of the layout before", |mut value| {
-        value[0] = 1;
+        value[0] = 3;
         value
     }),
     ("an attempt byte no copy has", |mut value| {
-        // Format, id, sequence, enqueue time, route, the length 1, the network id.
-        value[1 + 16 + 8 + 8 + 1 + 1 + 1] = 0x03;
+        value[ATTEMPT_AT] = 0x03;
         value
     }),
+    (
+        "an attempt of another kind than the letter of the name",
+        |mut value| {
+            value[ATTEMPT_AT] = 0x01;
+            let state = SealedBlob::for_tests(&[]).state;
+            value.splice(STATE_AT..STATE_AT, *state.as_bytes());
+            value
+        },
+    ),
     ("a trailing byte", |mut value| {
         value.push(0);
         value
@@ -82,8 +99,7 @@ const DAMAGES: [(&str, Damage); 9] = [
     }),
     ("an intro route with no custodian", |mut value| {
         value[1 + 16 + 8 + 8] = 0x02;
-        value[1 + 16 + 8 + 8 + 1] = 0;
-        value.remove(1 + 16 + 8 + 8 + 2);
+        value.insert(1 + 16 + 8 + 8 + 3, 0);
         value
     }),
     ("a mailbox route with no network id", |mut value| {
@@ -110,11 +126,11 @@ fn every_malformed_form_is_never_returned_and_is_deleted() {
     for (what, damage) in DAMAGES {
         let profile = Profile::new();
         enqueue(&profile.database, &device, 1);
-        let name = queued_name(&device, 0, &id(1));
+        let name = queued_name(&device, 0, CopyKind::Control, &id(1));
         let good = profile.database.get(&name).unwrap().unwrap().to_vec();
         plant(&profile.database, &name, &damage(good));
 
-        let head = head_of_line(&profile.database, &device).unwrap();
+        let head = head_of_line(&profile.database, &device, |_| false).unwrap();
 
         assert!(head.copy.is_none(), "{what}");
         assert_eq!(head.malformed_deleted, 1, "{what}");
@@ -126,29 +142,30 @@ fn every_malformed_form_is_never_returned_and_is_deleted() {
 const LATER: u64 = NOW + 8 * 24 * 3600;
 
 #[test]
-fn an_over_age_row_that_is_not_the_copy_of_its_name_is_not_ended_by_the_expiry() {
+fn an_over_age_row_that_is_not_the_copy_of_its_name_is_deleted_with_no_finished_record() {
     let device = address_of(1, mothers::device_auth_public_key());
     for (what, damage) in DAMAGES {
         let profile = Profile::new();
         enqueue(&profile.database, &device, 1);
-        let name = queued_name(&device, 0, &id(1));
+        let name = queued_name(&device, 0, CopyKind::Control, &id(1));
         let good = profile.database.get(&name).unwrap().unwrap().to_vec();
-        let damaged = damage(good);
-        plant(&profile.database, &name, &damaged);
+        plant(&profile.database, &name, &damage(good));
 
         let expired = profile
             .database
             .transaction(|transaction| {
-                expire_account_in(transaction, &OutboxSettings::default(), &account(), LATER)
+                expire_account_in(
+                    transaction,
+                    &OutboxSettings::default(),
+                    &account(),
+                    LATER,
+                    &OwnMailboxes::unread(&[1]),
+                )
             })
             .unwrap();
 
-        assert_eq!(expired, 0, "{what}");
-        assert_eq!(
-            profile.database.get(&name).unwrap().map(|row| row.to_vec()),
-            Some(damaged),
-            "{what}: the row is untouched"
-        );
+        assert_eq!(expired, ExpiredCopies::default(), "{what}");
+        assert_eq!(profile.database.get(&name).unwrap(), None, "{what}");
         assert_eq!(finished_rows(&profile.database), 0, "{what}");
     }
 }
@@ -158,27 +175,64 @@ fn an_over_age_copy_under_the_name_of_another_id_is_not_ended_and_the_honest_one
     let profile = Profile::new();
     let device = address_of(1, mothers::device_auth_public_key());
     enqueue(&profile.database, &device, 1);
-    let honest = queued_name(&device, 0, &id(1));
+    let honest = queued_name(&device, 0, CopyKind::Control, &id(1));
     let value = profile.database.get(&honest).unwrap().unwrap().to_vec();
-    let other = queued_name(&device, 1, &id(0));
+    let other = queued_name(&device, 1, CopyKind::Control, &id(0));
     plant(&profile.database, &other, &value);
 
     let expired = profile
         .database
         .transaction(|transaction| {
-            expire_account_in(transaction, &OutboxSettings::default(), &account(), LATER)
+            expire_account_in(
+                transaction,
+                &OutboxSettings::default(),
+                &account(),
+                LATER,
+                &OwnMailboxes::unread(&[1]),
+            )
         })
         .unwrap();
 
-    assert_eq!(expired, 1);
+    assert_eq!(expired.ended, 1);
     assert_eq!(profile.database.get(&honest).unwrap(), None);
-    assert!(profile.database.get(&other).unwrap().is_some());
+    assert_eq!(profile.database.get(&other).unwrap(), None);
     assert_eq!(
         delivery_state(&profile.database, &device, &id(0)),
-        Err(OutboxError::RecordMalformed.into()),
+        Ok(None),
         "the row of the name is not its copy: no finished record under the id the value contradicts"
     );
     assert_eq!(finished_rows(&profile.database), 1);
+}
+
+#[test]
+fn a_queued_value_is_read_only_under_the_letter_of_its_own_kind() {
+    let profile = Profile::new();
+    let device = address_of(1, mothers::device_auth_public_key());
+    enqueue(&profile.database, &device, 1);
+    let first_seal = CopyKind::Message(Round::First);
+    let control_name = queued_name(&device, 0, CopyKind::Control, &id(1));
+    let mut value = profile
+        .database
+        .get(&control_name)
+        .unwrap()
+        .unwrap()
+        .to_vec();
+    value[ATTEMPT_AT] = 0x01;
+    let state = SealedBlob::for_tests(&[]).state;
+    value.splice(STATE_AT..STATE_AT, *state.as_bytes());
+    plant(&profile.database, &control_name, &value);
+
+    let under_another_letter = delivery_state(&profile.database, &device, &id(1));
+    RawRecords::delete(&profile.database, &control_name).unwrap();
+    let own_name = queued_name(&device, 0, first_seal, &id(1));
+    plant(&profile.database, &own_name, &value);
+    let under_its_own = delivery_state(&profile.database, &device, &id(1));
+
+    assert_eq!(
+        under_another_letter,
+        Err(OutboxError::RecordMalformed.into())
+    );
+    assert_eq!(under_its_own, Ok(Some(DeliveryState::Queued(first_seal))));
 }
 
 #[test]
@@ -186,13 +240,13 @@ fn a_copy_stored_under_the_name_of_another_id_is_malformed_and_the_honest_copy_s
     let profile = Profile::new();
     let device = address_of(1, mothers::device_auth_public_key());
     enqueue(&profile.database, &device, 1);
-    let honest = queued_name(&device, 0, &id(1));
+    let honest = queued_name(&device, 0, CopyKind::Control, &id(1));
     let value = profile.database.get(&honest).unwrap().unwrap().to_vec();
     // The same sequence, an id whose name sorts before the honest one.
-    let other = queued_name(&device, 0, &id(0));
+    let other = queued_name(&device, 0, CopyKind::Control, &id(0));
     plant(&profile.database, &other, &value);
 
-    let head = head_of_line(&profile.database, &device).unwrap();
+    let head = head_of_line(&profile.database, &device, |_| false).unwrap();
 
     assert_eq!(head.copy.unwrap().id(), &id(1));
     assert_eq!(head.malformed_deleted, 1);
@@ -200,26 +254,33 @@ fn a_copy_stored_under_the_name_of_another_id_is_malformed_and_the_honest_copy_s
 }
 
 #[test]
-fn a_name_whose_sequence_is_not_16_lower_hex_digits_is_never_the_head_and_is_deleted() {
+fn a_name_with_a_bad_sequence_or_a_bad_kind_letter_is_never_the_head_and_is_deleted() {
     let profile = Profile::new();
     let device = address_of(1, mothers::device_auth_public_key());
     enqueue(&profile.database, &device, 1);
-    let honest = queued_name(&device, 0, &id(1));
+    let honest = queued_name(&device, 0, CopyKind::Control, &id(1));
     let value = profile.database.get(&honest).unwrap().unwrap().to_vec();
     let id_hex = "01".repeat(16);
     let junk = [
-        format!("outbox.q.v1.{}.000000000000000A.{id_hex}", device.as_str()),
-        format!("outbox.q.v1.{}.0.{id_hex}", device.as_str()),
+        format!(
+            "outbox.q.v1.{}.000000000000000A.c.{id_hex}",
+            device.as_str()
+        ),
+        format!("outbox.q.v1.{}.0.c.{id_hex}", device.as_str()),
         format!("outbox.q.v1.{}.{id_hex}", device.as_str()),
+        format!(
+            "outbox.q.v1.{}.0000000000000000.x.{id_hex}",
+            device.as_str()
+        ),
     ];
     for name in &junk {
         plant(&profile.database, name, &value);
     }
 
-    let head = head_of_line(&profile.database, &device).unwrap();
+    let head = head_of_line(&profile.database, &device, |_| false).unwrap();
 
     assert_eq!(head.copy.unwrap().id(), &id(1));
-    assert_eq!(head.malformed_deleted, 3);
+    assert_eq!(head.malformed_deleted, 4);
     assert_eq!(queued_rows(&profile.database), 1);
     for name in &junk {
         assert_eq!(profile.database.get(name).unwrap(), None, "{name}");
@@ -330,12 +391,12 @@ fn plant_copy(
         NOW,
         Route::Mailbox { network: vec![1] },
         Attempt::Control,
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap();
     plant(
         database,
-        &queued_name(address, sequence, copy.id()),
+        &queued_name(address, sequence, CopyKind::Control, copy.id()),
         &copy.encode_at(sequence),
     );
 }
@@ -349,7 +410,7 @@ fn text_copy(byte: u8, index: u64) -> QueuedCopy {
         Attempt::First {
             history_index: index,
         },
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap()
 }
@@ -361,14 +422,14 @@ fn the_deletion_of_a_conversation_deletes_a_queued_row_that_is_not_its_name_with
     let honest = text_copy(1, 0);
     plant(
         &profile.database,
-        &queued_name(&device, 0, honest.id()),
+        &queued_name(&device, 0, CopyKind::Message(Round::First), honest.id()),
         &honest.encode_at(0),
     );
     // The value of the second name is the copy of another id.
     let other = text_copy(3, 1);
     plant(
         &profile.database,
-        &queued_name(&device, 1, &id(2)),
+        &queued_name(&device, 1, CopyKind::Control, &id(2)),
         &other.encode_at(1),
     );
 
@@ -404,7 +465,7 @@ fn the_largest_sequence_refuses_the_next_copy_with_a_rollback_and_heals_when_it_
         NOW,
         Route::Mailbox { network: vec![1] },
         Attempt::Control,
-        vec![1],
+        SealedBlob::for_tests(&[1]),
     )
     .unwrap();
 
@@ -440,7 +501,9 @@ fn the_largest_sequence_refuses_the_next_copy_with_a_rollback_and_heals_when_it_
         })
         .unwrap();
     enqueue(&profile.database, &device, 2);
-    let head = head_of_line(&profile.database, &device).unwrap().copy;
+    let head = head_of_line(&profile.database, &device, |_| false)
+        .unwrap()
+        .copy;
     assert_eq!(head.unwrap().sequence(), 0);
 }
 
@@ -457,7 +520,7 @@ fn the_sequence_one_below_the_largest_is_still_taken_and_the_one_after_is_refuse
             NOW,
             Route::Mailbox { network: vec![1] },
             Attempt::Control,
-            vec![1],
+            SealedBlob::for_tests(&[1]),
         )
         .unwrap();
         enqueue_in(
@@ -486,7 +549,9 @@ fn the_sequence_one_below_the_largest_is_still_taken_and_the_one_after_is_refuse
             )
         })
         .unwrap();
-    let head = head_of_line(&profile.database, &device).unwrap().copy;
+    let head = head_of_line(&profile.database, &device, |_| false)
+        .unwrap()
+        .copy;
     assert_eq!(head.unwrap().sequence(), u64::MAX);
 }
 

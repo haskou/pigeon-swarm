@@ -19,8 +19,8 @@
 #   pigeon-node with no `--allow-new-identities` (priv1 of the M2 topology: the owner
 #         switch is off, the default of the node); it refuses every first IdentityDoc
 #         with REGISTRATION_CLOSED (crates/node/src/directory/answer.rs)
-#   pigeon-node --allow-new-identities --max-identities 4 --served-network <public>
-#         (pub1; the options of the F09 nodes)
+#   pigeon-node --allow-new-identities --max-identities 4   (pub1; the options of
+#         the F09 nodes)
 #   pigeon-cli create-identity --profile <P> --node <ADDR> --network 7075626c6963
 #   pigeon-cli recover --profile <P> --node <ADDR> --one-time-prekeys 5   (the client
 #         enters a node of the network with the seed of its identity: it finds the

@@ -15,6 +15,7 @@
 //! reach (`tests/ui/fail/mailbox_stand_in_*`). Notes: ADR 0013 section 3.9,
 //! `mailbox_stand_in.rs`.
 
+use pigeon_proto::signing_domain::{MailboxKey, SigningDomain};
 use zeroize::ZeroizeOnDrop;
 
 use crate::error::CryptoError;
@@ -62,15 +63,19 @@ impl StandInMailboxKey {
             .map_err(keys_error)
     }
 
-    /// Signs `message`, which the caller built with the registration domain in
-    /// front (`MailboxRegistration::stand_in`).
+    /// Signs `domain || fields` as a mailbox key does, for the one caller
+    /// `MailboxRegistration::stand_in`.
     ///
     /// # Errors
     ///
     /// [`CryptoError::Internal`] if libsignal refuses to sign.
-    pub(crate) fn sign(&self, message: &[u8]) -> Result<MailboxSignature, CryptoError> {
+    pub(crate) fn sign(
+        &self,
+        domain: SigningDomain<MailboxKey>,
+        fields: &[u8],
+    ) -> Result<MailboxSignature, CryptoError> {
         self.0
-            .sign(message, &mut AbortingRng)
+            .sign(&[domain.as_bytes(), fields].concat(), &mut AbortingRng)
             .map(MailboxSignature::from_array)
             .map_err(keys_error)
     }

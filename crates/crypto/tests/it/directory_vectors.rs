@@ -30,7 +30,9 @@ use pigeon_crypto::prekey_batch::{
 };
 use pigeon_crypto::prekeys::generate_static_prekeys_with_registration_id;
 use pigeon_crypto::registration_id::RegistrationId;
-use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
+use pigeon_proto::directory::{
+    DEVICE_BUNDLE_DOMAIN, DeviceBundle, PREKEY_BATCH_DOMAIN, PrekeyBatch,
+};
 use support::{SEED_V1, clock, from_hex, hex};
 
 const VECTORS: &str = crate::vector_files::DIRECTORY;
@@ -149,7 +151,10 @@ fn print_directory_vectors() {
         hex(&device_key.public_key().expect("public").serialize())
     );
     println!("device_list.encoded = {}", hex(&list));
-    println!("device_bundle.signed = {}", hex(&bundle.signed_message()));
+    println!(
+        "device_bundle.signed = {}",
+        hex(&[DEVICE_BUNDLE_DOMAIN.as_bytes(), &bundle.signed_fields()].concat())
+    );
     println!(
         "device_bundle.encoded = {}",
         hex(&bundle.encode().expect("encodes"))
@@ -157,7 +162,11 @@ fn print_directory_vectors() {
     println!("node_peer_id = {}", hex(node));
     println!(
         "prekey_batch.signed = {}",
-        hex(&batch.signed_message(node).expect("valid"))
+        hex(&[
+            PREKEY_BATCH_DOMAIN.as_bytes(),
+            &batch.signed_fields(node).expect("valid")
+        ]
+        .concat())
     );
     println!(
         "prekey_batch.encoded = {}",

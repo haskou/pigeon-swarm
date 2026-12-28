@@ -15,9 +15,11 @@ use pigeon_platform::clock::{Clock as _, ManualClock, SystemClock};
 use pigeon_proto::directory::HandlePublishOutcome;
 use pigeon_sdk::{
     AccountId, ContactCard, Handle, HandleError, HandleLimits, NodeRoles, OutgoingText, Profile,
-    PublishRequest, ReceiverId,
+    ProfileError, PublishRequest, ReceiverId,
+    error::SdkError,
     messenger::{MIN_RECEIVE_POLL_INTERVAL, SendReport},
-    profile::username::{AccountHandle, HandleLookup, LookedUp, UsernameOutcome},
+    port::{DirectoryConnector, LinkingConnector, NodeConnector},
+    profile::username::{AccountHandle, HandleLookup, LookedUp, UsernameOutcome, WithdrawnHandle},
 };
 
 use super::{displayed_seed::confirm_new_identity, networks::network, test_cost_environment};
@@ -74,13 +76,21 @@ pub struct Account {
 impl Account {
     /// A new account whose identity records the node at `address` holds, in the network `public`.
     pub async fn published_at(address: &str) -> Self {
+        let (account, answer) = Self::offered_to(address).await;
+        answer.unwrap();
+        account
+    }
+
+    /// A new account, and whether the node at `address` took its identity records, in the network
+    /// `public`.
+    pub async fn offered_to(address: &str) -> (Self, Result<(), SdkError>) {
         let (confirmed, _) = confirm_new_identity();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
         let mut identity = confirmed
             .open_profile_in(&path, PASSWORD, &test_cost_environment())
             .unwrap();
-        identity
+        let answer = identity
             .publish(
                 &super::connector(),
                 &PublishRequest {
@@ -91,7 +101,7 @@ impl Account {
                 &SystemClock,
             )
             .await
-            .unwrap();
+            .map(drop);
         drop(identity);
         let id = Profile::open_existing_in(&path, PASSWORD, &test_cost_environment())
             .unwrap()
@@ -99,43 +109,62 @@ impl Account {
             .unwrap()
             .account_id()
             .unwrap();
-        Self {
+        let account = Self {
             _directory: directory,
             path,
             id,
-        }
+        };
+        (account, answer)
     }
 
     /// The owned handle of this account on the clock of this machine.
     pub async fn spawn_handle(&self) -> Handle {
+        self.spawn_handle_timed_by(Arc::new(SystemClock)).await
+    }
+
+    /// The owned handle of this account whose messenger reads the time from `clock`: the delays of
+    /// the outbox pass when a test moves it.
+    pub async fn spawn_handle_timed_by(
+        &self,
+        clock: Arc<dyn pigeon_crypto::clock::Clock>,
+    ) -> Handle {
+        spawn(clock, super::connector(), self.opener()).await
+    }
+
+    /// The owned handle of this account on the clock of this machine, over `connector`.
+    pub async fn spawn_handle_over<C>(&self, connector: C) -> Handle
+    where
+        C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
+    {
+        spawn(Arc::new(SystemClock), connector, self.opener()).await
+    }
+
+    /// What opens the profile of this account on the owner thread of a handle.
+    fn opener(&self) -> impl FnOnce() -> Result<Profile, ProfileError> + Send + use<> {
         let path = self.path.clone();
-        spawn(move || Profile::open_existing_in(&path, PASSWORD, &test_cost_environment())).await
+        move || Profile::open_existing_in(&path, PASSWORD, &test_cost_environment())
     }
 
     /// The owned handle of this account whose profile reads `clock` as the wall clock: a username
     /// is dated by it, and a rename is allowed 24 hours after it.
     pub async fn spawn_handle_on(&self, clock: &Arc<ManualClock>) -> Handle {
         let (path, clock) = (self.path.clone(), Arc::clone(clock));
-        spawn(move || {
+        let open = move || {
             let environment = test_cost_environment().with_wall_clock(clock.wall_clock());
             Profile::open_existing_in(&path, PASSWORD, &environment)
-        })
-        .await
+        };
+        spawn(Arc::new(SystemClock), super::connector(), open).await
     }
 }
 
-async fn spawn<F>(open: F) -> Handle
+async fn spawn<C, F>(clock: Arc<dyn pigeon_crypto::clock::Clock>, connector: C, open: F) -> Handle
 where
-    F: FnOnce() -> Result<Profile, pigeon_sdk::ProfileError> + Send + 'static,
+    C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
+    F: FnOnce() -> Result<Profile, ProfileError> + Send + 'static,
 {
-    Handle::spawn(
-        HandleLimits::default(),
-        Arc::new(SystemClock),
-        super::connector(),
-        open,
-    )
-    .await
-    .unwrap()
+    Handle::spawn(HandleLimits::default(), clock, connector, open)
+        .await
+        .unwrap()
 }
 
 /// One account served by its handle, with its inbox published at the node.
@@ -181,7 +210,10 @@ impl Person {
     pub async fn over(account: Account, handle: Handle, address: &str) -> Self {
         let roles = roles_of(address);
         let receiver = handle.publish_inbox(&network(), &roles).await.unwrap();
-        let card = handle.contact_card(&roles).await.unwrap();
+        let card = handle
+            .contact_card(&pigeon_sdk::NetworkId::public(), &roles)
+            .await
+            .unwrap();
         Self {
             id: account.id,
             _account: account,
@@ -208,8 +240,9 @@ impl Person {
                 .receive(self.receiver, WAIT, MIN_RECEIVE_POLL_INTERVAL)
                 .await
                 .unwrap();
-            if !matches!(outcome, pigeon_sdk::InboxOutcome::Control) {
-                return super::message(outcome).to_vec();
+            match outcome {
+                pigeon_sdk::InboxOutcome::Control => {}
+                other => return super::message_through(&self.handle, other).await.to_vec(),
             }
         }
     }
@@ -248,7 +281,7 @@ pub fn assert_stored_under(outcome: &UsernameOutcome, kinds: &[IndexKind]) -> Ve
 }
 
 /// The accounts a lookup of a full handle shows as published, and the ones it shows as withdrawn.
-pub fn found_and_withdrawn(lookup: &HandleLookup) -> (Vec<&AccountHandle>, Vec<&AccountHandle>) {
+pub fn found_and_withdrawn(lookup: &HandleLookup) -> (Vec<&AccountHandle>, Vec<&WithdrawnHandle>) {
     let (mut found, mut withdrawn) = (Vec::new(), Vec::new());
     if let HandleLookup::Accounts(accounts) = lookup {
         for account in accounts {
@@ -262,12 +295,27 @@ pub fn found_and_withdrawn(lookup: &HandleLookup) -> (Vec<&AccountHandle>, Vec<&
     (found, withdrawn)
 }
 
+/// A lookup result that names an account.
+pub trait Named {
+    /// The account id.
+    fn account_id(&self) -> [u8; 32];
+}
+
+impl Named for AccountHandle {
+    fn account_id(&self) -> [u8; 32] {
+        self.account_id
+    }
+}
+
+impl Named for WithdrawnHandle {
+    fn account_id(&self) -> [u8; 32] {
+        self.account_id
+    }
+}
+
 /// The account ids of `handles`, in their order.
-pub fn account_ids<'a>(handles: impl IntoIterator<Item = &'a AccountHandle>) -> Vec<[u8; 32]> {
-    handles
-        .into_iter()
-        .map(|handle| handle.account_id)
-        .collect()
+pub fn account_ids<'a, T: Named + 'a>(handles: impl IntoIterator<Item = &'a T>) -> Vec<[u8; 32]> {
+    handles.into_iter().map(Named::account_id).collect()
 }
 
 /// Makes the network hold `name` in `state` for `person`, over the node at `address`.

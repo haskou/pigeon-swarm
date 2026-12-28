@@ -109,10 +109,10 @@ fn the_result_line_says_published_or_that_the_node_already_serves_the_list() {
 }
 
 /// The command line of `publish-device-list` reaches its own arguments: the
-/// profile, the node and the password file, and nothing else. Kills: the match
+/// profile, the node, the network and the password file, and nothing else. Kills: the match
 /// arm of the command deleted, a flag read into the wrong field.
 #[test]
-fn the_command_line_names_the_profile_the_node_and_the_password_file() {
+fn the_command_line_names_the_profile_the_node_the_network_and_the_password_file() {
     let node = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
     let line = [
         "pigeon-cli",
@@ -121,6 +121,8 @@ fn the_command_line_names_the_profile_the_node_and_the_password_file() {
         "alice.db",
         "--node",
         node,
+        "--network",
+        "6e31",
         "--password-file",
         "password.txt",
     ];
@@ -131,6 +133,7 @@ fn the_command_line_names_the_profile_the_node_and_the_password_file() {
         panic!("not a `publish-device-list`: {:?}", cli.command);
     };
     assert_eq!(args.node, node);
+    assert_eq!(args.network.0, b"n1");
     assert_eq!(args.profile.profile.to_str(), Some("alice.db"));
     assert_eq!(
         args.profile

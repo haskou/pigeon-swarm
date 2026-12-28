@@ -3,7 +3,7 @@
 //! "Shutdown and drop order".
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::Duration,
 };
@@ -12,13 +12,14 @@ use pigeon_crypto::clock::{Timer as _, timeout};
 use pigeon_platform::{clock::SystemClock, timer::TokioTimer};
 
 use super::{
+    closing::is_a_lost_node,
     fixture::{Home, network, roles, runtime, start, until, within},
     net::{Net, Script},
 };
 use crate::{
     Profile, ProfileError,
     error::SdkError,
-    handle::{Handle, HandleError, HandleLimits},
+    handle::{Handle, HandleError, HandleLimits, OWNER_STACK_BYTES, STARTED_STACK_BYTES},
     messenger::MIN_RECEIVE_POLL_INTERVAL,
     new_device_draft::ProfileEnvironment,
     profile::test_mailboxes::damage_the_stored_seed,
@@ -26,6 +27,12 @@ use crate::{
 
 /// The longest wait a receive may ask for, which is longer than any of these tests lasts.
 const LONG_WAIT: Duration = crate::handle::MAX_RECEIVE_WAIT;
+
+#[test]
+fn the_product_stack_is_three_mebibytes_and_these_tests_start_the_owner_thread_on_half_of_it() {
+    assert_eq!(OWNER_STACK_BYTES, 3_145_728);
+    assert_eq!(STARTED_STACK_BYTES * 2, OWNER_STACK_BYTES);
+}
 
 #[tokio::test]
 async fn the_profile_opens_and_every_connect_runs_on_the_owner_thread_and_the_connector_drops_there()
@@ -130,7 +137,10 @@ async fn a_bare_drop_during_a_send_in_progress_holds_the_lock_until_it_ends() {
     within(async {
         let (home, script) = (Home::new(), Script::new());
         let handle = start(&home, &script).await;
-        script.hold_connects();
+        let (release, held) = mpsc::channel::<()>();
+        script.at_the_next_dial(move || {
+            let _ = held.recv();
+        });
         let publish = handle.publish_inbox(&network(b"public"), &roles());
         until(|| Script::count(&script.own_connects) == 1).await;
 
@@ -141,7 +151,7 @@ async fn a_bare_drop_during_a_send_in_progress_holds_the_lock_until_it_ends() {
             matches!(home.open_here(), Err(ProfileError::AlreadyOpen)),
             "a reopen in the window fails closed on the held lock, never a second writer"
         );
-        script.connect_gate.open();
+        release.send(()).unwrap();
         drop(home.reopened().await);
     })
     .await;
@@ -232,16 +242,20 @@ async fn a_queued_command_gets_closed_at_shutdown_and_never_runs() {
         let first = handle.publish_inbox(&network(b"public"), &roles());
         until(|| Script::count(&script.own_connects) == 1).await;
         let (card, second, status) = (
-            handle.contact_card(&roles()),
+            handle.contact_card(&crate::NetworkId::public(), &roles()),
             handle.publish_inbox(&network(b"private"), &roles()),
             handle.rotation_status(),
         );
 
-        let closing = handle.close();
+        handle.close().await.unwrap();
         script.connect_gate.open();
-        closing.await.unwrap();
 
-        assert!(first.await.is_ok(), "a started send completes");
+        let started = first.await;
+        assert!(
+            is_a_lost_node(&started),
+            "the started publish ends as at a node that is gone: {:?}",
+            started.err()
+        );
         assert!(matches!(card.await, Err(HandleError::Closed)));
         assert!(matches!(second.await, Err(HandleError::Closed)));
         assert!(matches!(status.await, Err(HandleError::Closed)));
@@ -252,8 +266,8 @@ async fn a_queued_command_gets_closed_at_shutdown_and_never_runs() {
         );
         assert_eq!(
             Script::count(&script.outbound_connects),
-            1,
-            "nor did the queued card: only the started publish asked a node"
+            0,
+            "nor did the queued card, and the started publish asked no other node"
         );
     })
     .await;

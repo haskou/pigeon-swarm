@@ -14,6 +14,9 @@
 //!   guard and why reading it back unsigned is trusted.
 //! - The listed devices come from the newest bytes, less every key a pinned pair holds back.
 //!   Further reasoning: ADR 0011 section 2.8.
+//! - The username is a label: the name the account showed when it was added by username. It is
+//!   kept from one accepted record to the next, never refreshed and never looked up, and the
+//!   contact stays pinned to its account and keys, not to the name.
 
 mod accept;
 mod conflict;
@@ -30,6 +33,7 @@ use crate::identifiers::{
 };
 use pigeon_crypto::{
     account::AccountId,
+    handle::name::HandleName,
     identity_pq::IdentityPqPublicKey,
     identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
 };
@@ -47,6 +51,7 @@ pub struct StoredContact {
     identity_doc_bytes: Vec<u8>,
     device_list: VerifiedDeviceList,
     device_list_bytes: Vec<u8>,
+    username: Option<HandleName>,
 }
 
 impl fmt::Debug for StoredContact {
@@ -109,6 +114,40 @@ impl StoredContact {
     #[must_use]
     pub fn device_list(&self) -> SdkVerifiedDeviceList {
         SdkVerifiedDeviceList::from_crypto(self.device_list.clone())
+    }
+
+    /// The username the contact was added by, as a canonical name, or `None` for a contact
+    /// added any other way. A label the account showed once: it can be out of date, it is
+    /// never looked up again and it proves nothing about the account. The bare name is not
+    /// unique: another account can carry the same one, so tell contacts apart by account.
+    #[must_use]
+    pub fn username(&self) -> Option<&str> {
+        self.username.as_ref().map(HandleName::as_str)
+    }
+
+    /// The username as the canonical name type.
+    #[must_use]
+    pub(crate) const fn username_crypto(&self) -> Option<&HandleName> {
+        self.username.as_ref()
+    }
+
+    /// This contact labelled with `username`, the name its account showed in the lookup that
+    /// added it; unchanged for `None`, because an add by card shows no name and keeps the held one.
+    #[must_use]
+    pub(crate) fn labelled(mut self, username: Option<&HandleName>) -> Self {
+        if let Some(username) = username {
+            self.username = Some(username.clone());
+        }
+        self
+    }
+
+    /// This contact with `username` as its label when that differs from the held one, else
+    /// `None`: an add by username of a held contact writes only when the label changes.
+    #[must_use]
+    pub(crate) fn relabelled_by(&self, username: Option<&HandleName>) -> Option<Self> {
+        username
+            .filter(|username| self.username.as_ref() != Some(*username))
+            .map(|username| self.clone().labelled(Some(username)))
     }
 
     /// The signed bytes of the `IdentityDoc` last accepted: public data.

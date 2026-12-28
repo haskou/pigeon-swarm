@@ -13,7 +13,7 @@
 //! correspondent, so a stranger's message request hands none.
 //! [`Profile::intro_answer_refusal`] is row W10 for the answer, its first step:
 //! it loads the facts and asks `send_refusal` of `pigeon_core::grants::gate`;
-//! no key is opened and no node asked before it passed.
+//! no grant is built and no node asked before it passed.
 
 use std::{future::Future, pin::Pin};
 
@@ -21,30 +21,23 @@ use pigeon_core::{
     grants::gate::{GrantRefusal, NetworkFacts, SendFacts, send_refusal},
     payload::BlobSource,
 };
-use pigeon_crypto::{identity_records::device_list::RemoteDevice, mailbox_write_proof::PutSigner};
-use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
+use pigeon_crypto::{identity_records::device_list::RemoteDevice, write_grant::ReceivedWriteGrant};
+use pigeon_proto::identity_records::NetworkId;
 
 use super::IntroAnswer;
 use crate::{
     error::{IntroSendError, SdkError},
-    port::{PutPermit, SendPermit},
+    grant_node::is_canonical,
+    port::SendPermit,
     profile::Profile,
 };
 
 /// The class N connection an answer is delivered on: the one the receiver reads
 /// its intro queue on (ADR 0021 section 2.13), never the class U connection of
-/// the own mailbox. Object-safe, so the directory seam of the receiver can take
-/// it.
+/// the own mailbox. It only sends into an intro queue: the answer is never a
+/// `Put` (ADR 0021 section 2.16). Object-safe, so the directory seam of the
+/// receiver can take it.
 pub(crate) trait AnswerNode {
-    /// One `Put` of `blob` into `mailbox`, signed by `write_key`.
-    fn put<'call>(
-        &'call mut self,
-        mailbox: &'call MailboxId,
-        blob: Vec<u8>,
-        write_key: &'call dyn PutSigner,
-        permit: PutPermit<'call>,
-    ) -> Pin<Box<dyn Future<Output = Result<(), SdkError>> + 'call>>;
-
     /// One `ReserveIntro` with `PutIntro` of `blob` into the intro queue of
     /// `device`.
     fn send_intro<'call>(
@@ -58,15 +51,27 @@ pub(crate) trait AnswerNode {
 impl IntroAnswer {
     /// The token of the answer to the message `sender` sent, which an open of a
     /// contact's blob from `source` bound: `Some` only for a blob of the intro
-    /// queue of an accepted correspondent's device. The one constructor of the
-    /// token; the other checks of the answer are the answer's.
+    /// queue of an accepted correspondent's device that is not a `repeat`, a
+    /// control message whose grant this device already held at its version
+    /// ([`Profile::holds_grant_of`]). The one constructor of the token; the
+    /// other checks of the answer are the answer's.
+    ///
+    /// Every answer is itself a control message in the other device's intro
+    /// queue (ADR 0021 section 2.16), and bound B1 lives for one open only. A
+    /// repeat brought nothing new, so it is not answered: each device answers
+    /// a given version of the other's grant once, and the exchange ends across
+    /// opens too (ADR 0021 section 2.7.1). A message with text is always
+    /// answered, and so is a control message with a grant not held yet, the
+    /// heal of a lost or stale grant.
     pub(in crate::profile) fn minted(
         profile: &Profile,
         sender: &RemoteDevice,
         source: BlobSource,
+        repeat: bool,
     ) -> Option<Self> {
         match source {
             BlobSource::Mailbox => None,
+            BlobSource::IntroQueue if repeat => None,
             BlobSource::IntroQueue => matches!(
                 profile.is_accepted_correspondent(sender.account_id()),
                 Ok(true)
@@ -77,10 +82,30 @@ impl IntroAnswer {
 }
 
 impl Profile {
+    /// Whether this device holds a grant of `sender` in the network of `grant`
+    /// at the version of `grant` or a higher one, or `grant` names a node that is
+    /// not canonical: the grant brought nothing new, or nothing that can be kept,
+    /// and no answer is minted for it.
+    /// Reads the public header only, no key. `false` for no grant, and for a
+    /// store that cannot be read (the answer stays, bound B1 limits it).
+    pub(in crate::profile) fn holds_grant_of(
+        &self,
+        sender: &RemoteDevice,
+        grant: Option<&ReceivedWriteGrant>,
+    ) -> bool {
+        grant.is_some_and(|grant| {
+            !is_canonical(grant.node())
+                || matches!(
+                    self.held_grant_version(sender, grant.network_id()),
+                    Ok(Some(held)) if held >= grant.registration_version()
+                )
+        })
+    }
+
     /// Row W10 for the answer to the message `sender` left in the intro queue:
     /// `Ok(Ok(()))` when a grant for `network` may go to it, else why none may.
     /// The verdict refuses a device of the own account first; a peer whose
-    /// contact is not held lists no network. Reads no key, asks no node.
+    /// contact is not held lists no network. Builds no grant, asks no node.
     /// Errors: `SdkError::Store`.
     pub(crate) fn intro_answer_refusal(
         &self,
@@ -93,6 +118,7 @@ impl Profile {
             .map_or(&[], |read| read.contact.identity_doc_crypto().network_ids());
         let accepted_correspondent = self.is_accepted_correspondent(sender.account_id())?;
         let own_mailboxes = self.own_mailbox_networks()?;
+        let mailbox_nodes = self.mailbox_node_networks(network)?;
         Ok(send_refusal(&SendFacts::IntroAnswer {
             own_account: &self.account_id,
             sender,
@@ -102,6 +128,7 @@ impl Profile {
                 listed,
                 own_mailboxes: &own_mailboxes,
             },
+            mailbox_nodes: &mailbox_nodes,
         }))
     }
 }

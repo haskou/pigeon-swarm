@@ -1,0 +1,10 @@
+error[E0382]: use of moved value: `try_anyway`
+  --> tests/ui/fail/try_anyway_spent_twice.rs:14:83
+   |
+11 |     try_anyway: TryAnyway,
+   |     ---------- move occurs because `try_anyway` has type `TryAnyway`, which does not implement the `Copy` trait
+12 | ) -> (Result<Profile, ProfileError>, Result<Profile, ProfileError>) {
+13 |     let first = Profile::open_existing_anyway_in(path, b"password", environment, try_anyway);
+   |                                                                                  ---------- value moved here
+14 |     let second = Profile::open_existing_anyway_in(path, b"password", environment, try_anyway);
+   |                                                                                   ^^^^^^^^^^ value used here after move

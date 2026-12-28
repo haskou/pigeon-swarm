@@ -24,15 +24,18 @@
 //!   (E0616, `cause_lends_no_lower_error`); that no `From` of a lower type exists for the account
 //!   and record types is held by `assert_no_from!` in the unit tests of `identifiers`;
 //! - the classes of what crosses the channel of the owned handle (ADR 0028 section 2.9), including
-//!   `GatePassword` and `LinkingCodeText` as secret only.
+//!   `GatePassword` and `LinkingCodeText` as secret only;
 //! - the node charter (ADR 0013 row 12, ADR 0004 section 3): the SDK cannot name
 //!   `pigeon-node-charter` (E0433, E0463), call the challenge nonce draw without a charter (E0061)
-//!   or get one by inference (E0277), the `node_charter_*` and `node_challenge_nonce_*` cases.
+//!   or get one by inference (E0277), the `node_charter_*` and `node_challenge_nonce_*` cases;
+//! - the messaging target (ADR 0021 section 2.16): a synthesized target is made only by the SDK,
+//!   has no `encode`, lends no card, and the trait of the send family is sealed
+//!   (`messaging_target_*`);
 //! - the stored state of a contact (ADR 0011 section 2.6.7): the SDK cannot name
 //!   `pigeon-store-charter`, make a stored revoked set or reload state without its charter,
 //!   fill one in by hand, hand a raw set to either rebuild or set a raw set on a `ContactRecord`;
 //!   the `store_charter_*` and `stored_state_*` cases, whose error codes `STORED_STATE_CASES`
-//!   pins.
+//!   pins;
 //! - the R3 promotion (ADR 0011 section 2.6.5): the SDK cannot name `pigeon-directory-charter`
 //!   (E0433, E0463) or get one by inference (E0277), make a fetched list without it (E0061), or
 //!   make, copy, default, convert or reuse the `SendReadyConfirmation` that the promotion takes by
@@ -41,6 +44,14 @@
 //!   The set of every answer of one rotation (ADR 0025 section 9.7) is not made without the
 //!   charter (E0061) and loses no answer on its way to the decision (E0599): the
 //!   `fetched_answers_*` cases.
+//! - the token of Try anyway (ADR 0002 section 2.4.1 rules a to d): only a refusal for memory
+//!   makes one, and the one open that takes it spends it, so it is not made by hand (E0451), cloned
+//!   or made by default (E0599) or taken by a second open (E0382); the `try_anyway_*` cases.
+//! - the open of an account (ADR 0014 section 2.13, ADR 0028 section 2.9): only a `ConfirmedProfile`
+//!   starts a session (E0308 for an `UnfinishedProfile` and for a plain `Profile`), it is not made by
+//!   hand (E0451), lends no `Profile` (E0624), is spent by one start (E0382), no type of the open is
+//!   `Clone` and neither type that holds a profile is `Debug` (E0277); the `opened_account_*` cases,
+//!   whose error codes `OPENED_ACCOUNT_CASES` pins.
 //!
 //! The permits, the `IntroSigner` made by hand, the two signer accessors of `Profile`, the intro
 //! calls on a class U connection and the private steps of a send are probed once, from
@@ -144,6 +155,20 @@ const R3_PREFIXES: &[&str] = &[
     "send_ready_confirmation_",
 ];
 
+/// Each case of the open of an account, as [`STORED_STATE_CASES`] pins the stored state.
+const OPENED_ACCOUNT_CASES: &[(&str, &[&str])] = &[
+    ("opened_account_confirmed_is_spent_by_one_start", &["E0382"]),
+    ("opened_account_confirmed_made_by_hand", &["E0451"]),
+    ("opened_account_lends_no_profile", &["E0624"]),
+    ("opened_account_profile_does_not_start", &["E0308"]),
+    ("opened_account_types_have_no_clone", &["E0277"]),
+    ("opened_account_types_print_nothing", &["E0277"]),
+    ("opened_account_unfinished_does_not_start", &["E0308"]),
+];
+
+/// The file name prefix of the open of an account.
+const OPENED_ACCOUNT_PREFIXES: &[&str] = &["opened_account_"];
+
 /// The directory of the compile-fail cases, relative to the crate root.
 const FAIL_DIR: &str = "tests/ui/fail";
 
@@ -155,6 +180,15 @@ fn every_stored_state_case_fails_only_with_its_listed_error_codes() {
 #[test]
 fn every_r3_case_fails_only_with_its_listed_error_codes() {
     check_family("R3 promotion", R3_CASES, R3_PREFIXES);
+}
+
+#[test]
+fn every_opened_account_case_fails_only_with_its_listed_error_codes() {
+    check_family(
+        "open of an account",
+        OPENED_ACCOUNT_CASES,
+        OPENED_ACCOUNT_PREFIXES,
+    );
 }
 
 /// The cases of one family on disk are exactly `cases`, each with its `.rs`,

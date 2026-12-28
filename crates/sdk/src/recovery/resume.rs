@@ -12,9 +12,13 @@ use super::{
     candidate::RecoveryCandidate,
     error::RecoveryError,
     publication::{KeysRequest, publish_device_keys, to_publish},
+    removed::refuse_published,
 };
 use crate::{
-    directory::DirectoryClient, identity::DeviceIdentity, port::DirectoryConnector,
+    directory::DirectoryClient,
+    error::SdkError,
+    identity::DeviceIdentity,
+    port::{DirectoryConnector, NetworkEntry},
     profile::Profile,
 };
 
@@ -37,7 +41,7 @@ impl RecoveryCandidate {
     ///
     /// The list the candidate fetched ([`begin_recovery`](super::begin_recovery)) must name the key
     /// of the profile as the active holder of the profile's device id **and no other key that is
-    /// not revoked under that id**; that check comes first and sends nothing. A smaller key under
+    /// not revoked under that id**; that check comes before anything is sent. A smaller key under
     /// the same id is a standby key beside the profile's, which the profile would shadow for good
     /// (ADR 0011 section 2.6, merge list, point 4): ADR 0025 2.8.4 point 2 decides it before this
     /// call (case 3: the key of the profile is to be revoked), it is not a confirmation. A profile
@@ -49,20 +53,29 @@ impl RecoveryCandidate {
     /// other list is not a confirmation either, and the profile stays marked. The profile is never
     /// removed by this call, whatever the outcome.
     ///
+    /// A profile whose listing was confirmed earlier observes that list before anything is decided
+    /// (ADR 0027 section 2.2). When the list revokes the key, the device was removed from the
+    /// account, and [`delete_removed_device_profile`](Self::delete_removed_device_profile) is the
+    /// way out. A removal this profile learned before stops the call at a node with an older list.
+    ///
     /// # Errors
     /// [`RecoveryError::Profile`] when there is no profile at the path
     /// (`KeyFileError::NoProfile`), the password is wrong, the profile belongs
     /// to another account (`AccountMismatch`) or its publication record is
     /// damaged (`StoredRecordMalformed` of the `PendingPublication` record);
     /// [`RecoveryError::NotARecoveryLeftover`] for a profile no recovery made;
+    /// [`RecoveryError::DeviceRemoved`] when the listing was confirmed and the
+    /// node's list revokes the key of this device;
     /// [`RecoveryError::ListingNotConfirmed`] when the node's list does not
     /// name this device as the only non-revoked holder of its id (it is
-    /// missing, revoked, a standby key beside another, or the id is held by a
-    /// larger key); [`RecoveryError::PublicationForAnotherNode`] inside the
-    /// 24 hours;
+    /// missing, a standby key beside another, the id is held by a larger key, or
+    /// the key is revoked while the listing is unconfirmed), or when the profile
+    /// kept no list of its own;
+    /// [`RecoveryError::PublicationForAnotherNode`] inside the 24 hours;
     /// [`RecoveryError::Sdk`] for a profile that published already
-    /// (`PrivatePrekeysAlreadyHeld`), a removed device, the transport, the
-    /// bundle and the prekeys.
+    /// (`PrivatePrekeysAlreadyHeld`), a removal that this profile kept and the
+    /// node's list does not show (`OwnDeviceRemoved`), the transport, the bundle
+    /// and the prekeys.
     pub async fn resume<C: DirectoryConnector>(
         self,
         connector: &C,
@@ -80,7 +93,21 @@ impl RecoveryCandidate {
         if !profile.made_by_recovery()? {
             return Err(RecoveryError::NotARecoveryLeftover);
         }
-        if !profile.listing_confirmable(&self.account_id, self.list.list())? {
+        // An unconfirmed listing is decided below: `finish` removes it on the same proof.
+        if !profile.listing_unconfirmed()? {
+            if self.shows_removed(&profile)? {
+                refuse_published(&profile)?;
+                return Err(RecoveryError::DeviceRemoved);
+            }
+            if profile.own_device_is_removed()? {
+                return Err(SdkError::OwnDeviceRemoved.into());
+            }
+        }
+        // A profile that kept no list sent none, so no list confirms it, and it
+        // would open for nobody after its keys were published.
+        if !profile.has_kept_records()?
+            || !profile.listing_confirmable(&self.account_id, self.list.list())?
+        {
             return Err(RecoveryError::ListingNotConfirmed);
         }
         // Before the listing is confirmed and before any connection: a profile
@@ -94,7 +121,9 @@ impl RecoveryCandidate {
             profile.crypto_device_id(),
             profile.signer().registration_id(),
         );
-        let node = connector.connect_directory(&self.node_address).await?;
+        let node = connector
+            .connect_directory(NetworkEntry::public(), &self.node_address)
+            .await?;
         let mut directory = DirectoryClient::new(node);
         let published = publish_device_keys(
             &mut directory,

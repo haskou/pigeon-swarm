@@ -16,10 +16,9 @@ use libp2p::{
     Multiaddr, PeerId, SwarmBuilder,
     futures::StreamExt as _,
     identity::Keypair,
-    noise,
     request_response::{self, ProtocolSupport},
     swarm::{ConnectionId, DialError, NetworkBehaviour, Swarm, SwarmEvent},
-    tcp,
+    tcp, tls,
 };
 use pigeon_net::{
     directory::codec::{DirectoryCodec, protocol as directory_protocol},
@@ -146,7 +145,7 @@ impl ClientSwarm {
         };
         let swarm = SwarmBuilder::with_existing_identity(keypair.clone())
             .with_tokio()
-            .with_tcp(tcp::Config::default(), noise::Config::new, move || {
+            .with_tcp(tcp::Config::default(), tls::Config::new, move || {
                 windows.yamux()
             })
             .unwrap()

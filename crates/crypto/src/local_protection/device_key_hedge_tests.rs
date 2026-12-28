@@ -8,6 +8,8 @@
 //! Real HKDF-SHA-256 and real libsignal `XEdDSA`; the planted `R` is the
 //! constant generator of ADR 0013 rule 3.8.2.
 
+use pigeon_proto::session_binding::SESSION_BINDING_DOMAIN;
+
 use super::RootKey;
 use super::hedge_key::HedgeKey;
 use crate::clock::Clock;
@@ -92,10 +94,14 @@ fn a_constant_generator_still_gives_each_profile_its_own_key() {
     });
     assert_ne!(first.expose(), second.expose(), "another root key");
     assert_ne!(first.expose(), &r, "never the generator output");
+    let message = [SESSION_BINDING_DOMAIN.as_bytes(), b"challenge"].concat();
     let signature =
-        DeviceAuthSignature::from_bytes(&first.sign(b"challenge", &mut AbortingRng).expect("sign"))
+        DeviceAuthSignature::from_bytes(&first.sign(&message, &mut AbortingRng).expect("sign"))
             .expect("64 bytes");
-    assert_eq!(public_of(&first).verify(b"challenge", &signature), Ok(()));
+    assert_eq!(
+        public_of(&first).verify(SESSION_BINDING_DOMAIN, b"challenge", &signature),
+        Ok(())
+    );
 }
 
 /// The same seed gives the same root key and `HK`; with

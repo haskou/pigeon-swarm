@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The contact records and their tombstones, the notices of removed contact devices, the accepted
-//! correspondents and the contact trust.
+//! The contact records and their tombstones, the notices about the devices of a contact, the
+//! accepted correspondents, the contact trust, the marks of the contacts that wrote, the local
+//! names of contacts and the nodes kept with them.
 //!
 //! A family of [`StoreError`](super::StoreError): its variants are data-free and
 //! carry no key, record content or path.
 
 use thiserror::Error;
 
-/// The contact records, the notices of removed contact devices, the accepted
+/// The contact records, the notices about the devices of a contact, the accepted
 /// correspondents and the contact trust.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ContactError {
@@ -38,11 +39,12 @@ pub enum ContactError {
     /// module notes of `contacts.rs`, "The tombstone").
     #[error("the contact tombstone is malformed")]
     ContactTombstoneMalformed,
-    /// The stored notices of removed contact devices are not canonical, or one
-    /// belongs to no stored contact (ADR 0011 section 2.6, point 6.6).
+    /// The stored notices about the devices of a contact are not canonical, or
+    /// belong to no stored contact (ADR 0011 section 2.6, point 6.6).
     #[error("the stored contact device notices are malformed")]
     ContactDeviceNoticesMalformed,
-    /// A contact would hold more notices than `MAX_REVOKED_KEYS`. Nothing was written.
+    /// A contact would hold more notices that name a device than `MAX_REVOKED_KEYS`. Nothing was
+    /// written.
     #[error("the contact would hold more device notices than the cap allows")]
     ContactDeviceNoticesFull,
     /// The stored notices changed since they were read. Nothing was written.
@@ -60,10 +62,14 @@ pub enum ContactError {
     /// The held contact profile is no longer the one the caller read: nothing was written.
     #[error("the held contact profile changed since it was read")]
     ContactProfileChanged,
-    /// A stored accepted-correspondent record is not the one format byte the store writes. It is
+    /// A stored accepted-correspondent record is not one of the values the store writes. It is
     /// never read as "not a correspondent" nor overwritten: no grant goes out (ADR 0021 2.5).
     #[error("the accepted correspondent record is malformed")]
     CorrespondentMalformed,
+    /// The mark that a text of a contact was stored here is not the one value the store writes:
+    /// never read as "no text", and removed with the contact.
+    #[error("the mark that a contact wrote is malformed")]
+    HeardFromMalformed,
     /// A stored trust record is not canonical (spec section 3.2): never read as "unverified" nor
     /// overwritten.
     #[error("the contact trust record is malformed")]
@@ -80,4 +86,15 @@ pub enum ContactError {
     /// longer stored; nothing was written.
     #[error("the fan-out record changed since it was read")]
     FanoutChanged,
+    /// A stored local name is not exactly what the store writes (format, length, UTF-8, the name
+    /// rule, trailing bytes): never read as "no name"; a set or a clear of the contact replaces
+    /// it.
+    #[error("the stored local name of a contact is malformed")]
+    LocalNameMalformed,
+    /// The nodes kept with a contact are not what the store writes (format, count, lengths,
+    /// trailing bytes), or an address is not a canonical node address or names a node twice.
+    /// Never read as "no kept nodes"; an add or the delete of the contact replaces or removes
+    /// them.
+    #[error("the stored nodes of a contact are malformed")]
+    KeptNodesMalformed,
 }

@@ -12,5 +12,6 @@ note: if you're trying to build a new `ReceivedWriteGrant`, consider using `Rece
   | |         mailbox_id: MailboxId,
   | |         write_key: ReceivedWriteKey,
   | |         registration_version: u64,
+  | |         node: GrantNode,
   | |     ) -> Self {
   | |_____________^

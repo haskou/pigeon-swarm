@@ -10,6 +10,7 @@ use super::Received;
 use super::{Profile, ProfileInbox, ReceiveError};
 use crate::{
     device_account::DeviceAccount,
+    identifiers::AccountId,
     linking::{InboxOutcome, LinkingError, MessageSender, OwnLinking},
 };
 use pigeon_core::account::Account;
@@ -103,6 +104,9 @@ impl ProfileInbox<'_> {
                 InboxOutcome::Message(text, MessageSender::confirmed(confirmed, history))
             }
             Received::Unconfirmed(text) => InboxOutcome::UnconfirmedMessage(text),
+            Received::Request(account) => InboxOutcome::MessageRequest {
+                account: AccountId::from_crypto(account),
+            },
             Received::Control => InboxOutcome::Control,
         })
     }

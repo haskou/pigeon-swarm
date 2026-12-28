@@ -12,73 +12,17 @@
 #[path = "support/policy_without_allow.rs"]
 mod policy_without_allow;
 
+use policy_without_allow::{Scratch, text};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 
 fn root_policy() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deny.toml")
 }
 
-/// A scratch workspace under the system temp directory, removed on drop.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "pigeon-guards-tokio-fs-{name}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        Self(path)
-    }
-
-    /// A library crate `name` with `[features]` lines and `[dependencies]` lines.
-    fn krate(&self, name: &str, features: &str, dependencies: &[String]) {
-        let directory = self.0.join(name);
-        fs::create_dir_all(directory.join("src")).expect("create crate directory");
-        fs::write(directory.join("src/lib.rs"), "").expect("write lib.rs");
-        let manifest = format!(
-            "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\nlicense = \"AGPL-3.0-only\"\npublish = false\n\n[workspace]\n\n[features]\n{features}\n[dependencies]\n{}\n",
-            dependencies.join("\n")
-        );
-        fs::write(directory.join("Cargo.toml"), manifest).expect("write Cargo.toml");
-    }
-
-    /// The `tokio` stub: the feature names the workspace uses and `fs`.
-    fn tokio_stub(&self) {
-        self.krate("tokio", "fs = []\nprocess = []\nrt = []\nnet = []\n", &[]);
-    }
-
-    fn check_bans(&self, name: &str) -> Output {
-        let manifest = self.0.join(name).join("Cargo.toml");
-        let lock = Command::new("cargo")
-            .args(["generate-lockfile", "--offline", "--manifest-path"])
-            .arg(&manifest)
-            .output()
-            .expect("run cargo generate-lockfile");
-        assert!(
-            lock.status.success(),
-            "{}",
-            String::from_utf8_lossy(&lock.stderr)
-        );
-        policy_without_allow::check_bans(&manifest, &root_policy())
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn text(output: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
+/// The `tokio` stub: the feature names the workspace uses and `fs`.
+fn tokio_stub(scratch: &Scratch) {
+    scratch.krate_with_features("tokio", "fs = []\nprocess = []\nrt = []\nnet = []\n", &[]);
 }
 
 fn tokio_user(features: &[&str]) -> String {
@@ -109,9 +53,9 @@ fn the_root_policy_denies_the_fs_feature_of_tokio() {
 #[test]
 fn a_tokio_with_fs_fails_the_deny_policy() {
     let scratch = Scratch::new("with-fs");
-    scratch.tokio_stub();
-    scratch.krate("ours", "", &[tokio_user(&["rt", "fs"])]);
-    let output = scratch.check_bans("ours");
+    tokio_stub(&scratch);
+    scratch.krate("ours", &[tokio_user(&["rt", "fs"])]);
+    let output = scratch.check_bans("ours", &root_policy());
     let report = text(&output);
     assert!(!output.status.success(), "tokio with fs passed:\n{report}");
     assert!(
@@ -123,9 +67,9 @@ fn a_tokio_with_fs_fails_the_deny_policy() {
 #[test]
 fn a_tokio_with_process_fails_the_deny_policy() {
     let scratch = Scratch::new("with-process");
-    scratch.tokio_stub();
-    scratch.krate("ours", "", &[tokio_user(&["rt", "process"])]);
-    let output = scratch.check_bans("ours");
+    tokio_stub(&scratch);
+    scratch.krate("ours", &[tokio_user(&["rt", "process"])]);
+    let output = scratch.check_bans("ours", &root_policy());
     let report = text(&output);
     assert!(
         !output.status.success(),
@@ -141,9 +85,9 @@ fn a_tokio_with_process_fails_the_deny_policy() {
 #[test]
 fn a_tokio_without_fs_passes_the_deny_policy() {
     let scratch = Scratch::new("without-fs");
-    scratch.tokio_stub();
-    scratch.krate("ours", "", &[tokio_user(&["rt", "net"])]);
-    let output = scratch.check_bans("ours");
+    tokio_stub(&scratch);
+    scratch.krate("ours", &[tokio_user(&["rt", "net"])]);
+    let output = scratch.check_bans("ours", &root_policy());
     assert!(
         output.status.success(),
         "tokio without fs fails:\n{}",

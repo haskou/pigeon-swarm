@@ -70,7 +70,7 @@ f19_run() {
   m2_assert_cli_has F19 seal-account "the CLI has no 'seal-account' command yet: an account cannot be sealed"
   # S2
   m2_topology_up
-  m2_start_nodes F19 "$F19_Y_HEX" pub3
+  m2_start_nodes F19 pub3 -e PIGEON_PRIVATE_NETWORKS="$F19_Y_HEX"
   m2_volume_create F19 "$F19_SHARE_VOLUME"
   # S3
   f19_account alice "$(m2_addr pub1)"

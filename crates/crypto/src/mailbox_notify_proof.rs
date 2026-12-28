@@ -22,9 +22,9 @@ use pigeon_proto::mailbox_v1::MAILBOX_NOTIFY_DOMAIN;
 use pigeon_proto::mailbox_v1::notify::MailboxNotifySubscribe as MailboxNotifyLayout;
 
 use crate::mailbox_key::{MailboxKey, MailboxPublicKey, MailboxSignature};
-use crate::mailbox_proof::{MailboxProofError, node_bound_message};
+use crate::mailbox_proof::{MailboxProofError, node_bound_fields};
 
-const _: () = assert!(MAILBOX_NOTIFY_DOMAIN.len() == 24);
+const _: () = assert!(MAILBOX_NOTIFY_DOMAIN.as_bytes().len() == 24);
 
 /// A mailbox subscribe: the mailbox it names and the mailbox key's signature
 /// over a node-bound notify nonce. Public data.
@@ -56,9 +56,9 @@ impl MailboxNotifySubscribe {
             .public_key()
             .map_err(|_| MailboxProofError::Internal)?;
         let mailbox_id = mailbox_public_key.mailbox_id();
-        let signed = Self::signed_bytes(node_peer_id, &mailbox_id, nonce)?;
+        let fields = Self::signed_fields(node_peer_id, &mailbox_id, nonce)?;
         let proof = mailbox_key
-            .sign(&signed)
+            .sign(MAILBOX_NOTIFY_DOMAIN, &fields)
             .map_err(|_| MailboxProofError::Internal)?;
         let subscribe = Self { mailbox_id, proof };
         subscribe
@@ -114,8 +114,10 @@ impl MailboxNotifySubscribe {
         node_peer_id: &[u8],
         nonce: &ChallengeNonce,
     ) -> Result<(), MailboxProofError> {
-        let signed = Self::signed_bytes(node_peer_id, &self.mailbox_id, nonce)?;
-        let signature_holds = mailbox_public_key.verify(&signed, &self.proof).is_ok();
+        let fields = Self::signed_fields(node_peer_id, &self.mailbox_id, nonce)?;
+        let signature_holds = mailbox_public_key
+            .verify(MAILBOX_NOTIFY_DOMAIN, &fields, &self.proof)
+            .is_ok();
         let key_names_the_mailbox = mailbox_public_key.mailbox_id() == self.mailbox_id;
         if signature_holds && key_names_the_mailbox {
             Ok(())
@@ -124,22 +126,18 @@ impl MailboxNotifySubscribe {
         }
     }
 
-    /// The bytes that the mailbox key signs, rebuilt from the values the
-    /// verifier holds.
+    /// The bytes that the mailbox key signs after the domain, rebuilt from the
+    /// values the verifier holds.
     ///
     /// # Errors
     ///
     /// [`MailboxProofError::NodePeerId`] for an empty or over-long peer id.
-    pub fn signed_bytes(
+    pub fn signed_fields(
         node_peer_id: &[u8],
         mailbox_id: &MailboxId,
         nonce: &ChallengeNonce,
     ) -> Result<Vec<u8>, MailboxProofError> {
-        node_bound_message(
-            MAILBOX_NOTIFY_DOMAIN,
-            node_peer_id,
-            &[mailbox_id.as_bytes(), nonce.as_bytes()],
-        )
+        node_bound_fields(node_peer_id, &[mailbox_id.as_bytes(), nonce.as_bytes()])
     }
 }
 

@@ -31,7 +31,7 @@ use super::{Scene, device, key_larger_than, new_key};
 use crate::profile::devices::own_observation::{ChangeId, NoticeAnswer};
 use crate::{
     error::SdkError,
-    test_signing::{CheckpointEntry, live, tombstone},
+    test_support::signing::{CheckpointEntry, live, tombstone},
 };
 
 impl Scene {

@@ -16,7 +16,7 @@ use libp2p::PeerId;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
-    ContactCard, Messenger, NodeRoles,
+    AccountId, ContactCard, Messenger, NodeRoles, Profile,
     directory::DirectoryClient,
     error::SdkError,
     messenger::Delivery,
@@ -33,19 +33,15 @@ pub(crate) fn dead_address(port: u16) -> String {
     format!("/ip4/127.0.0.1/tcp/{port}/p2p/{}", PeerId::random())
 }
 
-/// Copies the identity record and the device list of `contact` to the node at
-/// `address`, which holds no bundle of it: a node that answers the directory
-/// for the account and cannot start a session with it.
-async fn publish_records_at(contact: &Contact, address: &str) {
-    let records = contact
-        .profile
-        .published_records(&contact.account_id)
-        .unwrap()
-        .unwrap();
+/// Copies the identity record and the device list of the account of `profile` to
+/// the node at `address`. A node that holds no bundle of it then answers the
+/// directory for the account and cannot start a session with it.
+pub(super) async fn publish_records_at(profile: &Profile, account_id: &AccountId, address: &str) {
+    let records = profile.published_records(account_id).unwrap().unwrap();
     let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
     let mut directory = DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
             .await
             .unwrap(),
     );
@@ -57,7 +53,7 @@ async fn publish_records_at(contact: &Contact, address: &str) {
             .publish_record(
                 kind,
                 bytes.to_vec(),
-                contact.profile.send_permit_for_test().unwrap(),
+                profile.send_permit_for_test().unwrap(),
             )
             .await
             .unwrap();
@@ -182,12 +178,13 @@ async fn a_put_to_a_node_that_cannot_be_reached_stays_queued_and_asks_no_ticket(
     let mut alice_device = Device::start(&alice, recording.clone(), &roles).await;
     let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
-    // The card names a mailbox node nobody listens on, and the real node as the
-    // intro node.
-    let card = ContactCard::new(&bob.account_id, &[dead_address(1), address.clone()]).unwrap();
+    // The node the grant names does not answer the `Put`.
+    recording.fail_puts();
     recording.clear();
 
-    let report = alice_device.send(&card, b"never delivered").await;
+    let report = alice_device
+        .send(&bob_device.card, b"never delivered")
+        .await;
 
     assert!(
         matches!(report.devices(), [(_, Delivery::Queued)]),
@@ -198,7 +195,7 @@ async fn a_put_to_a_node_that_cannot_be_reached_stays_queued_and_asks_no_ticket(
         1,
         "the copy is kept to be sent again"
     );
-    assert!(!report.delivered_to_all());
+    assert!(!report.taken_for_every_device());
     assert!(
         recording.addresses_with("send_intro").is_empty(),
         "a failed Put takes no intro ticket"
@@ -257,7 +254,7 @@ async fn a_session_starts_with_the_bundle_of_the_node_the_intro_is_sent_to() {
     );
     // The first intro node answers the directory with Bob's records and holds
     // no bundle of his; the second holds both.
-    publish_records_at(&bob, &records_address).await;
+    publish_records_at(&bob.profile, &bob.account_id, &records_address).await;
     let recording = Recording::new();
     let mut alice_device =
         Device::start(&alice, recording.clone(), &roles_of(&bundle_address)).await;
@@ -397,7 +394,10 @@ async fn receive_lists_only_nodes_that_hold_its_bundle_and_prekeys() {
     // The intro node holds the bundle and the prekeys: the card lists the
     // mailbox node first and the intro node after it.
     let split = NodeRoles::choose(&[mailbox_address.clone(), intro_address.clone()]).unwrap();
-    let card = messenger.contact_card(&split).await.unwrap();
+    let card = messenger
+        .contact_card(&pigeon_sdk::NetworkId::public(), &split)
+        .await
+        .unwrap();
     assert_eq!(
         card.node_addresses().collect::<Vec<_>>(),
         [mailbox_address.as_str(), intro_address.as_str()]
@@ -406,13 +406,16 @@ async fn receive_lists_only_nodes_that_hold_its_bundle_and_prekeys() {
     // A node with no bundle of this device is no intro node: no card.
     let swapped = NodeRoles::choose(&[intro_address.clone(), mailbox_address.clone()]).unwrap();
     assert_eq!(
-        messenger.contact_card(&swapped).await.unwrap_err(),
+        messenger
+            .contact_card(&pigeon_sdk::NetworkId::public(), &swapped)
+            .await
+            .unwrap_err(),
         SdkError::IntroNodeLacksKeys
     );
     let only_the_empty_node = roles_of(&mailbox_address);
     assert_eq!(
         messenger
-            .contact_card(&only_the_empty_node)
+            .contact_card(&pigeon_sdk::NetworkId::public(), &only_the_empty_node)
             .await
             .unwrap_err(),
         SdkError::IntroNodeLacksKeys
@@ -421,8 +424,18 @@ async fn receive_lists_only_nodes_that_hold_its_bundle_and_prekeys() {
     // The probe takes nothing: the card of the intro node can be written again
     // and again.
     let single = roles_of(&intro_address);
-    assert!(messenger.contact_card(&single).await.is_ok());
-    assert!(messenger.contact_card(&single).await.is_ok());
+    assert!(
+        messenger
+            .contact_card(&pigeon_sdk::NetworkId::public(), &single)
+            .await
+            .is_ok()
+    );
+    assert!(
+        messenger
+            .contact_card(&pigeon_sdk::NetworkId::public(), &single)
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -441,7 +454,10 @@ async fn a_contact_card_spends_no_one_time_prekey() {
     // More cards than the pool holds: were each one to take a prekey, the pool
     // would be empty.
     for _ in 0..=published {
-        messenger.contact_card(&roles).await.unwrap();
+        messenger
+            .contact_card(&pigeon_sdk::NetworkId::public(), &roles)
+            .await
+            .unwrap();
     }
 
     // The pool is counted by taking from it, as a sender would.

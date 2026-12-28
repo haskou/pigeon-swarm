@@ -3,7 +3,9 @@
 //! the one place that counts them and the one place that wakes or closes one.
 //!
 //! A stream is keyed by the mailbox, or the intro queue, it was authorised
-//! for. The caps are checked in one step under one lock: a newer stream of a
+//! for, in the set of stores that holds it (ADR 0038 section 2.2): the caps are
+//! those of the node, and a landing in one set never wakes a stream of another.
+//! The caps are checked in one step under one lock: a newer stream of a
 //! key replaces the older, and counts as if the older were already gone, and it
 //! replaces only when it is accepted. A landing sets the one flag of the stream
 //! of its key and wakes it (rule 6); nothing is queued.
@@ -12,7 +14,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -102,6 +104,9 @@ impl Signal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NoCapacity;
 
+/// A key in the set of stores with this number.
+type SetKey = (usize, NoticeKey);
+
 struct Held {
     id: u64,
     source: SourceKeys,
@@ -111,7 +116,7 @@ struct Held {
 #[derive(Default)]
 struct HubState {
     next_id: u64,
-    streams: HashMap<NoticeKey, Held>,
+    streams: HashMap<SetKey, Held>,
     /// The streams of each source prefix, at the base prefix, the `/48` and the `/32`.
     per_source: SourceLevels<u64>,
 }
@@ -125,13 +130,17 @@ impl HubState {
 struct Shared {
     limits: NotifyLimits,
     caps: LevelCaps,
+    /// How many sets of stores have streams here.
+    sets: AtomicUsize,
     state: Mutex<HubState>,
 }
 
-/// The accepted notify streams of one node. Cloning shares them.
+/// The accepted notify streams of one node, as one set of stores reaches them.
+/// Cloning shares them.
 #[derive(Clone)]
 pub struct NotifyHub {
     shared: Arc<Shared>,
+    set: usize,
 }
 
 impl NotifyHub {
@@ -142,8 +151,20 @@ impl NotifyHub {
             shared: Arc::new(Shared {
                 limits,
                 caps: limits.level_caps(),
+                sets: AtomicUsize::new(1),
                 state: Mutex::new(HubState::default()),
             }),
+            set: 0,
+        }
+    }
+
+    /// The same hub for another set of stores: under the same caps, with keys of
+    /// its own.
+    #[must_use]
+    pub fn for_another_set(&self) -> Self {
+        Self {
+            shared: Arc::clone(&self.shared),
+            set: self.shared.sets.fetch_add(1, Ordering::Relaxed),
         }
     }
 
@@ -157,6 +178,7 @@ impl NotifyHub {
     /// [`NoCapacity`] when the node holds its cap of streams or a level of `source` does.
     pub fn admit(&self, key: NoticeKey, source: SourceKeys) -> Result<Admitted, NoCapacity> {
         let limits = &self.shared.limits;
+        let key = (self.set, key);
         let mut state = lock(&self.shared.state);
         // The older stream is counted as gone while the caps are checked, and put back when
         // the new one is refused.
@@ -202,7 +224,7 @@ impl NotifyHub {
     /// after the commit of what landed and after its answer is formed, so the
     /// writer's answer does not depend on a stream (ADR 0036 rule 7).
     pub fn landed(&self, key: &NoticeKey) {
-        if let Some(held) = lock(&self.shared.state).streams.get(key) {
+        if let Some(held) = lock(&self.shared.state).streams.get(&(self.set, *key)) {
             held.signal.set_pending();
         }
     }
@@ -210,7 +232,7 @@ impl NotifyHub {
     /// Closes the stream of `key`, if there is one: its authorisation ended
     /// (ADR 0036 rule 8). The stream task ends and gives its place back.
     pub fn close(&self, key: &NoticeKey) {
-        if let Some(held) = lock(&self.shared.state).streams.get(key) {
+        if let Some(held) = lock(&self.shared.state).streams.get(&(self.set, *key)) {
             held.signal.close();
         }
     }
@@ -248,7 +270,7 @@ impl NotifyHub {
 /// an account.
 pub struct Place {
     hub: NotifyHub,
-    key: NoticeKey,
+    key: SetKey,
     id: u64,
 }
 

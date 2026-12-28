@@ -22,6 +22,7 @@ use super::{
     delivery_ack::{AheadClock, PAST_THE_FIRST_DELAY},
     reseal::{Device, PAST_THE_WAIT, Party, blobs_for, granted},
 };
+use crate::support::message;
 use crate::support::{
     node_process::NodeProcess, recording_connector::Recording, username::roles_of,
 };
@@ -34,11 +35,8 @@ pub(super) async fn shown_until_quiet(device: &mut Device<'_>) -> Vec<Vec<u8>> {
     let mut texts = Vec::new();
     loop {
         match device.inbox.receive(QUIET, MIN_RECEIVE_POLL_INTERVAL).await {
-            Ok(InboxOutcome::Message(text, _) | InboxOutcome::UnconfirmedMessage(text)) => {
-                texts.push(text.to_vec());
-            }
             Ok(InboxOutcome::Control) => {}
-            Ok(InboxOutcome::Linking(_)) => panic!("the linking took a blob of a messaging step"),
+            Ok(outcome) => texts.push(message(device.profile, outcome).to_vec()),
             Err(SdkError::NothingReceived) => return texts,
             Err(error) => panic!("the read failed: {error:?}"),
         }

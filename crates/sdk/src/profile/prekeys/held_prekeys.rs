@@ -115,11 +115,13 @@ impl Profile {
 impl Profile {
     /// Seals `prekeys` under the root key and keeps them in the profile, before
     /// the public halves are sent: if this fails nothing is sent, and a failed
-    /// send afterwards keeps the keys, which is safe. Errors:
+    /// send afterwards keeps the keys, which is safe. The signed counter of a
+    /// first publication goes with them when the profile has none. Errors:
     /// `PrivatePrekeysAlreadyHeld`, [`StoreError::Protection`],
     /// [`StoreError::BackendFault`].
     pub(crate) fn keep_private_prekeys(&self, prekeys: &PrivatePrekeys) -> Result<(), StoreError> {
-        self.vault.keep_prekeys(&self.database, prekeys)
+        self.vault.keep_prekeys(&self.database, prekeys)?;
+        self.plant_first_counter()
     }
 }
 

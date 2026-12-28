@@ -23,7 +23,7 @@ use super::mark_window::{
     ruled_calls_of_a_proven_absence, save_as, switch,
 };
 use super::{
-    DAEMON_SCHEMA_ATTRIBUTE, KEY_MISSING, MARKER_VALUE, UNCLASSIFIED, a_new_locator,
+    ANOTHER_STORE, DAEMON_SCHEMA_ATTRIBUTE, KEY_MISSING, MARKER_VALUE, UNCLASSIFIED, a_new_locator,
     a_prepared_locator, create_of_its_boot, delete_the_item_past_the_adapter, name_in,
     of_another_boot, read_back, store_value, stored, this_boot,
 };
@@ -202,7 +202,7 @@ fn a_removal_of_this_boot_beside_the_witness_stays_pending() {
 
 /// A witness of a name whose store tag is no
 /// mark here makes no key loss and no final absence, and is never searched: a read
-/// is `Temporary(Unclassified)` with no witness search and no closing mark read, a
+/// is `Temporary(AnotherStore)` with no witness search and no closing mark read, a
 /// removal of another boot `AbsentPending` with no witness search.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
@@ -219,7 +219,7 @@ fn a_witness_of_a_name_prepared_in_another_store_makes_no_key_loss() {
     let (read, read_calls) = calls_of(|| read_answer(&of_this_boot));
     let (removal, removal_calls) = calls_of(|| removal_of(&of_another));
 
-    assert_eq!(read, (Err(UNCLASSIFIED), [0; T1Value::LEN]));
+    assert_eq!(read, (Err(ANOTHER_STORE), [0; T1Value::LEN]));
     assert_eq!(read_calls, ruled_calls_of_a_proven_absence(&[]));
     assert_eq!(removal, Ok(Removal::AbsentPending));
     assert!(!retires_the_record(&removal), "the record stays");

@@ -24,8 +24,9 @@ use pigeon_sdk::{
 use tokio::runtime::Handle;
 
 use super::{
-    CommandError,
+    CommandError, network,
     revoke_device::{confirm_with_password, connect},
+    unreached::write_what_is_left,
 };
 use crate::args::PublishDeviceListArgs;
 
@@ -39,7 +40,8 @@ const NOTICE: &str = "This publishes the device list kept on this device: it rev
                       learn every revocation made here.";
 
 /// `publish-device-list`: finishes the kept device list behind the password.
-/// Standard output gets the result line, standard error the notice.
+/// The list goes to the network of the command line and to no other one. Standard output gets the
+/// result line, standard error the notice and the networks that still do not know a revocation.
 ///
 /// # Errors
 /// [`CommandError::Sdk`] with `OwnDeviceRemoved` for a removed device and
@@ -55,6 +57,7 @@ pub fn publish_device_list<S: Read + SecretLines>(
     stdin: &mut S,
     runtime: &Handle,
 ) -> Result<(), CommandError> {
+    let network = network(&args.network.0)?;
     refuse_unless_active(&profile.own_device_rows()?)?;
     let mut notes = std::io::stderr();
     writeln!(notes, "{NOTICE}").and_then(|()| notes.flush())?;
@@ -62,10 +65,12 @@ pub fn publish_device_list<S: Read + SecretLines>(
     let standing = runtime.block_on(async {
         // Before the authorization is spent: a node that cannot be reached
         // signs nothing.
-        let mut directory = connect(&args.node, args.dial.third_party).await?;
+        let entry = profile.network_entry(&network)?;
+        let mut directory = connect(entry, &args.node, args.dial.third_party).await?;
         publish(profile, authorization, &mut directory).await
     })?;
-    report(standing, &mut std::io::stdout().lock())
+    report(standing, &mut std::io::stdout().lock())?;
+    write_what_is_left(profile, &mut notes)
 }
 
 /// Refuses a removed or a standby device from the rows of the SDK, before any

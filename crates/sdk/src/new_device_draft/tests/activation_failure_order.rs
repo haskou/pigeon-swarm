@@ -33,7 +33,7 @@ use crate::{
     profile::{Profile, environment::ProfileEnvironment},
     test_file_system::{FileOverrides, Forwarding},
     test_network::network,
-    test_seed::NEW_DEVICE_PASSWORD as PASSWORD,
+    test_support::seed::NEW_DEVICE_PASSWORD as PASSWORD,
 };
 
 #[test]

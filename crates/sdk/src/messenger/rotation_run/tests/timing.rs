@@ -25,7 +25,6 @@ async fn a_round_before_its_deadline_is_not_rotated() {
         "no node was asked for anything"
     );
     assert_eq!(scene.mailbox().registration_version(), 1);
-    assert_eq!(run.queue.batches(), 0);
 }
 
 #[tokio::test]

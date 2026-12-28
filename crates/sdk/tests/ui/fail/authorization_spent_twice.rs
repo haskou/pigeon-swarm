@@ -1,23 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One confirmation serves one operation: a second
-//! revocation with the same `UserAuthorization`
+//! revocation of the own key with the same `UserAuthorization`
 //! uses a moved value and does not compile.
-use pigeon_sdk::DeviceAuthPublicKey;
-use pigeon_sdk::{
-    DeviceIdentity, UserAuthorization, directory::DirectoryClient, port::DirectoryNode,
-};
+use pigeon_sdk::{Profile, UserAuthorization, own_recheck::NetworkNodes, port::DirectoryConnector};
 
-async fn probe<N: DirectoryNode>(
-    identity: &DeviceIdentity,
-    directory: &mut DirectoryClient<N>,
+async fn probe<C: DirectoryConnector>(
+    profile: &Profile,
+    connector: &C,
+    nodes: &[NetworkNodes],
     authorization: UserAuthorization,
-    key: &DeviceAuthPublicKey,
 ) {
-    let _ = identity
-        .publish_device_revocation(authorization, directory, key)
+    let _ = profile
+        .revoke_own_key_in_networks(authorization, connector, nodes)
         .await;
-    let _ = identity
-        .publish_device_revocation(authorization, directory, key)
+    let _ = profile
+        .revoke_own_key_in_networks(authorization, connector, nodes)
         .await;
 }
 

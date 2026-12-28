@@ -85,9 +85,7 @@ impl Existing {
         .unwrap();
         let handle = profile.device_account().unwrap();
         let account_id = handle.account_id().unwrap();
-        profile
-            .create_mailbox_for_test(&support::networks::network(), &SystemClock)
-            .unwrap();
+        support::mailboxes::registered_mailbox(&profile, address).await;
         Self {
             profile,
             handle,
@@ -218,7 +216,7 @@ async fn a_served_standby_list_does_not_stop_the_send_which_reads_only_the_kept_
     other.add(DeviceId::new(1).unwrap(), rival).unwrap();
     let mut directory = DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(&address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), &address)
             .await
             .unwrap(),
     );

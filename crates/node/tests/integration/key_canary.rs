@@ -115,7 +115,7 @@ fn canaries(place: &Place) -> [(&'static str, Vec<u8>); 5] {
 }
 
 /// Fails when `log` prints a canary in any form.
-fn assert_log_clean(log: &str, canaries: &[(&str, Vec<u8>)]) {
+pub fn assert_log_clean(log: &str, canaries: &[(&str, Vec<u8>)]) {
     let mut watched = Vec::new();
     for (label, value) in canaries {
         watched.push(Watched::bytes(label, value));
@@ -172,7 +172,7 @@ fn a_start_and_a_restart_print_neither_the_operator_key_nor_the_seed() {
 fn the_start_that_makes_the_keys_prints_neither_a_key_nor_the_seed_and_leaves_none_in_a_file() {
     let place = Place::empty();
     // The line comes after the node secret and the identity seed are sealed.
-    let log = log_until(&place, MOST_VERBOSE, "grinding the proof of work");
+    let log = log_until(&place, MOST_VERBOSE, &[], "grinding the proof of work");
     let canaries = canaries(&place);
     assert_log_clean(&log, &canaries);
     let files = files_below(&place.data_dir);

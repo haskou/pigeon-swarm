@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The open of a key file of the node for reading (ADR 0031 sections 5.1 rule 4
-//! and 5.3 rule 6): never through a final link, never blocking on a pipe or a
-//! device, and judged on the open descriptor, not on the path a moment later.
+//! The open of a key file of the node, or of the settings file of the desktop
+//! client, for reading (ADR 0031 sections 5.1 rule 4 and 5.3 rule 6): never
+//! through a final link, never blocking on a pipe or a device, and judged on the
+//! open descriptor, not on the path a moment later.
 //!
 //! [`open_no_follow`] opens with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY
 //! | O_CLOEXEC` and mints an [`OpenedKeyFile`]. [`OpenedKeyFile::facts`] reads
 //! the facts of that descriptor (`fstat`); the reads take a buffer or a cap
 //! from the caller, so the caller decides how many bytes it accepts. No item
-//! takes a flag or a mode, and nothing here shows a path. Off Linux the open
+//! takes a flag or a mode, and nothing here shows a path. Off unix the open
 //! answers [`io::ErrorKind::Unsupported`] before any file call.
 
 use std::fmt;
@@ -15,9 +16,9 @@ use std::fs::File;
 use std::io::{self, Read as _};
 use std::path::Path;
 
-#[cfg(not(target_os = "linux"))]
-use crate::off_linux::{key_file_facts as facts_of, open_key_file as open_file};
-#[cfg(target_os = "linux")]
+#[cfg(not(unix))]
+use crate::off_unix::{key_file_facts as facts_of, open_key_file as open_file};
+#[cfg(unix)]
 use rustix::fs::{Mode, OFlags, open};
 
 /// How a key file is opened: read-only, never through a final link (a link,
@@ -26,7 +27,7 @@ use rustix::fs::{Mode, OFlags, open};
 /// becoming the controlling terminal and not inherited by a child process.
 /// Built with `union`, not `|`, so no operator stands here to be swapped for
 /// another that gives the same value.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 const OPEN_KEY_FILE_FLAGS: OFlags = OFlags::RDONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::NONBLOCK)
@@ -35,7 +36,7 @@ const OPEN_KEY_FILE_FLAGS: OFlags = OFlags::RDONLY
 
 /// The mask of the permission, set-id and sticky bits of `st_mode`: the facts
 /// report these and never the file type.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 const PERMISSION_BITS: u32 = 0o7777;
 
 /// A key file opened by [`open_no_follow`], read through this one descriptor.
@@ -81,12 +82,12 @@ pub struct KeyFileFacts {
 ///
 /// The open failed; the error keeps the operating-system error number
 /// (`ENOENT` for a missing file, `ELOOP` for a link, also a dangling one,
-/// `ENOTDIR`, `EACCES`, ...). [`io::ErrorKind::Unsupported`] off Linux.
+/// `ENOTDIR`, `EACCES`, ...). [`io::ErrorKind::Unsupported`] off unix.
 pub fn open_no_follow(path: &Path) -> io::Result<OpenedKeyFile> {
     open_file(path).map(|file| OpenedKeyFile { file })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn open_file(path: &Path) -> io::Result<File> {
     Ok(File::from(open(path, OPEN_KEY_FILE_FLAGS, Mode::empty())?))
 }
@@ -97,7 +98,7 @@ impl OpenedKeyFile {
     ///
     /// # Errors
     ///
-    /// The call failed; [`io::ErrorKind::Unsupported`] off Linux.
+    /// The call failed; [`io::ErrorKind::Unsupported`] off unix.
     pub fn facts(&self) -> io::Result<KeyFileFacts> {
         facts_of(&self.file)
     }
@@ -143,7 +144,17 @@ impl OpenedKeyFile {
     }
 }
 
-#[cfg(target_os = "linux")]
+/// The descriptor itself, borrowed: the caller judges facts of this file that
+/// `fstat` does not report (the extended ACL on macOS) on the same descriptor.
+/// A borrow neither reopens the file nor outlives it.
+#[cfg(unix)]
+impl std::os::fd::AsFd for OpenedKeyFile {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        std::os::fd::AsFd::as_fd(&self.file)
+    }
+}
+
+#[cfg(unix)]
 fn facts_of(file: &File) -> io::Result<KeyFileFacts> {
     use std::os::unix::fs::MetadataExt as _;
     let metadata = file.metadata()?;

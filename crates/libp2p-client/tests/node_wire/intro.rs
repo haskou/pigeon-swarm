@@ -34,12 +34,8 @@ use pigeon_platform::{clock::SystemClock, timer::TokioTimer};
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_sdk::{
     Profile, PublishRequest,
-    directory::DirectoryClient,
     error::{IntroSendError, TransportError},
-    port::{
-        DirectoryConnector as _, IntroNode as _, IntroSigner, NoticeEvent, NotifyError,
-        OwnIntroQueue,
-    },
+    port::{IntroNode as _, IntroSigner, NoticeEvent, NotifyError, OwnIntroQueue},
 };
 
 use crate::support::{self, displayed_seed::confirm_new_identity, node_process::NodeProcess};
@@ -235,18 +231,17 @@ async fn an_intro_read_by_a_revoked_key_is_denied() {
     assert_eq!(read(&address, &receiver.profile).await, Ok(vec![sent]));
     // Made while the device is still listed; the revocation below does not reach it.
     let signer = receiver.profile.intro_signer_for_test().unwrap();
-    let mut directory = DirectoryClient::new(
-        crate::support::connector()
-            .connect_directory(&address)
-            .await
-            .unwrap(),
-    );
     let authorization = receiver.profile.authorize(PASSWORD.as_bytes()).unwrap();
-    receiver
+    let reach = receiver
         .profile
-        .publish_own_key_revocation(authorization, &mut directory)
+        .revoke_own_key_in_networks(
+            authorization,
+            &support::connector(),
+            &support::public_node(&address),
+        )
         .await
         .unwrap();
+    assert!(reach.revoked.published);
 
     let result = read_signed(&address, &receiver.profile, signer).await;
 

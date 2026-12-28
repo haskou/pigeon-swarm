@@ -22,7 +22,7 @@ use pigeon_core::registration::{
 };
 use pigeon_proto::directory::PrekeyBatch;
 
-use super::RefillError;
+use super::{NodeInNetwork, RefillError};
 use crate::{
     directory::{DirectoryClient, PrekeyReceipt},
     error::{SdkError, StoreCause, TransportError, is_refusal},
@@ -66,13 +66,14 @@ pub(super) enum Transmitted {
 pub(super) async fn transmit<N: DirectoryNode>(
     profile: &Profile,
     directory: &mut DirectoryClient<N>,
-    node_peer_id: &[u8],
+    node: &NodeInNetwork<'_>,
     batch: PrekeyBatch,
     origin: Origin<'_>,
     reached: &mut bool,
 ) -> Result<Transmitted, RefillError> {
+    let NodeInNetwork { used, node_peer_id } = *node;
     let ids: Vec<u32> = batch.one_time_prekeys.iter().map(|key| key.id).collect();
-    let permit = profile.refuse_sending_when_removed()?;
+    let permit = profile.permit_in(used)?;
     *reached = true;
     match directory.publish_prekeys(batch.clone(), permit).await {
         Ok(receipt) => {

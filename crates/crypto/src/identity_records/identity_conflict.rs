@@ -103,11 +103,17 @@ impl IdentityConflict {
         let message = fields.signed_message()?;
         // Under the pinned key, not the record's: step 4 made them equal, and
         // the proof must not depend on that.
-        if !classical_signature_holds(
-            pinned.identity_public_key(),
-            &message,
-            signed.signature.classical(),
-        ) {
+        let holds = message
+            .strip_prefix(IdentityDoc::DOMAIN.as_bytes())
+            .is_some_and(|signed_fields| {
+                classical_signature_holds(
+                    pinned.identity_public_key(),
+                    IdentityDoc::DOMAIN,
+                    signed_fields,
+                    signed.signature.classical(),
+                )
+            });
+        if !holds {
             return Err(IdentityConflictError::InvalidSignature);
         }
         Ok(Self {

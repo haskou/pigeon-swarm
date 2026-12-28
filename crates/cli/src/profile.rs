@@ -11,13 +11,13 @@
 use std::{fs::File, io::Write, path::Path};
 
 use pigeon_platform::{
-    key_files::file_is_owner_only,
+    key_files::owner_only_refusal,
     terminal::{Echo, SecretLines},
 };
 use pigeon_sdk::{
-    Profile, ProfileError, RecoveryError,
+    FirstPublication, Profile, ProfileError, RecoveryError,
     new_device_draft::ProfileEnvironment,
-    profile::{FirstRunChoice, KeyStoreClass, ProtectionLevel},
+    profile::{FirstRunChoice, KeyStoreClass, ProtectionLevel, UnlockRefusal},
 };
 use zeroize::Zeroizing;
 
@@ -49,15 +49,19 @@ use crate::{
 /// The reporter is made here, before the profile moves into the vault: its
 /// first event is the report of the pending notices (ADR 0027 section 2.4).
 ///
+/// `needs` is what the command asks of the account of the profile; there is no default, so a
+/// new command chooses (see [`Needs`]).
+///
 /// # Errors
 /// [`CommandError::Profile`] for a wrong password, a path without a profile or
 /// a damaged profile (a missing record included); [`CommandError::File`] and
-/// [`CommandError::Input`] when the password file cannot be read.
+/// [`CommandError::Input`] when the password file cannot be read; the refusals of `needs`.
 pub fn open_profile(
     args: &ProfileArgs,
     input: &mut Input,
+    needs: Needs,
 ) -> Result<(Profile, NoticeReporter), CommandError> {
-    let profile = unlock_profile(args, input)?;
+    let profile = unlock_profile(args, input, needs)?;
     let notices = notice_reporter(&profile)?;
     Ok((profile, notices))
 }
@@ -68,7 +72,11 @@ pub fn open_profile(
 ///
 /// # Errors
 /// As [`open_profile`].
-pub fn unlock_profile(args: &ProfileArgs, input: &mut Input) -> Result<Profile, CommandError> {
+pub fn unlock_profile(
+    args: &ProfileArgs,
+    input: &mut Input,
+    needs: Needs,
+) -> Result<Profile, CommandError> {
     let from_file;
     let password: &[u8] = match &args.password_file {
         Some(path) => {
@@ -77,7 +85,7 @@ pub fn unlock_profile(args: &ProfileArgs, input: &mut Input) -> Result<Profile, 
         }
         None => input.password().ok_or(CommandError::NoPassword)?,
     };
-    let opened = open_with_password(&args.profile, password);
+    let opened = open_with_password(&args.profile, password, needs);
     input.wipe_password();
     opened
 }
@@ -86,9 +94,12 @@ pub fn unlock_profile(args: &ProfileArgs, input: &mut Input) -> Result<Profile, 
 /// profile that has one, and maps the refusals of the SDK to the errors of the
 /// commands. The one place a command opens a profile with a password it holds.
 ///
+/// Then it reads how far the first publication of the account came and acts on `needs`, in this
+/// one place: a command that is not told what it needs does not compile.
+///
 /// # Errors
 /// As [`unlock_profile`], less the password sources.
-fn open_with_password(path: &Path, password: &[u8]) -> Result<Profile, CommandError> {
+fn open_with_password(path: &Path, password: &[u8], needs: Needs) -> Result<Profile, CommandError> {
     let opened = Profile::open_existing_in(path, password, &profile_environment());
     let profile = opened.map_err(|error| match error {
         ProfileError::ListingUnconfirmed => CommandError::ProfileUnconfirmed {
@@ -100,8 +111,58 @@ fn open_with_password(path: &Path, password: &[u8]) -> Result<Profile, CommandEr
     if let Some(note) = open_note(profile.protection().level()) {
         eprintln!("pigeon-cli: {note}");
     }
+    check_first_publication(&profile, needs)?;
     Ok(profile)
 }
+
+/// What a command asks of the account of the profile it opens, chosen at every open with no
+/// default (ADR 0014 section 2.13). The first publication is read from the profile, never from
+/// the node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Needs {
+    /// The command talks to a node (it sends, receives, links, signs or publishes): a profile
+    /// whose first records no node confirmed, or that never signed them, is refused at the open,
+    /// before any connection, and nothing is sent.
+    ConfirmedAccount,
+    /// The command reads or changes the profile and contacts no node: the profile opens, and one
+    /// line on standard error says that its first records are not confirmed.
+    ProfileOnly,
+    /// `resend-first-publication`: the profile opens as it is and the command reports the state
+    /// itself.
+    Resend,
+}
+
+/// Acts on `needs` for the state of the first publication of `profile`.
+fn check_first_publication(profile: &Profile, needs: Needs) -> Result<(), CommandError> {
+    let state = profile.first_publication()?;
+    match (needs, state) {
+        (Needs::Resend, _) | (_, FirstPublication::Confirmed) => Ok(()),
+        (Needs::ConfirmedAccount, FirstPublication::Unconfirmed { .. }) => {
+            Err(CommandError::FirstPublicationUnconfirmed)
+        }
+        (Needs::ConfirmedAccount, FirstPublication::NotSigned) => {
+            Err(CommandError::AccountNeverMade)
+        }
+        (Needs::ProfileOnly, FirstPublication::Unconfirmed { .. }) => {
+            eprintln!("pigeon-cli: {UNCONFIRMED_NOTE}");
+            Ok(())
+        }
+        (Needs::ProfileOnly, FirstPublication::NotSigned) => {
+            eprintln!("pigeon-cli: {NEVER_SIGNED_NOTE}");
+            Ok(())
+        }
+    }
+}
+
+/// The line of a command that opens a profile whose first records no node confirmed.
+const UNCONFIRMED_NOTE: &str = "the first records of this profile were signed and kept, but no \
+     node confirmed them: send them again with `resend-first-publication` and the same \
+     --profile; the commands that talk to a node refuse this profile until then";
+
+/// The line of a command that opens a profile that never signed its first records.
+const NEVER_SIGNED_NOTE: &str = "this profile never signed its first records, so, as far as this \
+     profile knows, no node holds this account: make an identity with `create-identity` on \
+     another --profile path; the commands that talk to a node refuse this profile";
 
 /// The environment of every profile entry this crate calls: the open of
 /// `open_with_password`, the check of [`new_profile_password`], the creation
@@ -132,11 +193,20 @@ pub const T1_NOTICE: &str =
 
 /// The persistent T2 banner of ADR 0008 section 2.3 (the table), shown when a
 /// profile is made on tier T2 and at every open of one.
-pub const T2_BANNER: &str = "No hardware or system key store. Your data depends on your password alone. Use a long password.";
+pub const T2_BANNER: &str = "No hardware or system key store protects this account. Your data depends on your password alone. Use a long password.";
+
+/// What `--password-only` says before the profile exists: the T2 warning as a
+/// condition (ADR 0008 section 2.3 rule 3), because a key store that answers by
+/// then is still used.
+pub const PASSWORD_ONLY_CHOICE: &str = "If the key store still does not answer, your password alone will protect this account. Use a long password.";
 
 /// The retryable message of ADR 0008 section 2.3 rule 1: the key store cannot
 /// answer now, and the user is not sent to the seed.
 pub const RETRY_TEXT: &str = "The key store is not available right now; unlock it and try again";
+
+/// The message of ADR 0008 section 2.3 rule 7 (b): the key store gives the key to
+/// the build that stored it, not to this one, so unlocking the store does not help.
+pub const ANOTHER_BUILD_TEXT: &str = "The key store refused this build; a profile opens with the build that made it, so keep its files as they are";
 
 /// The key-loss message of ADR 0008 section 2.3 rule 1.
 pub const RESTORE_TEXT: &str = "The device key is unavailable; restore from your seed";
@@ -164,21 +234,22 @@ pub const fn open_note(level: ProtectionLevel) -> Option<&'static str> {
 }
 
 /// What is said when the caller chose the password-only tier for a store that
-/// cannot answer (`--password-only`): the T2 warning, because ADR 0008 section
-/// 2.3 rule 3 offers the lower tier only with that tier's warning. The creation
-/// note still names the tier the profile got.
+/// cannot answer (`--password-only`), because ADR 0008 section 2.3 rule 3 offers
+/// the lower tier only with that tier's warning. The creation note names the
+/// tier the profile got.
 #[must_use]
 pub const fn choice_note(choice: FirstRunChoice) -> Option<&'static str> {
     match choice {
-        FirstRunChoice::PasswordOnlyIfStoreCannotAnswer => Some(T2_BANNER),
+        FirstRunChoice::PasswordOnlyIfStoreCannotAnswer => Some(PASSWORD_ONLY_CHOICE),
         FirstRunChoice::FollowSelection => None,
     }
 }
 
-/// The retry or the restore text of ADR 0008 section 2.3 rule 1 for the first
-/// profile error in the source chain of `error`, chosen by its class
-/// ([`ProfileError::key_store_class`]), never by its message; `None` when no
-/// key-store failure is in the chain.
+/// The text of ADR 0008 section 2.3 for the first profile error in the source
+/// chain of `error`: the one of another build for
+/// [`UnlockRefusal::KeyOfAnotherBuild`], else the retry or the restore text of
+/// its class ([`ProfileError::key_store_class`]), never chosen by its message;
+/// `None` when no key-store failure is in the chain.
 ///
 /// `recover` wraps its profile error in transparent variants
 /// ([`CommandError::Recovery`], [`RecoveryError::Profile`]), which forward
@@ -186,12 +257,14 @@ pub const fn choice_note(choice: FirstRunChoice) -> Option<&'static str> {
 /// [`ProfileError`] inside them: [`profile_error_of`] reads it by type.
 #[must_use]
 pub fn key_store_text(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
-    profile_error_in(error)
-        .and_then(ProfileError::key_store_class)
-        .map(|class| match class {
-            KeyStoreClass::Temporary => RETRY_TEXT,
-            KeyStoreClass::KeyLost => RESTORE_TEXT,
-        })
+    let error = profile_error_in(error)?;
+    if error.unlock_refusal() == Some(UnlockRefusal::KeyOfAnotherBuild) {
+        return Some(ANOTHER_BUILD_TEXT);
+    }
+    error.key_store_class().map(|class| match class {
+        KeyStoreClass::Temporary => RETRY_TEXT,
+        KeyStoreClass::KeyLost => RESTORE_TEXT,
+    })
 }
 
 /// The first [`ProfileError`] in the source chain of `error`, read by type (see
@@ -222,11 +295,12 @@ fn profile_error_of<'a>(error: &'a (dyn std::error::Error + 'static)) -> Option<
 /// The reporter of the notices of a profile that was just opened.
 ///
 /// # Errors
-/// [`CommandError::NoticeStreamTaken`] if the stream of the profile was taken
+/// [`CommandError::Sdk`] if the pending notices cannot be read (a stored record that does not
+/// decode), and [`CommandError::NoticeStreamTaken`] if the stream of the profile was taken
 /// before: a freshly opened profile still holds it.
 pub fn notice_reporter(profile: &Profile) -> Result<NoticeReporter, CommandError> {
     profile
-        .own_device_events()
+        .own_device_events()?
         .map(NoticeReporter::new)
         .ok_or(CommandError::NoticeStreamTaken)
 }
@@ -250,7 +324,7 @@ pub fn notice_reporter(profile: &Profile) -> Result<NoticeReporter, CommandError
 /// set or, with [`FirstRunChoice::FollowSelection`], the key store cannot
 /// answer now.
 ///
-/// With `choice` the password-only choice, the T2 warning ([`choice_note`]) is
+/// With `choice` the password-only choice, its warning ([`choice_note`]) is
 /// written to `notes` before the password is read.
 pub fn new_profile_password(
     args: &ProfileArgs,
@@ -370,17 +444,20 @@ fn prompt(
 
 /// Reads the first line of the password file. A file that group or others can
 /// read is refused: the check is on the open file, not on the path. The file is
-/// not opened for anything else, and a descriptor such as `/dev/fd/3` that the
-/// caller opened passes when it is owner-only.
+/// not opened for anything else, and on Linux a descriptor such as `/dev/fd/3`
+/// that the caller opened passes when it is owner-only; on macOS a pipe reports
+/// group bits and is refused, so a file of mode 600 with no extended ACL allow
+/// entry, or standard input, is used there.
 fn read_password_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, CommandError> {
     let file_error = |source| CommandError::File {
         path: path.display().to_string(),
         source,
     };
     let file = File::open(path).map_err(file_error)?;
-    if !file_is_owner_only(&file).map_err(file_error)? {
+    if let Some(reason) = owner_only_refusal(&file).map_err(file_error)? {
         return Err(CommandError::PasswordFileNotPrivate {
             path: path.display().to_string(),
+            reason,
         });
     }
     Ok(read_first_line(file)?)
@@ -450,6 +527,7 @@ mod tests {
         let (typed, _typed_notices) = open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\nm"), true),
+            Needs::ProfileOnly,
         )
         .unwrap();
         let typed_ids = (
@@ -461,6 +539,7 @@ mod tests {
         let (from_file, _file_notices) = open_profile(
             &args(&directory, Some(password_file)),
             &mut from_stdin("m", false),
+            Needs::ProfileOnly,
         )
         .unwrap();
 
@@ -481,6 +560,7 @@ mod tests {
         let (opened, _notices) = open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\nm"), true),
+            Needs::ProfileOnly,
         )
         .unwrap();
 
@@ -504,7 +584,7 @@ mod tests {
         let other_seed = "0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
         let mut input = from_stdin(&format!("{PASSWORD}\n{other_seed}\nm"), true);
 
-        let opened = open_profile(&args(&directory, None), &mut input);
+        let opened = open_profile(&args(&directory, None), &mut input, Needs::ProfileOnly);
 
         // The profile of SEED opens: nothing compared the second line with the
         // account, so it is no seed.
@@ -519,12 +599,14 @@ mod tests {
         let (_held, _held_notices) = open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\nm"), true),
+            Needs::ProfileOnly,
         )
         .unwrap();
 
         let error = open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\nm"), true),
+            Needs::ProfileOnly,
         )
         .err()
         .unwrap();
@@ -541,7 +623,7 @@ mod tests {
         made_profile(&directory);
         let mut input = from_stdin(&format!("{PASSWORD}\nthe message"), true);
 
-        open_profile(&args(&directory, None), &mut input).unwrap();
+        open_profile(&args(&directory, None), &mut input, Needs::ProfileOnly).unwrap();
 
         assert_eq!(input.password(), None);
         assert_eq!(input.message(), b"the message");
@@ -553,7 +635,7 @@ mod tests {
         made_profile(&directory);
         let mut input = from_stdin("not it\nm", true);
 
-        let error = open_profile(&args(&directory, None), &mut input)
+        let error = open_profile(&args(&directory, None), &mut input, Needs::ProfileOnly)
             .err()
             .unwrap();
 
@@ -568,6 +650,7 @@ mod tests {
         let error = open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\nm"), true),
+            Needs::ProfileOnly,
         )
         .err()
         .unwrap();
@@ -668,7 +751,7 @@ mod tests {
     fn the_password_of_a_new_profile_can_come_from_a_file() {
         let directory = tempfile::tempdir().unwrap();
         let password_file = directory.path().join("password");
-        private_file(&password_file, "from the file\nsecond line\n");
+        private_file(&password_file, "the password from the file\nsecond line\n");
         let mut stdin = Scripted::terminal(b"abcd\n");
 
         let password = new_password(
@@ -678,7 +761,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(password.as_slice(), b"from the file");
+        assert_eq!(password.as_slice(), b"the password from the file");
         assert_eq!(stdin.rest(), b"abcd\n", "standard input is not read");
         assert_eq!(stdin.echoes, []);
     }
@@ -706,6 +789,7 @@ mod tests {
             let opened = open_profile(
                 &args(&directory, Some(password_file.clone())),
                 &mut from_stdin("m", false),
+                Needs::ProfileOnly,
             )
             .err()
             .unwrap();
@@ -735,7 +819,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let password_file = directory.path().join("password");
         for mode in [0o600, 0o400] {
-            private_file(&password_file, "from the file\n");
+            private_file(&password_file, "the password from the file\n");
             pigeon_test_support::files::set_permissions(
                 &password_file,
                 std::fs::Permissions::from_mode(mode),
@@ -749,7 +833,11 @@ mod tests {
             )
             .unwrap();
 
-            assert_eq!(password.as_slice(), b"from the file", "mode {mode:o}");
+            assert_eq!(
+                password.as_slice(),
+                b"the password from the file",
+                "mode {mode:o}"
+            );
         }
     }
 
@@ -784,6 +872,7 @@ mod tests {
         let error = open_profile(
             &args(&directory, Some(missing.clone())),
             &mut from_stdin("m", false),
+            Needs::ProfileOnly,
         )
         .err()
         .unwrap();
@@ -797,9 +886,13 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
 
-        let error = open_profile(&args(&directory, None), &mut from_stdin("not it\nm", true))
-            .err()
-            .unwrap();
+        let error = open_profile(
+            &args(&directory, None),
+            &mut from_stdin("not it\nm", true),
+            Needs::ProfileOnly,
+        )
+        .err()
+        .unwrap();
 
         assert!(matches!(error, CommandError::Profile(_)));
         assert_no_leaks(
@@ -812,23 +905,27 @@ mod tests {
     fn without_a_password_line_or_file_there_is_no_password() {
         let directory = tempfile::tempdir().unwrap();
 
-        let error = open_profile(&args(&directory, None), &mut from_stdin("m", false))
-            .err()
-            .unwrap();
+        let error = open_profile(
+            &args(&directory, None),
+            &mut from_stdin("m", false),
+            Needs::ProfileOnly,
+        )
+        .err()
+        .unwrap();
 
         assert!(matches!(error, CommandError::NoPassword));
     }
 
     #[test]
     fn the_recovery_seed_is_the_line_after_the_password_and_is_read_without_echo() {
-        let mut stdin = Scripted::piped(b"the password\nabcd efgh\n");
+        let mut stdin = Scripted::piped(b"the long password\nabcd efgh\n");
         let mut notes = Vec::new();
         let directory = tempfile::tempdir().unwrap();
         let password = new_password(&args(&directory, None), &mut stdin, &mut notes).unwrap();
 
         let seed = read_recovery_seed(&mut stdin, &mut notes).unwrap();
 
-        assert_eq!(password.as_slice(), b"the password");
+        assert_eq!(password.as_slice(), b"the long password");
         assert_eq!(seed.as_slice(), b"abcd efgh");
         assert_eq!(stdin.echoes, [Echo::Hidden, Echo::Hidden]);
         assert!(notes.is_empty(), "a pipe is not prompted");
@@ -938,8 +1035,8 @@ the seed line
         assert_eq!(stdin.echoes, Vec::<Echo>::new());
     }
 
-    /// K39: the T1 notice, and with it the T2 banner, the retry and the restore
-    /// texts, are the texts of ADR 0008.
+    /// K39: the T1 notice, and with it the T2 banner and the retry, the restore
+    /// and the another-build texts, are the texts of ADR 0008.
     #[test]
     fn the_t1_notice_is_the_adr_text() {
         // Read at run time, not `include_str!`: the ADR is outside the crate, and the
@@ -956,6 +1053,7 @@ the seed line
         assert!(adr.contains(&format!("persistent banner: \"{T2_BANNER}\"")));
         assert!(adr.contains(&format!("(\"{RETRY_TEXT}\")")));
         assert!(adr.contains(&format!("\"{RESTORE_TEXT}\"")));
+        assert!(adr.contains(&format!("\"{ANOTHER_BUILD_TEXT}\"")));
     }
 
     #[test]
@@ -975,8 +1073,9 @@ the seed line
         assert_eq!(open_note(ProtectionLevel::Hardware), None);
     }
 
-    /// K42: the explicit password-only choice is shown with the T2 warning
-    /// before the password is read; without it nothing is said.
+    /// K42: the explicit password-only choice is shown with its warning, which
+    /// claims nothing about the profile yet, before the password is read;
+    /// without it nothing is said.
     #[test]
     fn the_password_only_flag_prints_the_t2_warning() {
         let directory = tempfile::tempdir().unwrap();
@@ -1000,7 +1099,7 @@ the seed line
 
         assert_eq!(
             String::from_utf8(chosen_notes).unwrap(),
-            format!("{T2_BANNER}\n")
+            format!("{PASSWORD_ONLY_CHOICE}\n")
         );
         assert_eq!(followed_notes, Vec::<u8>::new());
     }
@@ -1022,6 +1121,23 @@ the seed line
         assert_eq!(key_store_text(&temporary), Some(RETRY_TEXT));
         assert_eq!(key_store_text(&key_loss), Some(RESTORE_TEXT));
         assert_eq!(key_store_text(&other), None);
+    }
+
+    #[test]
+    fn a_key_of_another_build_has_its_own_text_and_never_the_retry_text() {
+        let refused = || {
+            ProfileError::from(pigeon_crypto::error::LocalProtectionError::Factor(
+                pigeon_crypto::factor::FactorError::Temporary(
+                    pigeon_platform::keystore::TemporaryReason::PermissionDenied,
+                ),
+            ))
+        };
+        let plain = refused();
+        let in_a_recovery = CommandError::Recovery(pigeon_sdk::RecoveryError::Profile(refused()));
+
+        assert_eq!(key_store_text(&plain), Some(ANOTHER_BUILD_TEXT));
+        assert_eq!(key_store_text(&in_a_recovery), Some(ANOTHER_BUILD_TEXT));
+        assert_ne!(ANOTHER_BUILD_TEXT, RETRY_TEXT);
     }
 
     #[test]

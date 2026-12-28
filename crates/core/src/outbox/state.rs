@@ -12,7 +12,10 @@
 //! A node that takes a control copy ends it as `Sent`; a node that takes a
 //! message copy moves it to `AwaitingAck` of its round, which the
 //! acknowledgement ends as `Acknowledged`, or the delete of its contact as
-//! `Dropped(ContactGone)`. The first round that nothing answers goes back to
+//! `Dropped(ContactGone)`. When this device is removed from its account, or the
+//! use of the network of the copy ends on this device, a text copy a node took
+//! ends as `Sent` too, and a copy no node is known to have taken ends as
+//! `Dropped`. The first round that nothing answers goes back to
 //! `Queued` once, as the re-sealed round, which ends as `Failed`. No terminal
 //! state moves and a copy awaiting its acknowledgement is never pruned. Every
 //! other pair of state and trigger is refused. Each `match` on a state or a
@@ -85,7 +88,9 @@ impl Admission {
 pub enum FailureReason {
     /// The copy reached its age limit (or its age could not be proven).
     Expired,
-    /// The custodian an intro copy is bound to refused it for good.
+    /// Every node of the target refused the intro copy for good, or nothing could take a control
+    /// copy: no intro node had a ticket or room for it while a grant is held, or its own grant is
+    /// withheld or was refused.
     Unreachable,
     /// The re-sealed copy, or the first one when there was no room to re-seal
     /// it, got no acknowledgement and the sender holds a write grant of the
@@ -134,7 +139,7 @@ impl Unconfirmed {
 /// Why a copy ended as [`DeliveryState::Dropped`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DropReason {
-    /// The key of the device was revoked.
+    /// The key of the device the copy was for was revoked.
     Revoked,
     /// The account was sealed.
     AccountSealed,
@@ -144,6 +149,17 @@ pub enum DropReason {
     ContactGone,
     /// The history row that holds the text of the copy is gone: nothing is left to send.
     HistoryGone,
+    /// This device was removed from its account before the text was sealed: no node ever had it.
+    OwnDeviceRemovedUnsent,
+    /// This device was removed from its account while the copy was queued: no node said that it
+    /// took the copy, and one may have.
+    OwnDeviceRemovedQueued,
+    /// The use of the network of the text ended on this device before the text was sealed: no node
+    /// ever had it.
+    NetworkEndedUnsent,
+    /// The use of the network of the copy ended on this device while the copy was queued: no node
+    /// said that it took the copy, and one may have.
+    NetworkEndedQueued,
 }
 
 /// Where a copy is in its life. Absent from the table is "no copy".
@@ -154,7 +170,8 @@ pub enum DeliveryState {
     Pending,
     /// Sealed and stored, not yet taken by a node; the only state with a blob.
     Queued(CopyKind),
-    /// A node accepted a control copy: final.
+    /// A node accepted a control copy, or had accepted a message copy when this device was removed
+    /// from its account or the use of its network ended on this device: final.
     Sent,
     /// A node accepted a message copy of this round, whose acknowledgement has
     /// not arrived.
@@ -163,7 +180,8 @@ pub enum DeliveryState {
     Acknowledged,
     /// The copy will never be sent.
     Failed(FailureReason),
-    /// The copy was removed before a node took it.
+    /// The copy was removed, whether or not a node had taken it: a queued copy and a copy
+    /// awaiting its acknowledgement are both dropped (ADR 0021 section 2.6.2).
     Dropped(DropReason),
 }
 
@@ -195,7 +213,9 @@ pub enum Trigger {
     Acknowledged,
     /// The age limit was reached.
     AgeLimit,
-    /// The bound custodian of an intro copy refused it for good.
+    /// Every node of the target refused an intro copy for good, or nothing can take a control
+    /// copy: no intro node had a ticket or room for it while a grant is held, or its own grant is
+    /// withheld or was refused.
     CustodianRefused,
     /// The wait before a re-seal passed with no acknowledgement of the first
     /// round: the copy is queued again, as the re-sealed round.
@@ -209,6 +229,12 @@ pub enum Trigger {
     /// The copy is removed for this reason: a revocation, a sealed account, a
     /// holder check that failed, a contact that is gone or a text that is gone.
     Dropped(DropReason),
+    /// This device was removed from its account: nothing can be sent from it any more, and each
+    /// copy ends as what this device knows of it.
+    OwnDeviceRemoved,
+    /// The use of the network of the copy ended on this device: the copy is not sent there any
+    /// more, and it ends as what this device knows of it.
+    NetworkEnded,
     /// The retention or the cap of terminal records removes the record.
     Pruned,
 }
@@ -217,22 +243,16 @@ impl Trigger {
     /// The terminal state this trigger ends a queued copy of either kind in,
     /// or `None` for a trigger whose move depends on the kind or that does not
     /// end a queued copy (a control copy holds no text, so it is never
-    /// `HistoryGone`). The one map from such a trigger to a state; a range
-    /// drop, which reads names only, asks it.
+    /// `HistoryGone`), and for a reason no drop may carry. The one map from
+    /// such a trigger to a state; a range drop by reason asks it.
     #[must_use]
     #[deny(clippy::wildcard_enum_match_arm)]
     pub const fn ends_any_queued(self) -> Option<DeliveryState> {
         match self {
             Self::AgeLimit => Some(DeliveryState::Failed(FailureReason::Expired)),
             Self::CustodianRefused => Some(DeliveryState::Failed(FailureReason::Unreachable)),
-            Self::Dropped(reason) => match reason {
-                DropReason::HistoryGone => None,
-                DropReason::Revoked
-                | DropReason::AccountSealed
-                | DropReason::DeviceNotActive
-                | DropReason::ContactGone => Some(DeliveryState::Dropped(reason)),
-            },
-            Self::Kept
+            Self::Dropped(DropReason::HistoryGone)
+            | Self::Kept
             | Self::Sealed(_)
             | Self::RetryableOutcome
             | Self::NodeAccepted
@@ -240,8 +260,28 @@ impl Trigger {
             | Self::ResealDue
             | Self::Unconfirmed(_)
             | Self::Rerouted
+            | Self::OwnDeviceRemoved
+            | Self::NetworkEnded
             | Self::Pruned => None,
+            Self::Dropped(reason) => dropped_for(reason),
         }
+    }
+}
+
+/// The state a drop for `reason` ends a copy in, or `None` for the reasons that no drop may
+/// carry: only [`Trigger::OwnDeviceRemoved`] and [`Trigger::NetworkEnded`] write them.
+#[deny(clippy::wildcard_enum_match_arm)]
+const fn dropped_for(reason: DropReason) -> Option<DeliveryState> {
+    match reason {
+        DropReason::Revoked
+        | DropReason::AccountSealed
+        | DropReason::DeviceNotActive
+        | DropReason::ContactGone
+        | DropReason::HistoryGone => Some(DeliveryState::Dropped(reason)),
+        DropReason::OwnDeviceRemovedUnsent
+        | DropReason::OwnDeviceRemovedQueued
+        | DropReason::NetworkEndedUnsent
+        | DropReason::NetworkEndedQueued => None,
     }
 }
 
@@ -271,7 +311,7 @@ pub struct TransitionRefused {
 /// # Errors
 /// [`TransitionRefused`] for every pair the table has no row for: a seal over
 /// an existing copy, a trigger with no copy, a move out of a terminal state,
-/// an acknowledgement of a copy that does not await one, a second re-seal, a
+/// an acknowledgement of a copy that no node took in any round, a second re-seal, a
 /// prune of a queued copy or of one awaiting its acknowledgement.
 #[deny(clippy::wildcard_enum_match_arm)]
 pub fn transition(
@@ -315,6 +355,8 @@ const fn from_no_copy(trigger: Trigger) -> Option<DeliveryState> {
         | Trigger::ResealDue
         | Trigger::Unconfirmed(_)
         | Trigger::Rerouted
+        | Trigger::OwnDeviceRemoved
+        | Trigger::NetworkEnded
         | Trigger::Dropped(_)
         | Trigger::Pruned => None,
     }
@@ -330,20 +372,40 @@ const fn from_queued(kind: CopyKind, trigger: Trigger) -> Option<DeliveryState> 
             CopyKind::Message(_) => Some(DeliveryState::Dropped(DropReason::HistoryGone)),
             CopyKind::Control => None,
         },
+        // A node took the first copy of a text of the re-sealed round, so its acknowledgement can
+        // arrive while the second one waits to go out.
+        Trigger::Acknowledged => match kind {
+            CopyKind::Message(Round::Reseal) => Some(DeliveryState::Acknowledged),
+            CopyKind::Control | CopyKind::Message(Round::First) => None,
+        },
+        Trigger::OwnDeviceRemoved => {
+            Some(ended_while_queued(kind, DropReason::OwnDeviceRemovedQueued))
+        }
+        Trigger::NetworkEnded => Some(ended_while_queued(kind, DropReason::NetworkEndedQueued)),
         Trigger::AgeLimit | Trigger::CustodianRefused | Trigger::Dropped(_) => {
             trigger.ends_any_queued()
         }
         Trigger::Kept
         | Trigger::Sealed(_)
-        | Trigger::Acknowledged
         | Trigger::ResealDue
         | Trigger::Unconfirmed(_)
         | Trigger::Pruned => None,
     }
 }
 
+/// What a queued copy of `kind` ends as when nothing more is sent of it: a node took the first copy
+/// of a text of the re-sealed round, and none said so of the others, which end for `reason`.
+#[deny(clippy::wildcard_enum_match_arm)]
+const fn ended_while_queued(kind: CopyKind, reason: DropReason) -> DeliveryState {
+    match kind {
+        CopyKind::Message(Round::Reseal) => DeliveryState::Sent,
+        CopyKind::Control | CopyKind::Message(Round::First) => DeliveryState::Dropped(reason),
+    }
+}
+
 /// The state of a pending text after `trigger`: its seal queues the first round of the same
-/// message, its age limit fails it, and any drop ends it; it never reaches a node as it is.
+/// message, its age limit fails it, and any drop, the removal of this device and the end of the use of
+/// its network end it; it never reaches a node as it is.
 #[deny(clippy::wildcard_enum_match_arm)]
 const fn from_pending(trigger: Trigger) -> Option<DeliveryState> {
     match trigger {
@@ -352,7 +414,11 @@ const fn from_pending(trigger: Trigger) -> Option<DeliveryState> {
         }
         Trigger::RetryableOutcome => Some(DeliveryState::Pending),
         Trigger::AgeLimit => Some(DeliveryState::Failed(FailureReason::Expired)),
-        Trigger::Dropped(reason) => Some(DeliveryState::Dropped(reason)),
+        Trigger::Dropped(reason) => dropped_for(reason),
+        Trigger::OwnDeviceRemoved => {
+            Some(DeliveryState::Dropped(DropReason::OwnDeviceRemovedUnsent))
+        }
+        Trigger::NetworkEnded => Some(DeliveryState::Dropped(DropReason::NetworkEndedUnsent)),
         Trigger::Kept
         | Trigger::Sealed(CopyKind::Control | CopyKind::Message(Round::Reseal))
         | Trigger::NodeAccepted
@@ -372,7 +438,9 @@ const fn from_awaiting(round: Round, trigger: Trigger) -> Option<DeliveryState> 
     match trigger {
         Trigger::Acknowledged => Some(DeliveryState::Acknowledged),
         Trigger::Unconfirmed(unconfirmed) => Some(DeliveryState::Failed(unconfirmed.reason())),
-        Trigger::Dropped(reason) => Some(DeliveryState::Dropped(reason)),
+        Trigger::Dropped(reason) => dropped_for(reason),
+        // A node took it, and no acknowledgement is waited for any more.
+        Trigger::OwnDeviceRemoved | Trigger::NetworkEnded => Some(DeliveryState::Sent),
         Trigger::ResealDue => match round {
             Round::First => Some(DeliveryState::Queued(CopyKind::Message(Round::Reseal))),
             Round::Reseal => None,
@@ -406,6 +474,8 @@ const fn prunes_a_finished_copy(trigger: Trigger) -> bool {
         | Trigger::ResealDue
         | Trigger::Unconfirmed(_)
         | Trigger::Rerouted
+        | Trigger::OwnDeviceRemoved
+        | Trigger::NetworkEnded
         | Trigger::Dropped(_) => false,
     }
 }

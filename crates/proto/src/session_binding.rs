@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The CB1 session binding statement (ADR 0011 section 2.6, rules S1 and S2):
-//! the 190 bytes that the initiating device signs with its authentication key,
-//! starting with [`SESSION_BINDING_DOMAIN`].
+//! the fields that the initiating device signs with its authentication key,
+//! 165 bytes after [`SESSION_BINDING_DOMAIN`], 190 in all.
 //!
 //! The initiator signs, the responder rebuilds the same bytes from values it
 //! holds and verifies; the bytes never travel and are never parsed, so a
@@ -16,18 +16,21 @@
 use thiserror::Error;
 
 use crate::identity_records::{ACCOUNT_ID_BYTES, DEVICE_AUTH_PUBLIC_KEY_BYTES, MAX_DEVICE_ID};
+use crate::signing_domain::{DeviceAuth, SigningDomain};
 
 /// Signing domain of the CB1 session binding, signed by the device
 /// authentication key of the session's initiator (ADR 0011 §2.6, S2; ADR 0001
 /// §2.3 \[A4\], \[A20\]). ASCII, no NUL, no length.
-pub const SESSION_BINDING_DOMAIN: &[u8] = b"pigeon.session-binding.v1";
+pub const SESSION_BINDING_DOMAIN: SigningDomain<DeviceAuth> =
+    SigningDomain::new(b"pigeon.session-binding.v1");
 
 /// Length of a PQXDH base public key in libsignal's serialization, `0x05`
 /// followed by the 32-byte coordinate.
 pub const BASE_KEY_BYTES: usize = 33;
 
-/// Length of the signed statement: 25 + 32 + 1 + 33 + 32 + 1 + 33 + 33.
-pub const SESSION_BINDING_SIGNED_BYTES: usize = 190;
+/// Length of the signed fields, without the domain:
+/// 32 + 1 + 33 + 32 + 1 + 33 + 33.
+pub const SESSION_BINDING_FIELDS_BYTES: usize = 165;
 
 /// Why a statement could not be built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -58,28 +61,29 @@ pub struct SessionBindingFields<'a> {
     pub base_key: &'a [u8; BASE_KEY_BYTES],
 }
 
-/// The 190 bytes a device signs (and a responder rebuilds) for `fields`.
+/// The 165 bytes a device signs after [`SESSION_BINDING_DOMAIN`] (and a
+/// responder rebuilds) for `fields`.
 ///
 /// # Errors
 ///
 /// [`SessionBindingEncodingError::DeviceIdOutOfRange`] if either device id is
 /// outside `1..=127`.
-pub fn session_binding_signed_bytes(
+pub fn session_binding_signed_fields(
     fields: &SessionBindingFields<'_>,
-) -> Result<[u8; SESSION_BINDING_SIGNED_BYTES], SessionBindingEncodingError> {
+) -> Result<[u8; SESSION_BINDING_FIELDS_BYTES], SessionBindingEncodingError> {
     for id in [fields.initiator_device_id, fields.responder_device_id] {
         if !(1..=MAX_DEVICE_ID).contains(&id) {
             return Err(SessionBindingEncodingError::DeviceIdOutOfRange);
         }
     }
     // Every part has a fixed length that adds up to the array, so the chain
-    // yields exactly `SESSION_BINDING_SIGNED_BYTES` bytes
+    // yields exactly `SESSION_BINDING_FIELDS_BYTES` bytes
     // (`every_field_sits_at_its_offset_of_the_adr_layout`).
     let initiator_device_id = [fields.initiator_device_id];
     let responder_device_id = [fields.responder_device_id];
-    let mut parts = SESSION_BINDING_DOMAIN
+    let mut parts = fields
+        .initiator_account_id
         .iter()
-        .chain(fields.initiator_account_id)
         .chain(&initiator_device_id)
         .chain(fields.initiator_device_key)
         .chain(fields.responder_account_id)
@@ -111,10 +115,20 @@ mod tests {
         }
     }
 
+    /// The whole statement, as the signer puts it together.
+    fn statement(fields: &SessionBindingFields<'_>) -> Vec<u8> {
+        [
+            SESSION_BINDING_DOMAIN.as_bytes(),
+            &session_binding_signed_fields(fields).unwrap(),
+        ]
+        .concat()
+    }
+
     #[test]
     fn every_field_sits_at_its_offset_of_the_adr_layout() {
-        let bytes = session_binding_signed_bytes(&fields(1, 2)).unwrap();
-        assert_eq!(&bytes[..25], SESSION_BINDING_DOMAIN);
+        let bytes = statement(&fields(1, 2));
+        assert_eq!(bytes.len(), 190);
+        assert_eq!(&bytes[..25], SESSION_BINDING_DOMAIN.as_bytes());
         assert_eq!(&bytes[25..57], &ACCOUNT_A);
         assert_eq!(bytes[57], 1);
         assert_eq!(&bytes[58..91], &KEY_A);
@@ -126,7 +140,7 @@ mod tests {
 
     #[test]
     fn the_highest_device_ids_are_accepted() {
-        let bytes = session_binding_signed_bytes(&fields(127, 127)).unwrap();
+        let bytes = statement(&fields(127, 127));
         assert_eq!((bytes[57], bytes[123]), (127, 127));
     }
 
@@ -135,7 +149,7 @@ mod tests {
         for bad in [0, 128, 255] {
             for (initiator, responder) in [(bad, 1), (1, bad)] {
                 assert_eq!(
-                    session_binding_signed_bytes(&fields(initiator, responder)),
+                    session_binding_signed_fields(&fields(initiator, responder)),
                     Err(SessionBindingEncodingError::DeviceIdOutOfRange),
                     "initiator {initiator}, responder {responder}"
                 );

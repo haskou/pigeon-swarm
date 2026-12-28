@@ -237,6 +237,18 @@ impl Profile {
         self.database.put(name, value).unwrap();
     }
 
+    /// Plants `value` under `name` also where only the table of that name may write.
+    #[cfg(test)]
+    pub(crate) fn plant_table_row(&self, name: &str, value: &[u8]) {
+        pigeon_store::sessions::plant_row_for_a_test(&self.database, name, value).unwrap();
+    }
+
+    /// Removes the record under `name`, as a profile that never kept it lacks it.
+    #[cfg(test)]
+    pub(crate) fn forget_record(&self, name: &str) {
+        self.database.delete(name).unwrap();
+    }
+
     /// Plants the listing record of an activation at `version`.
     #[cfg(test)]
     pub(crate) fn plant_listing_seen_at_activation(&self, version: u64) {
@@ -246,13 +258,19 @@ impl Profile {
     /// Removes the listing record, as a profile no linking activated lacks it.
     #[cfg(test)]
     pub(crate) fn forget_listing_seen_at_activation(&self) {
-        self.database.delete(LISTED_RECORD).unwrap();
+        self.forget_record(LISTED_RECORD);
     }
 
     /// The bytes stored under `name`.
     #[cfg(test)]
     pub(crate) fn stored_record(&self, name: &str) -> Option<Vec<u8>> {
         self.database.get(name).unwrap().map(|bytes| bytes.to_vec())
+    }
+
+    /// The name of every record of this profile, for a test of what a creation writes.
+    #[cfg(test)]
+    pub(crate) fn record_names(&self) -> Vec<String> {
+        self.database.names_with_prefix("").unwrap()
     }
 }
 

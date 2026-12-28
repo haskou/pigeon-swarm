@@ -20,6 +20,7 @@ members = [
     "crates/sqlcipher",
     "crates/platform",
     "crates/win32",
+    "crates/macos",
     "crates/image",
     "crates/key-protection",
     "crates/sdk",
@@ -47,8 +48,36 @@ exclude = ["spikes", "tools", "vendor"]
 # for the reasons, the bound and the condition under which this patch goes away.
 # `libp2p-yamux` reaches the crate through this entry, so every transport shares
 # the one patched copy.
+#
+# `libp2p-tls` 0.7.0 is vendored with three changes: X25519MLKEM768 is the only key
+# exchange group, no key log is installed and no session is kept to resume (ADR 0004
+# section 6 item 8): see `vendor/libp2p-tls/PIGEON-PATCH.md`. TCP and QUIC share it.
+#
+# `libp2p-quic` 0.14.0 is vendored with settings that the release lacks (congestion
+# controller, Retry, `max_incoming`, greasing of the fixed bit) and the expected
+# `PeerId` of each dial (ADR 0003 F10, F11 and section 3.3.1, E2): see
+# `vendor/libp2p-quic/PIGEON-PATCH.md`.
+#
+# `dioxus-desktop` 0.7.10 is vendored with code removed and its page closed (no
+# socket for the UI, own-page checks, a content security policy, a closed list of
+# files, no data on disk): see `vendor/dioxus-desktop/PIGEON-PATCH.md` and ADR
+# 0004 section 6 item 5.
+#
+# `dioxus-interpreter-js` 0.7.10 is vendored with one change: the channel of the
+# edits wipes its buffers when it is reset, so the text of the last batch (a shown
+# seed among it) does not stay in their capacity: see
+# `vendor/dioxus-interpreter-js/PIGEON-PATCH.md`.
+#
+# `muda` 0.17.2 is vendored with one change: the macOS menu icon is no longer
+# encoded as PNG, so no image codec is in the closure of the client (ADR 0004
+# section 7): see `vendor/muda/PIGEON-PATCH.md`.
 [patch.crates-io]
 yamux = { path = "vendor/yamux" }
+libp2p-tls = { path = "vendor/libp2p-tls" }
+libp2p-quic = { path = "vendor/libp2p-quic" }
+dioxus-desktop = { path = "vendor/dioxus-desktop" }
+dioxus-interpreter-js = { path = "vendor/dioxus-interpreter-js" }
+muda = { path = "vendor/muda" }
 
 [workspace.package]
 version = "0.0.0"
@@ -73,6 +102,7 @@ pigeon-secret-bus = { path = "crates/secret-bus" }
 pigeon-sqlcipher = { path = "crates/sqlcipher" }
 pigeon-platform = { path = "crates/platform" }
 pigeon-win32 = { path = "crates/win32" }
+pigeon-macos = { path = "crates/macos" }
 pigeon-new-device = { path = "crates/new-device" }
 pigeon-key-protection = { path = "crates/key-protection" }
 pigeon-sdk = { path = "crates/sdk" }
@@ -89,12 +119,19 @@ pigeon-test-support = { path = "crates/test-support" }
 # External dependencies shared by several members (node and proto; zeroize
 # and rustix, plus serde, serde_json and trybuild as dev-dependencies of
 # crypto only). libp2p is pinned to the version evaluated in spike S3.
+# `arboard` is the system pasteboard in `pigeon-platform`, on Linux and macOS: the write of a public
+# text value, and the read, comparison and clear for a pasted secret. Exact pin; no default feature,
+# so no `image-data` and no `wayland-data-control`: on Linux the X11 (and XWayland) backend only.
+arboard = { version = "=3.7.0", default-features = false }
 clap = { version = "4.6.7", features = ["env"] }
 # `js-sys` reads the browser clock in `pigeon-platform` on wasm32 only (ADR
 # 0004 section 4); 0.3.85 is the version already in the lockfile.
 js-sys = "0.3.85"
+# `jiff` gives `pigeon-platform` the local UTC offset of an instant (system time zone rules, no
+# `localtime_r`, safe in a multi-threaded process); 0.2.46 is the version in the lockfile.
+jiff = { version = "0.2.46", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 libp2p = { version = "=0.57.1", default-features = false, features = [
-    "tokio", "tcp", "quic", "noise", "yamux", "request-response", "identify",
+    "tokio", "tcp", "quic", "tls", "yamux", "request-response", "identify",
     "ping", "macros", "ed25519",
 ] }
 # `PeerId` and `Multiaddr` for the domain code of `pigeon-sdk`, which names no `libp2p` facade (ADR
@@ -144,7 +181,7 @@ zeroize = "1.9.1"
 # no default features, `default-rt` alone. No `tracing`, `proxy`, `tokio`, `p2p`, `unixexec` or
 # `ibus`. A bump goes through the pin row of `zbus` and `zruntime` in
 # tools/guards/src/lockfile/pins.rs and a new read of the reachable paths.
-zbus = { version = "=6.2.1", default-features = false, features = ["default-rt"] }
+zbus = { version = "=6.9.0", default-features = false, features = ["default-rt"] }
 
 # Cryptographic dependencies of `pigeon-crypto`, `pigeon-keys` and `pigeon-crypto-primitives` only (the
 # architecture guard rejects them in any other crate); the three libsignal
@@ -189,13 +226,17 @@ sha2 = { version = "0.11.1", features = ["zeroize"] }
 # ADR 0001 section 2.7 rules 4 and 9: `ConstantTimeEq` for the seed confirmation
 # (section 2.5), never `==` on secret bytes.
 subtle = "2.6.1"
-# ADR 0002 section 2.1: NFKC of the local password (Unicode 17.0.0), exact pin.
+# ADR 0002 section 2.1: NFKC of the local password (Unicode 17.0.0), exact pin. Also the first step
+# of the fold of a shown name (`pigeon-sdk`, module `name_key`).
 unicode-normalization = { version = "=0.1.25", default-features = false, features = ["std"] }
+# The skeleton of Unicode UTS #39 (Unicode 18.0.0 tables), for the shown names that look equal
+# (`pigeon-sdk`, module `name_key`). Exact pin: another table gives other keys.
+unicode-security = { version = "=0.1.3", default-features = false }
 
 [workspace.lints.rust]
-# Only `pigeon-win32` lowers it, with a lints table of its own (ADR 0004 section 11): every
-# other member inherits this table, and `rustc` refuses `allow(unsafe_code)` under `forbid`
-# (E0453), so no member but the leaf can hold an `unsafe` block.
+# Only the unsafe leaves `pigeon-win32` and `pigeon-macos` lower it, each with a lints table of its
+# own (ADR 0004 sections 11 and 15): every other member inherits this table, and `rustc` refuses
+# `allow(unsafe_code)` under `forbid` (E0453), so no other member can hold an `unsafe` block.
 unsafe_code = "forbid"
 # Readability: every public item has a doc comment. Private items
 # and test code are not checked by this lint.
@@ -226,7 +267,7 @@ too_many_lines = "deny"
 cognitive_complexity = "deny"
 # The two ban lists of every `clippy.toml` cannot be silenced: rustc refuses an `allow`, `expect` or
 # `warn` of either lint, or of a clippy group that holds it, in any form (E0453), and `allow(warnings)`
-# does not lower it. The members with a lints table of their own (`pigeon-keys`, `pigeon-crypto-primitives`, `pigeon-win32`)
+# does not lower it. The members with a lints table of their own (`pigeon-keys`, `pigeon-crypto-primitives`, `pigeon-win32`, `pigeon-macos`)
 # repeat both lines; `tools/guards/tests/workspace_lints.rs` fails on a member that does neither.
 disallowed_methods = "forbid"
 disallowed_types = "forbid"

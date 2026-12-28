@@ -8,9 +8,8 @@ use pigeon_core::payload::SizeClass;
 use pigeon_crypto::device_bundle::VerifiedDeviceBundle;
 
 use super::*;
-use crate::{
-    profile::{devices::own_observation::tests::Scene as Own, sessions::device_send::test_hook},
-    test_network::network,
+use crate::profile::{
+    devices::own_observation::tests::Scene as Own, sessions::device_send::test_hook,
 };
 
 /// The seal of a text to a contact, called with no refusal of the send before
@@ -21,7 +20,7 @@ fn seal_to_contact(own: &Own) -> (Option<SdkError>, usize) {
         DeviceId::new(1).unwrap(),
         RegistrationId::generate(),
     );
-    let first = test_signing::first_records(
+    let first = signing::first_records(
         &contact,
         &DeviceAuthKey::generate_for_tests().unwrap(),
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -67,7 +66,7 @@ fn seal_to_contact(own: &Own) -> (Option<SdkError>, usize) {
                 b"text",
                 pigeon_core::outbox::MessageId::from_bytes([0x4D; 16]),
                 1_700_000_000_000,
-                &network(b"public"),
+                &own.profile.use_for_tests(b"public"),
                 SizeClass::MailboxPut,
             ),
             &records,
@@ -75,6 +74,7 @@ fn seal_to_contact(own: &Own) -> (Option<SdkError>, usize) {
                 basis: &basis,
                 device: &holder,
             },
+            None,
             None,
         )
         .err();

@@ -74,7 +74,7 @@ The flow list is [§7.2 of the design index](v1-design.md#72-v1-flows-each-with-
 | F15 | [§4.6.1](v1-design.md#461-governance-log-principle-and-terms), [§4.6.3](v1-design.md#463-validity) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
 | F16 | [§4.2.3](v1-design.md#423-the-membership-gate-custom-construction-security-review), [§4.3.3.8](v1-design.md#4338-network-key-rotation-old-names-retired-r7), [§4.6.15](v1-design.md#4615-gate-joins-and-keys-on-a-reorganisation-administrators-votes-above-the-last-final-entry) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
 | F17 | [§4.2](v1-design.md#42-networks) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
-| F18 | [§4.2](v1-design.md#42-networks) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
+| F18 | [§4.2](v1-design.md#42-networks), [ADR 0038](../adr/0038-client-access-to-the-networks-of-a-node.md), [ADR 0039](../adr/0039-account-proof-on-a-private-connection.md) | [6.2](how-it-works.md#62-how-a-node-starts) | `crates/sdk/src/node_networks`, `crates/sdk/src/identity/join_network`, `crates/node/src/network_member_cli`, `e2e/flows/f18_network_intersection` |
 | F19 | [§4.7](v1-design.md#47-identity-propagation-between-networks) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
 | F20 | [§4.7](v1-design.md#47-identity-propagation-between-networks) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
 | F21 | [§4.4](v1-design.md#44-swarms), [§4.5.13](v1-design.md#4513-caps-on-the-node-the-byte-cap-of-a-mailbox-the-commit-time) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |

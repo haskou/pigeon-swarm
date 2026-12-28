@@ -5,7 +5,7 @@
 //! from a record it has read and checked.
 
 use pigeon_crypto::received_write_key::ReceivedWriteKey;
-use pigeon_crypto::write_grant::ReceivedWriteGrant;
+use pigeon_crypto::write_grant::{GrantNode, ReceivedWriteGrant};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox_id::MailboxId;
 
@@ -18,6 +18,7 @@ pub struct ReceivedGrant {
     pub(super) network: NetworkId,
     pub(super) mailbox_id: MailboxId,
     pub(super) registration_version: u64,
+    pub(super) node: GrantNode,
     pub(super) write_key: ReceivedWriteKey,
 }
 
@@ -30,6 +31,7 @@ const _: fn(ReceivedGrant) -> ReceivedWriteKey =
          network: _,
          mailbox_id: _,
          registration_version: _,
+         node: _,
          write_key,
      }| write_key;
 
@@ -58,6 +60,13 @@ impl ReceivedGrant {
         self.registration_version
     }
 
+    /// The node that holds the mailbox: a `Put` with this grant goes there and
+    /// nowhere else (ADR 0021 section 2.16.1).
+    #[must_use]
+    pub const fn node(&self) -> &GrantNode {
+        &self.node
+    }
+
     /// The write key, to sign `Put` proofs with.
     #[must_use]
     pub const fn write_key(&self) -> &ReceivedWriteKey {
@@ -76,6 +85,7 @@ impl ReceivedGrant {
             self.mailbox_id,
             self.write_key,
             self.registration_version,
+            self.node,
         )
     }
 }

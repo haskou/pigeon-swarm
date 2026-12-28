@@ -16,7 +16,7 @@ use super::{
     contact_deletion::{hold_everything_of, rows_of},
     *,
 };
-use crate::error::StoreCause;
+use crate::{ContactDeviceChangeKind, error::StoreCause};
 
 /// The account of `alice` as a list of `version` that holds its first device and, per entry of
 /// `others`, one more device under the id given, revoked or not.
@@ -37,7 +37,7 @@ fn list_of(alice: &Sender, version: u64, others: &[(u8, &DeviceAuthPublicKey, bo
             devices.revoke(key).unwrap();
         }
     }
-    crate::test_signing::device_list(&signer, version, &devices).unwrap()
+    crate::test_support::signing::device_list(&signer, version, &devices).unwrap()
 }
 
 /// `alice` as a sender that attaches `list` to its messages instead of its first list.
@@ -94,7 +94,7 @@ fn a_first_message_whose_list_is_below_the_floor_of_the_tombstone_is_refused_and
     // Alice attaches the list version 1 of her first device: below the floor 2.
     let first = bob.first_message_from(&alice, 0, b"I am back");
 
-    let refused = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+    let refused = bob.profile.inbox(clock()).read(&bob.device.account, &first);
 
     assert!(
         matches!(&refused, Err(ReceiveError::Records(SdkError::Store(StoreCause(error))))
@@ -119,7 +119,7 @@ fn a_first_message_at_the_floor_of_the_tombstone_is_stored_as_a_new_contact_and_
     let opened = bob
         .profile
         .inbox(clock())
-        .open(&bob.device.account, &first)
+        .read(&bob.device.account, &first)
         .unwrap();
 
     assert_eq!(opened.as_slice(), b"I am back");
@@ -131,6 +131,62 @@ fn a_first_message_at_the_floor_of_the_tombstone_is_stored_as_a_new_contact_and_
         published.len() - 1,
         "one prekey spent"
     );
+}
+
+/// The lines about the devices of `alice` that `bob` lists: each kind with its count.
+fn device_changes(bob: &Receiver, alice: &Sender) -> Vec<(ContactDeviceChangeKind, u32)> {
+    let account = crate::identifiers::AccountId::from_crypto(alice.account_id());
+    bob.profile
+        .contact_device_changes(account)
+        .unwrap()
+        .iter()
+        .map(|change| (change.kind(), change.count()))
+        .collect()
+}
+
+#[test]
+fn a_request_that_returns_brings_its_devices_as_the_baseline_and_a_held_one_counts_them() {
+    let bob = receiver(3);
+    let alice = sender("alice");
+    let first = bob.first_message_from(&alice, 0, b"may I write to you?");
+    bob.profile
+        .inbox(clock())
+        .read(&bob.device.account, &first)
+        .unwrap();
+    let [second, third] = [(); 2].map(|()| pigeon_crypto::mothers::device_auth_public_key());
+
+    // Control: the request is held, so the device that its next first message lists is counted
+    // when the message is handed out.
+    let list = list_of(&alice, FIRST_VERSION + 1, &[(2, &second, false)]);
+    let alice = attaching(alice, list);
+    let next = bob.first_message_from(&alice, 1, b"from two devices");
+    let opened = bob
+        .profile
+        .inbox(clock())
+        .read(&bob.device.account, &next)
+        .unwrap();
+    assert_eq!(opened.as_slice(), b"from two devices");
+    assert_eq!(
+        device_changes(&bob, &alice),
+        [(ContactDeviceChangeKind::Added, 1)]
+    );
+
+    bob.profile
+        .delete_message_request(&alice.account_id())
+        .unwrap();
+    assert_eq!(device_changes(&bob, &alice), []);
+    let others = [(2, &second, false), (3, &third, false)];
+    let list = list_of(&alice, FIRST_VERSION + 2, &others);
+    let alice = attaching(alice, list);
+    let returned = bob.first_message_from(&alice, 2, b"it is me again");
+    bob.profile
+        .inbox(clock())
+        .read(&bob.device.account, &returned)
+        .unwrap();
+
+    let contact = bob.contact_of(&alice).expect("a new request");
+    assert_eq!(contact.device_list_crypto().version(), FIRST_VERSION + 2);
+    assert_eq!(device_changes(&bob, &alice), [], "nothing to compare with");
 }
 
 #[test]
@@ -158,7 +214,7 @@ fn a_first_message_bound_to_a_key_the_tombstone_holds_as_revoked_is_refused_and_
     let (published, tombstone) = (bob.published_ids(), tombstone_bytes(&bob, &alice));
     let first = bob.first_message_from(&alice, 0, b"from the revoked key");
 
-    let refused = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+    let refused = bob.profile.inbox(clock()).read(&bob.device.account, &first);
 
     assert!(
         matches!(refused, Err(ReceiveError::NoActiveHolder)),
@@ -199,7 +255,10 @@ async fn an_account_that_returns_brings_none_of_the_state_the_delete_removed() {
         "contact.profile.v1.",
         "contact.device_notices.v1.",
         "correspondent.v1.",
+        "heard-from.v1.",
         "trust.v1.",
+        "local-name.v1.",
+        "kept-nodes.v1.",
         "grant.v1.",
         "linking.fanout.v1.",
         "history.v1.",

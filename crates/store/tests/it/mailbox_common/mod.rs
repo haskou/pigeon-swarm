@@ -54,12 +54,24 @@ pub fn received_grant(
     mailbox_id: MailboxId,
     version: u64,
 ) -> ReceivedWriteGrant {
+    received_grant_at(network, mailbox_id, version, b"node-a")
+}
+
+/// As [`received_grant`], whose mailbox is held by the node `node`.
+pub fn received_grant_at(
+    network: &NetworkId,
+    mailbox_id: MailboxId,
+    version: u64,
+    node: &[u8],
+) -> ReceivedWriteGrant {
     let id = network.as_bytes();
     let mut record = vec![1, u8::try_from(id.len()).unwrap()];
     record.extend_from_slice(id);
     record.extend_from_slice(mailbox_id.as_bytes());
     record.extend_from_slice(&next_scalar());
     record.extend_from_slice(&version.to_be_bytes());
+    record.push(u8::try_from(node.len()).unwrap());
+    record.extend_from_slice(node);
     WriteGrant::parse(&record).unwrap()
 }
 

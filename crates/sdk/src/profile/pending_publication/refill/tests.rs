@@ -12,10 +12,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-use pigeon_core::registration::{
-    custody::Ledger,
-    resign::{FIRST_SIGNED, SignedFloor},
-};
+use pigeon_core::registration::{FIRST_VERSION, custody::Ledger, resign::SignedFloor};
 use pigeon_crypto::{
     error::CryptoError,
     prekey_batch::generate_one_time_prekeys,
@@ -37,6 +34,7 @@ use super::{
     MAX_ONE_TIME_PREKEYS_PER_PUBLISH, RefillError, Refilled, merge, merge_refusal,
     sequence::next_sequence,
 };
+use crate::profile::prekeys::planted::wipe_what_is_due;
 use crate::{
     directory::{DirectoryClient, PrekeyReceipt},
     error::TransportError,
@@ -57,6 +55,7 @@ use crate::{
 };
 
 mod answers;
+mod ended;
 mod malformed;
 mod networks;
 mod reoffer;
@@ -128,7 +127,7 @@ impl Device {
         let profile = Profile::open_in(
             &directory.path().join("profile.db"),
             PASSWORD,
-            &crate::test_seed::from_provisioning(seed_bytes()).unwrap(),
+            &crate::test_support::seed::from_provisioning(seed_bytes()).unwrap(),
             &PlatformFiles,
             &Environment::for_open().with_wall_clock(ManualClock::at_unix_secs(at).wall_clock()),
         )
@@ -191,10 +190,12 @@ impl Device {
         Self::open(directory, at, first_batch)
     }
 
-    /// The app started again at `at`, and the step after its reads and refills
-    /// run (it stamps the silent nodes and wipes what is due).
+    /// The app started again at `at`, with a round that read every queue to the
+    /// end: the wipe of what is due, then the step after the refills, which
+    /// stamps the silent nodes.
     fn settled_at(self, at: u64) -> Self {
         let device = self.reopened_at(at);
+        wipe_what_is_due(&device.profile);
         device
             .profile
             .settle_prekey_custody(&public(), true)
@@ -211,9 +212,7 @@ impl Device {
     }
 
     fn signed_floor(&self) -> SignedFloor {
-        StoredFloor::read(&self.profile, SignedFloor::NOTHING)
-            .unwrap()
-            .floor
+        StoredFloor::read(&self.profile).unwrap().floor
     }
 
     /// The custody ledger, pruned to the held keys.
@@ -257,10 +256,11 @@ impl Device {
 }
 
 /// Signs a first batch of `count` keys for [`PEER`], keeps its private halves in
-/// `profile` and records the answer that the node did not add the last
-/// `rejected` keys; returns the ids in the order of the batch.
+/// `profile` with the signed counter of that batch, and records the answer that
+/// the node did not add the last `rejected` keys; returns the ids in the order
+/// of the batch.
 fn keep_published_batch(profile: &Profile, count: usize, rejected: usize) -> Vec<u32> {
-    let identity = crate::test_seed::from_provisioning(seed_bytes())
+    let identity = crate::test_support::seed::from_provisioning(seed_bytes())
         .unwrap()
         .identity()
         .unwrap();
@@ -274,11 +274,12 @@ fn keep_published_batch(profile: &Profile, count: usize, rejected: usize) -> Vec
     let first = BatchFor {
         node_peer_id: PEER,
         count,
-        sequence: FIRST_SIGNED.batch_sequence,
+        sequence: FIRST_VERSION,
     };
     let (batch, secrets) = signed_new_batch(profile, &first, 0).unwrap();
     private.add_one_time_prekeys(secrets).unwrap();
     profile.keep_first_keys(&private, PEER, &batch).unwrap();
+    profile.plant_first_counter().unwrap();
     let receipt = PrekeyReceipt {
         stored: u32::try_from(count - rejected).unwrap(),
         rejected: u32::try_from(rejected).unwrap(),
@@ -314,6 +315,13 @@ pub(crate) fn retired_ids(profile: &Profile) -> Vec<u32> {
             .map(|(id, _)| id)
             .collect(),
     )
+}
+
+/// Whether the batch of `profile` that has no answer of the node `peer_id` yet is marked as sent
+/// before; `None` without such a batch.
+pub(crate) fn is_marked_resent(profile: &Profile, peer_id: &[u8]) -> Option<bool> {
+    let ledger = ledger_of(profile);
+    ledger.unconfirmed(peer_id).map(|batch| batch.resent)
 }
 
 fn held_ids(profile: &Profile) -> Vec<u32> {
@@ -465,6 +473,9 @@ impl DirectoryNode for PoolNode {
             | DirectoryRequest::PublishHandle { .. }
             | DirectoryRequest::LookupHandle { .. }
             | DirectoryRequest::SearchHandles { .. }
+            | DirectoryRequest::ProveAccess(_)
+            | DirectoryRequest::OpenNetwork { .. }
+            | DirectoryRequest::UnreadableOpenNetwork(_)
             | DirectoryRequest::Unreadable(_) => Err(TransportError::UnexpectedResponse),
         };
         let suspended = self.suspended;
@@ -480,9 +491,7 @@ impl DirectoryNode for PoolNode {
 /// Runs a refill of `profile` at `node` and hands the node back.
 async fn refill(profile: &Profile, node: PoolNode) -> (Result<Refilled, RefillError>, PoolNode) {
     let mut directory = DirectoryClient::new(node);
-    let outcome = profile
-        .refill_one_time_prekeys(&public(), &mut directory)
-        .await;
+    let outcome = profile.refill_for_tests(&public(), &mut directory).await;
     (outcome.result, directory.into_node())
 }
 
@@ -647,11 +656,7 @@ async fn the_merged_set_the_ledger_and_the_sequence_are_stored_before_the_batch_
     let mut directory = DirectoryClient::new(node);
     let kept = {
         let network = public();
-        let mut refilling = pin!(
-            device
-                .profile
-                .refill_one_time_prekeys(&network, &mut directory)
-        );
+        let mut refilling = pin!(device.profile.refill_for_tests(&network, &mut directory));
         let mut context = Context::from_waker(Waker::noop());
 
         assert!(
@@ -703,12 +708,12 @@ async fn the_first_refill_of_a_created_identity_signs_at_sequence_two() {
 
     let (_, node) = refill(&device.profile, PoolNode::holding(10)).await;
 
-    assert_eq!(node.batches[0].sequence, FIRST_SIGNED.batch_sequence + 1);
+    assert_eq!(node.batches[0].sequence, FIRST_VERSION + 1);
     assert_eq!(device.highest_sent(PEER), Some(2));
     assert_eq!(
         device.signed_floor(),
         SignedFloor {
-            bundle_version: FIRST_SIGNED.bundle_version,
+            bundle_version: FIRST_VERSION,
             batch_sequence: 2
         },
         "the signed counter follows the batch"
@@ -800,6 +805,7 @@ async fn a_sequence_another_handle_recorded_makes_a_re_read_and_a_new_number() {
 async fn a_node_whose_number_is_taken_every_time_signs_and_sends_nothing() {
     let device = Device::published(10);
     let before = device.held();
+    let counter = device.profile.stored_signed_floor_record().unwrap();
     let other = device.restarted();
     let mut taken = 10;
     let _hook = set_between_read_and_record(move || {
@@ -815,7 +821,11 @@ async fn a_node_whose_number_is_taken_every_time_signs_and_sends_nothing() {
     );
     assert_eq!(node.batches.len(), 0, "no request left");
     assert_eq!(device.held(), before, "the set is not touched");
-    assert_eq!(device.profile.stored_signed_floor_record().unwrap(), None);
+    assert_eq!(
+        device.profile.stored_signed_floor_record().unwrap(),
+        counter,
+        "the counter is not raised"
+    );
     assert!(device.kept_unconfirmed().is_none());
 }
 

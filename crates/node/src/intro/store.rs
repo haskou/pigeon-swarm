@@ -123,6 +123,14 @@ impl IntroStore {
         Self::init(Connection::open_in_memory()?)
     }
 
+    /// The empty tables of the store, in memory: what a file is compared with.
+    ///
+    /// # Errors
+    /// [`IntroStoreError`] when `SQLite` cannot make them.
+    pub(crate) fn empty_tables() -> Result<Connection, IntroStoreError> {
+        Ok(Self::open_in_memory()?.connection)
+    }
+
     /// Applies the storage policy of the module documentation, checks that it
     /// took hold and creates the table.
     fn init(connection: Connection) -> Result<Self, IntroStoreError> {

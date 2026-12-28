@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The frozen vectors of the username record (spec 3.6.3 and 3.6.4), read
 //! through the public API. `tests/vectors/handle_entry_oracle.py` computes the
-//! name, key and cap rows and checks the two frozen records (layout, signed
-//! bytes, `AccountId`, and both signatures through OpenSSL) without any Pigeon
-//! code, so the expected values do not come from the code under test.
+//! name, key and cap rows and checks the four frozen records (layout, signed
+//! bytes, `AccountId`, index key and both signatures through OpenSSL) without
+//! any Pigeon code, so the expected values do not come from the code under test.
 //!
 //! Format, one `key = value` per line: `cap.*`; `name.NN.typed` (UTF-8 hex)
 //! with `name.NN.canonical` or `name.NN.refused`; `key.N.*` for vector account
@@ -35,7 +35,7 @@ const VECTORS: &str = crate::vector_files::HANDLE_ENTRY;
 /// Exact on purpose: a row added to the file or dropped from it fails here.
 const NAME_CASES: usize = 29;
 const KEY_ACCOUNTS: usize = 3;
-const RECORDS: usize = 2;
+const RECORDS: usize = 4;
 
 fn rows() -> BTreeMap<String, String> {
     VECTORS
@@ -133,8 +133,15 @@ fn every_frozen_record_verifies_with_the_fields_and_signed_bytes_of_the_oracle()
         let row = |field: &str| rows[&format!("record.{n}.{field}")].clone();
         let bytes = from_hex(&row("bytes"));
         let network_id = NetworkId::new(from_hex(&row("network_id"))).unwrap();
-        let key_bytes: [u8; 32] = from_hex(&row("full_handle_key")).try_into().unwrap();
-        let key = HandleIndexKey::received(IndexKind::FullHandle, key_bytes);
+        let (kind, index) = match row("kind").as_str() {
+            "3" => (HandleKind::Entry, IndexKind::FullHandle),
+            "4" => (HandleKind::Withdrawal, IndexKind::FullHandle),
+            "5" => (HandleKind::Entry, IndexKind::Name),
+            "6" => (HandleKind::Withdrawal, IndexKind::Name),
+            other => panic!("record {n}: kind {other}"),
+        };
+        let key_bytes: [u8; 32] = from_hex(&row("index_key")).try_into().unwrap();
+        let key = HandleIndexKey::received(index, key_bytes);
         let now: u64 = row("published_at").parse().unwrap();
         let context = HandleEntryContext {
             network_id: &network_id,
@@ -143,10 +150,6 @@ fn every_frozen_record_verifies_with_the_fields_and_signed_bytes_of_the_oracle()
         };
         let entry = VerifiedHandleEntry::verify(&bytes, &rules, &context)
             .unwrap_or_else(|error| panic!("record {n}: {error:?}"));
-        let kind = match row("kind").as_str() {
-            "1" => HandleKind::Entry,
-            _ => HandleKind::Withdrawal,
-        };
         assert_eq!(entry.kind(), kind, "record {n}");
         assert_eq!(entry.name().as_str(), row("name"), "record {n}");
         assert_eq!(entry.version().to_string(), row("version"), "record {n}");

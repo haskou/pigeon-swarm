@@ -15,7 +15,7 @@
 # named run.sh, no red.sh outside an underscore directory), DR1 and DR2 (the
 # dry selftest of every _f* directory runs and must exist), each on fixture
 # directories and once on e2e/flows; RD1-RD3 m2_red and the surface checks
-# against a stand-in `docker`; HP1-HP11 the shared helpers (helpers.sh).
+# against a stand-in `docker`; HP1-HP12 the shared helpers (helpers.sh).
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)
@@ -529,14 +529,14 @@ run m2_read_run F00 pw sharevol run-f pub2
 expect "HP9 a read run with no object is a usage problem, exit 2" 2 "$RC"
 
 : >"$DOCKER_LOG"
-run m2_start_nodes F00 net1,net2 "pub1 pub2" -e EXTRA=1
+run m2_start_nodes F00 "pub1 pub2" -e EXTRA=1
 expect "HP10 the restart of two nodes ends well" 0 "$RC"
 CASES=$((CASES + 1)); [ "$(cat "$DOCKER_LOG")" = "docker rm -f -v c-pub1
-node c-pub1 v-pub1 -e PIGEON_PEERS=stand-in-dht -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS=net1,net2 -e EXTRA=1
+node c-pub1 v-pub1 -e PIGEON_PEERS=stand-in-dht -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e EXTRA=1
 docker rm -f -v c-pub2
-node c-pub2 v-pub2 -e PIGEON_PEERS=stand-in-dht -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS=net1,net2 -e EXTRA=1" ] \
+node c-pub2 v-pub2 -e PIGEON_PEERS=stand-in-dht -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e EXTRA=1" ] \
   || wrong "HP10 the restart did '$(tr '\n' '|' <"$DOCKER_LOG")'"
-run m2_start_nodes F00 net1
+run m2_start_nodes F00
 expect "HP10 a restart with no node names is a usage problem, exit 2" 2 "$RC"
 
 group m2_helpers unplanted
@@ -553,6 +553,29 @@ CASES=$((CASES + 1)); out_is "F00: every assertion held and every check passed; 
 run m2_green_line F00 e2e/flows/_up/f00_green /art
 CASES=$((CASES + 1)); if grep -q -F "rename" "$WORK/out"; then wrong "HP11 only the name of the directory counts, not a part of its path that starts with an underscore"; fi
 unset -f docker timeout m2_addr m2_container m2_volume m2_run_node log
+
+# The pure functions of the private nodes (topology.sh), in a shell that sources it: from the root
+# of the tree, as every runner does.
+# shellcheck disable=SC2329 # called by run
+in_topology() ( cd "$FLOWS/../.." && . e2e/flows/_m2_common/topology.sh && "$@" )
+run in_topology m2_pnet_row network-id
+CASES=$((CASES + 1)); out_is 70726976617465 || wrong "HP12 the network id of the fixed key file is '$(cat "$WORK/out")'"
+run in_topology m2_pnet_row no-such-row
+expect "HP12 a row that is not there stops the run" 2 "$RC"
+PRIVATE_LINE='INFO pigeon_node: private network listening network="70" addr=/ip4/10.0.0.7/tcp/4002/p2p/12D3KooWa'
+run in_topology m2_private_addr_of "$(printf 'INFO private network listening addr=/ip4/127.0.0.1/tcp/4002/p2p/12D3KooWa\n%s' "$PRIVATE_LINE")" 4002
+expect "HP12 the one private address that is not a loopback one is read" 0 "$RC"
+CASES=$((CASES + 1)); out_is /ip4/10.0.0.7/tcp/4002/p2p/12D3KooWa || wrong "HP12 the private address is '$(cat "$WORK/out")'"
+run in_topology m2_private_addr_of "$PRIVATE_LINE" 4001
+expect "HP12 an address on another port is not the private one" 1 "$RC"
+run in_topology m2_private_addr_of "" 4002
+expect "HP12 an empty log has no private address" 1 "$RC"
+run in_topology m2_all_different a b c
+expect "HP12 three different PeerIds are different" 0 "$RC"
+run in_topology m2_all_different a b a
+expect "HP12 a PeerId that two nodes have is found" 1 "$RC"
+run in_topology m2_all_different a ""
+expect "HP12 a missing PeerId is not a different one" 1 "$RC"
 
 if [ "$CASES" -lt 60 ]; then
   echo "selftest: only $CASES cases ran" >&2

@@ -104,6 +104,18 @@ fn the_wrapper_shows_the_text_of_the_family_variant_and_nothing_else() {
         StoreError::MessageRequest(MessageRequestError::RequestUnreadable).to_string(),
         "the message request to evict does not read back"
     );
+    assert_eq!(
+        StoreError::MessageRequest(MessageRequestError::NotARequest).to_string(),
+        "the account has no message request"
+    );
+    assert_eq!(
+        StoreError::MessageRequest(MessageRequestError::StrangerSettingMalformed).to_string(),
+        "the setting that refuses strangers is malformed"
+    );
+    assert_eq!(
+        StoreError::MessageRequest(MessageRequestError::PageSizeOutOfRange).to_string(),
+        "the page size of the message requests is out of range"
+    );
 }
 
 #[test]

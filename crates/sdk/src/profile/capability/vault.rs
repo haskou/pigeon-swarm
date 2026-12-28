@@ -15,7 +15,7 @@
 
 use std::num::NonZeroU64;
 
-use pigeon_core::{account::Account, rotation::rounds::DueRound};
+use pigeon_core::account::Account;
 use pigeon_crypto::{
     clock::Clock,
     device::DeviceId,
@@ -45,7 +45,11 @@ use {
     pigeon_proto::mailbox_id::MailboxId,
 };
 
-use crate::{mailbox_vault, profile::ProfileError};
+use crate::{
+    grant_node::require_canonical,
+    mailbox_vault::{self, same_node},
+    profile::ProfileError,
+};
 
 /// The root key handle of a profile, owned: the operations of 2.5.2 and no
 /// accessor.
@@ -162,40 +166,53 @@ impl Vault {
     /// The write grant held for `sender` in `network`, with its key opened.
     ///
     /// # Errors
-    /// As `pigeon_store::received_grants::load`.
+    /// As `pigeon_store::received_grants::load`, and
+    /// [`MailboxError::ReceivedGrantMalformed`](pigeon_store::error::MailboxError)
+    /// for a held grant whose node is not canonical (it is checked before every
+    /// `Put`, never trusted from the record).
     pub(in crate::profile) fn received_grant(
         &self,
         database: &Database,
         sender: &SenderDeviceAddress,
         network: &NetworkId,
     ) -> Result<Option<ReceivedGrant>, StoreError> {
-        self.key.received_grant(database, sender, network)
+        let held = self.key.received_grant(database, sender, network)?;
+        if let Some(grant) = &held {
+            require_canonical(grant.node())?;
+        }
+        Ok(held)
     }
 
     /// Stores a write grant received from `sender`, as its own transaction.
     ///
     /// # Errors
-    /// As `pigeon_store::received_grants::store`.
+    /// As `pigeon_store::received_grants::store`, after the canonical check of the
+    /// node of the grant (`grant_node::require_canonical`).
     pub(in crate::profile) fn store_received_grant(
         &self,
         database: &Database,
         sender: &SenderDeviceAddress,
         grant: &ReceivedWriteGrant,
     ) -> Result<GrantOutcome, StoreError> {
-        self.key.store_received_grant(database, sender, grant)
+        require_canonical(grant.node())?;
+        self.key
+            .store_received_grant(database, sender, grant, &same_node)
     }
 
     /// Stores a write grant received from `sender`, inside `transaction`.
     ///
     /// # Errors
-    /// As `pigeon_store::received_grants::store_in`.
+    /// As `pigeon_store::received_grants::store_in`, after the canonical check of
+    /// the node of the grant (`grant_node::require_canonical`).
     pub(in crate::profile) fn store_received_grant_in(
         &self,
         transaction: &Transaction<'_>,
         sender: &SenderDeviceAddress,
         grant: &ReceivedWriteGrant,
     ) -> Result<GrantOutcome, StoreError> {
-        self.key.store_received_grant_in(transaction, sender, grant)
+        require_canonical(grant.node())?;
+        self.key
+            .store_received_grant_in(transaction, sender, grant, &same_node)
     }
 
     /// The own mailbox of `network`, opened; `None` when there is none.
@@ -223,7 +240,9 @@ impl Vault {
         mailbox_vault::create_mailbox(database, &self.key, network, clock)
     }
 
-    /// Rotates the write key of `mailbox`.
+    /// Rotates the write key of `mailbox`, with the writes of `also`, which is
+    /// given the new version, in the same transaction. Only
+    /// `Profile::rotate_and_arm` calls it.
     ///
     /// # Errors
     /// As `crate::mailbox_vault::rotate_mailbox`.
@@ -232,23 +251,24 @@ impl Vault {
         database: &Database,
         mailbox: &OwnMailbox,
         clock: &dyn Clock,
+        also: impl FnOnce(&Transaction<'_>, u64) -> Result<(), StoreError>,
     ) -> Result<OwnMailbox, StoreError> {
-        mailbox_vault::rotate_mailbox(database, &self.key, mailbox, clock)
+        mailbox_vault::rotate_mailbox(database, &self.key, mailbox, clock, also)
     }
 
-    /// Rotates the write key of `mailbox` for `round` and links the round to
-    /// the new version in the same transaction.
+    /// Takes the resting mailbox of `network` back into use with a new write key, with the writes
+    /// of `also` in the same transaction. Only `Profile::use_network_again` calls it.
     ///
     /// # Errors
-    /// As `crate::mailbox_vault::rotate_mailbox_for_round`.
-    pub(in crate::profile) fn rotate_mailbox_for_round(
+    /// As `pigeon_key_protection::handle::RootKeyHandle::wake_mailbox_with`.
+    pub(in crate::profile) fn wake_mailbox<E: From<StoreError>>(
         &self,
         database: &Database,
-        mailbox: &OwnMailbox,
-        round: &DueRound,
+        network: &NetworkId,
         clock: &dyn Clock,
-    ) -> Result<OwnMailbox, StoreError> {
-        mailbox_vault::rotate_mailbox_for_round(database, &self.key, mailbox, round, clock)
+        also: impl FnOnce(&Transaction<'_>) -> Result<(), E>,
+    ) -> Result<Option<u64>, E> {
+        self.key.wake_mailbox_with(database, network, clock, also)
     }
 
     /// The account of the device `device_id` over the seed the profile keeps,

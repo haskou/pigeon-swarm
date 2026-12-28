@@ -54,7 +54,7 @@ async fn a_sibling_the_account_revokes_gets_no_blob_and_the_active_one_does() {
             0,
             "{case}: no one-time prekey spent"
         );
-        assert_eq!(report.sent(), 1, "{case}");
+        assert_eq!(report.sent, 1, "{case}");
     }
 }
 
@@ -91,7 +91,7 @@ async fn a_sibling_a_full_list_dropped_below_its_floor_gets_no_blob_and_the_acti
             0,
             "{case}: no one-time prekey spent"
         );
-        assert_eq!(report.sent(), 1, "{case}");
+        assert_eq!(report.sent, 1, "{case}");
     }
 }
 
@@ -158,7 +158,7 @@ async fn a_sibling_bundle_below_the_session_floor_gets_no_blob_and_the_other_sib
     let report = home.run().await.unwrap();
 
     assert_eq!(stored_devices(&home), [3]);
-    assert_eq!((report.sent(), report.pending()), (1, 1));
+    assert_eq!((report.sent, report.pending), (1, 1));
 }
 
 #[tokio::test]
@@ -186,7 +186,7 @@ async fn a_sibling_bundle_of_another_account_gets_no_blob_and_the_other_sibling_
         "no session to the other account"
     );
     assert_eq!(home.bundle_fetches_of(2), 1, "the bundle was asked for");
-    assert_eq!((report.sent(), report.pending()), (1, 1));
+    assert_eq!((report.sent, report.pending), (1, 1));
 }
 
 #[tokio::test]
@@ -207,7 +207,12 @@ async fn a_removal_the_own_list_fetch_of_the_step_learns_sends_nothing() {
 async fn seal_to_sibling(removed: bool) -> (Option<SdkError>, usize) {
     let home = Household::new(2);
     let rotating = home.rotating();
-    let mut directory = DirectoryClient::new(home.mesh.connect_directory(NODE).await.unwrap());
+    let mut directory = DirectoryClient::new(
+        home.mesh
+            .connect_directory(crate::port::NetworkEntry::public(), NODE)
+            .await
+            .unwrap(),
+    );
     let list = rotating
         .profile
         .served_own_list(&rotating.account, &mut directory)
@@ -239,6 +244,7 @@ async fn seal_to_sibling(removed: bool) -> (Option<SdkError>, usize) {
             },
             SiblingMessage {
                 grant: &Household::new_grant(),
+                used: &rotating.profile.use_for_tests(b"public"),
                 class: SizeClass::IntroQueue,
             },
             &records,

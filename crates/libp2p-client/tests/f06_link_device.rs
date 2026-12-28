@@ -83,7 +83,7 @@ use pigeon_platform::{
 use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
     ContactCard, DeviceAccount, InboxOutcome, LinkingCode, Messenger, NodeRoles, Profile,
-    PublishRequest,
+    PublishRequest, Receiver,
     directory::{DirectoryClient, FetchKind, OwnAccount},
     linking::{
         LinkingState, NewDeviceLinking, NodeAddresses, ReplyEvent, ReplyOutcome, StepFour, WaitEnd,
@@ -92,7 +92,7 @@ use pigeon_sdk::{
     linking_code::CheckCode,
     messenger::Delivery,
     new_device_draft::{MemoryDrafter, ProfileEnvironment, publish_new_device_keys},
-    port::DirectoryConnector,
+    port::{DirectoryConnector, IntroNode, OwnMailboxNode},
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 use support::displayed_seed::confirm_new_identity;
@@ -101,7 +101,7 @@ use support::networks::network;
 use support::node_process::NodeProcess;
 
 const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
+/// `NETWORK` in hexadecimal.
 const NETWORK_HEX: &str = "7075626c6963";
 const EXISTING_PASSWORD: &str = "f06 existing device password";
 const NEW_DEVICE_PASSWORD: &str = "f06 new device password";
@@ -128,12 +128,17 @@ fn sdk_id(value: u8) -> pigeon_sdk::DeviceId {
     sdk_device(id(value))
 }
 
+/// The own contact card of the profile of `messenger`, which names `roles`.
+async fn card_at(messenger: &Messenger<'_, Libp2pConnector>, roles: &NodeRoles) -> ContactCard {
+    messenger.contact_card(&network(), roles).await.unwrap()
+}
+
 async fn directory_of(
     address: &str,
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
     DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
             .await
             .unwrap(),
     )
@@ -149,12 +154,18 @@ struct Device {
     seed_text: String,
 }
 
+/// The environment of the profiles this test makes in process: the one of the
+/// default entries, at the product cost, without a key store.
+fn product_cost_environment() -> ProfileEnvironment {
+    ProfileEnvironment::for_open().without_key_store()
+}
+
 impl Device {
     /// Opens the profile at `path` the way every start after the first does:
     /// the password alone.
     fn reopened(path: &Path, password: &str, seed_text: &str) -> Self {
         let profile =
-            Profile::open_existing_in(path, password.as_bytes(), &ProfileEnvironment::for_open())
+            Profile::open_existing_in(path, password.as_bytes(), &product_cost_environment())
                 .expect("opens with the password");
         let handle = profile.device_account().expect("the stored seed opens");
         let account_id = handle.account_id().unwrap();
@@ -173,7 +184,9 @@ impl Device {
 async fn first_device(path: &Path, password: &str, node_address: &str) -> Device {
     let (confirmed, seed_text) = confirm_new_identity();
     let seed_text = seed_text.canonical;
-    let mut identity = confirmed.open_profile(path, password.as_bytes()).unwrap();
+    let mut identity = confirmed
+        .open_profile_in(path, password.as_bytes(), &product_cost_environment())
+        .unwrap();
     identity
         .publish(
             &crate::support::connector(),
@@ -637,19 +650,13 @@ impl Flow {
             .publish_inbox(&network(), &new_roles)
             .await
             .unwrap();
-        let contact_card = contact_messenger
-            .contact_card(&contact_roles)
-            .await
-            .unwrap();
-        let account_card = existing_messenger
-            .contact_card(&existing_roles)
-            .await
-            .unwrap();
+        let contact_card = card_at(&contact_messenger, &contact_roles).await;
+        let account_card = card_at(&existing_messenger, &existing_roles).await;
         assert_eq!(account_card.account_bytes(), existing.account_id.as_bytes());
         // The new device registered its mailbox at its own node, which is not the
         // first node of the account's card above: a card of one node, the new
         // device's, is where a `Put` for it goes.
-        let new_card = new_messenger.contact_card(&new_roles).await.unwrap();
+        let new_card = card_at(&new_messenger, &new_roles).await;
         assert_eq!(new_card.account_bytes(), existing.account_id.as_bytes());
 
         // 1. The first message, by the intro queue, to both devices.
@@ -663,7 +670,7 @@ impl Flow {
             &[(sdk_id(1), Delivery::Intro), (sdk_id(2), Delivery::Intro)],
             "no grant exists yet: both devices get the first message through their intro queues"
         );
-        assert_eq!(text_of(&mut new_inbox).await, TO_ACCOUNT);
+        assert_reads(&new_device.profile, &mut new_inbox, TO_ACCOUNT).await;
         assert!(
             new_device
                 .profile
@@ -672,7 +679,7 @@ impl Flow {
                 .is_some(),
             "the sender is stored as a contact of the new device"
         );
-        assert_eq!(text_of(&mut existing_inbox).await, TO_ACCOUNT);
+        assert_reads(&existing.profile, &mut existing_inbox, TO_ACCOUNT).await;
         // On a 0x01 record: kept after one fetch of the contact's list.
         assert_eq!(grant_count(new_device), carried + 1, "the grant is kept");
 
@@ -682,7 +689,7 @@ impl Flow {
             .await
             .unwrap();
         assert_eq!(
-            accepted.devices(),
+            accepted.reply().unwrap().devices(),
             &[(sdk_id(1), Delivery::Put)],
             "the device holds the grant the contact's first message carried, so it writes by Put"
         );
@@ -704,8 +711,8 @@ impl Flow {
             &[(sdk_id(1), Delivery::Intro), (sdk_id(2), Delivery::Put)],
             "the device that granted its mailbox is written to by Put, the other by its intro queue"
         );
-        assert_eq!(text_of(&mut new_inbox).await, TO_ACCOUNT_AGAIN);
-        assert_eq!(text_of(&mut existing_inbox).await, TO_ACCOUNT_AGAIN);
+        assert_reads(&new_device.profile, &mut new_inbox, TO_ACCOUNT_AGAIN).await;
+        assert_reads(&existing.profile, &mut existing_inbox, TO_ACCOUNT_AGAIN).await;
         // The grant of the second message replaces the first: one per sender and network.
         assert_eq!(
             grant_count(new_device),
@@ -719,7 +726,7 @@ impl Flow {
             .await
             .unwrap();
         assert_eq!(answer.devices(), &[(sdk_id(1), Delivery::Put)]);
-        assert_eq!(text_of(&mut contact_inbox).await, TO_CONTACT);
+        assert_reads(&contact.profile, &mut contact_inbox, TO_CONTACT).await;
     }
 
     /// Step 7, the restart: the caller has dropped every handle on the new
@@ -806,7 +813,11 @@ async fn a_second_device_is_linked_by_qr_and_exchanges_first_messages_with_a_con
     let flow = Flow::start().await;
     let (mut linking, code_text) = flow.invite().await;
     let existing_mailbox = flow.scan_and_provision(&mut linking, &code_text).await;
-    let drafter = MemoryDrafter::new(NEW_DEVICE_PASSWORD, ProfileEnvironment::system()).unwrap();
+    let drafter = MemoryDrafter::new(
+        NEW_DEVICE_PASSWORD,
+        ProfileEnvironment::system().without_key_store(),
+    )
+    .unwrap();
     flow.reply(&mut linking, &drafter).await;
     flow.existing_lists_the_new_device(&existing_mailbox).await;
     let new_device_path = flow.activate_and_publish(&mut linking, &drafter).await;
@@ -836,8 +847,17 @@ async fn a_second_device_is_linked_by_qr_and_exchanges_first_messages_with_a_con
     flow.restarted_cli_receives(&new_device_path).await;
 }
 
-/// The next message `inbox` yields, its sender confirmed or not, skipping
-/// control messages.
+/// Waits until `inbox`, the receiver of `profile`, yields a text message and compares it with
+/// `text`.
+async fn assert_reads<N: OwnMailboxNode, I: IntroNode>(
+    profile: &Profile,
+    inbox: &mut Receiver<'_, N, I>,
+    text: &[u8],
+) {
+    assert_eq!(text_of(profile, inbox).await, text);
+}
+
+/// How many grants `device` holds.
 fn grant_count(device: &Device) -> usize {
     device.profile.received_grants_for_test().unwrap().len()
 }

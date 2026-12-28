@@ -5,7 +5,8 @@
 //! An integration test is built against the product variant of `pigeon-sdk`
 //! (no `cfg(test)` in the library), so `Profile::open_or_create_in` with
 //! `ProfileEnvironment::with_unlock_budget` runs here with the real memory reading and the real suspend-counting clock,
-//! exactly as a client does. The unit tests of the crate cannot reach that
+//! exactly as a client does, but for the key store: the environment has none, so the
+//! profile leaves no item in the one of the person who runs the test. The unit tests of the crate cannot reach that
 //! wiring: their `Environment::for_open` reads unknown memory on purpose, so a
 //! product probe that always answered "unknown" survived the whole suite.
 //!
@@ -376,17 +377,20 @@ fn marker_of(stdout: &str) -> Result<Marker, String> {
     }
 }
 
+/// The environment of the default entries with `budget`, without a key store: the
+/// raise reads the memory and the clock, never the store.
+fn raising_environment(budget: UnlockBudget) -> ProfileEnvironment {
+    ProfileEnvironment::for_open()
+        .without_key_store()
+        .with_unlock_budget(budget)
+}
+
 /// One open of the profile in this process, as the product does it.
 fn open_in_this_process(database_path: &Path, budget: UnlockBudget) -> ChildOpen {
     kdf_timing::reset();
     drop(
-        Profile::open_or_create_in(
-            database_path,
-            PASSWORD,
-            SEED,
-            &ProfileEnvironment::for_open().with_unlock_budget(budget),
-        )
-        .unwrap(),
+        Profile::open_or_create_in(database_path, PASSWORD, SEED, &raising_environment(budget))
+            .unwrap(),
     );
     ChildOpen {
         elapsed: kdf_timing::take_unlock_elapsed(),
@@ -470,13 +474,8 @@ fn opening_a_profile_on_the_product_path_raises_the_stored_argon2id_memory_cost(
     assert_the_machine_allows_a_raise();
 
     drop(
-        Profile::open_or_create_in(
-            &database_path,
-            PASSWORD,
-            SEED,
-            &ProfileEnvironment::for_open().with_unlock_budget(budget),
-        )
-        .unwrap(),
+        Profile::open_or_create_in(&database_path, PASSWORD, SEED, &raising_environment(budget))
+            .unwrap(),
     );
     assert_eq!(
         stored_memory_kib(&database_path),

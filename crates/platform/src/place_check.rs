@@ -6,9 +6,11 @@
 //! section 5.1 rule 4). Each caller maps a refusal to its own error, so this
 //! module names neither of them. The parent-chain judge is a pure function
 //! over plain values, so a test reaches each half of the rule without a second
-//! user on the machine.
+//! user on the machine. Unix: the data directory is checked on Linux and
+//! macOS; on macOS, where an extended ACL allow entry grants access whatever
+//! the mode says, the walk also judges the ACL of each ancestor by a path that
+//! is never followed (module `owner_only`).
 
-#[cfg(target_os = "linux")]
 use std::{
     fs,
     os::unix::fs::MetadataExt as _,
@@ -22,28 +24,22 @@ pub(crate) const GROUP_AND_OTHER_BITS: u32 = 0o077;
 
 /// The bits of `st_mode` that are permission, set-id and sticky bits (not the
 /// file type): what an error message prints.
-#[cfg(target_os = "linux")]
 pub(crate) const PERMISSION_BITS: u32 = 0o7777;
 /// The user id of root, a trusted owner of ancestors and of entries of the
 /// data directory.
-#[cfg(target_os = "linux")]
 pub(crate) const ROOT_USER: u32 = 0;
 /// The permission bits that let the group or others change an ancestor.
-#[cfg(target_os = "linux")]
 const ANCESTOR_WRITE_BITS: u32 = 0o022;
 /// The sticky bit: in such a directory (`/tmp`) a user can only rename or
 /// remove what they own, so a place below it cannot be swapped.
-#[cfg(target_os = "linux")]
 const STICKY_BIT: u32 = 0o1000;
 
 /// The user the process runs as (`geteuid`).
-#[cfg(target_os = "linux")]
 pub(crate) fn effective_user() -> u32 {
     rustix::process::geteuid().as_raw()
 }
 
 /// Why a path could not be resolved to its canonical parent and final name.
-#[cfg(target_os = "linux")]
 pub(crate) enum ResolveRefusal {
     /// The path ends in `..` or is a root.
     NoName,
@@ -55,7 +51,6 @@ pub(crate) enum ResolveRefusal {
 /// parent (`data`) is the working directory. The one resolution of a path that
 /// the data directory and the key files share: a link of the parent is
 /// followed once, the final name is kept as written.
-#[cfg(target_os = "linux")]
 pub(crate) fn resolve_with_canonical_parent(path: &Path) -> Result<PathBuf, ResolveRefusal> {
     let leaf_name = path.file_name().ok_or(ResolveRefusal::NoName)?;
     let parent = path
@@ -67,7 +62,6 @@ pub(crate) fn resolve_with_canonical_parent(path: &Path) -> Result<PathBuf, Reso
 }
 
 /// Why [`check_ancestors`] refused.
-#[cfg(target_os = "linux")]
 pub(crate) enum AncestorRefusal {
     /// An ancestor could not be inspected.
     Unreadable(std::io::Error),
@@ -77,14 +71,21 @@ pub(crate) enum AncestorRefusal {
         owner: u32,
         mode: u32,
     },
+    /// On macOS: an ancestor has an extended ACL that grants access or cannot
+    /// be read.
+    #[cfg(target_os = "macos")]
+    ExtendedAcl {
+        ancestor: PathBuf,
+        reason: crate::AclRefusal,
+    },
 }
 
 /// Walks `/` down to the parent of `resolved` with `lstat` and refuses the
-/// first ancestor that [`judge_ancestor`] refuses. A safe ancestor can only be
+/// first ancestor that [`judge_ancestor`] refuses, or on macOS whose extended
+/// ACL grants access or cannot be read. A safe ancestor can only be
 /// changed by root or `user`, so each answer stands against another local
 /// user. The one implementation of the parent-chain rule: the data directory
 /// and the operator key file both call it.
-#[cfg(target_os = "linux")]
 pub(crate) fn check_ancestors(resolved: &Path, user: u32) -> Result<(), AncestorRefusal> {
     let Some(parent) = resolved.parent() else {
         return Ok(());
@@ -100,20 +101,26 @@ pub(crate) fn check_ancestors(resolved: &Path, user: u32) -> Result<(), Ancestor
                 mode: metadata.mode() & PERMISSION_BITS,
             });
         }
+        #[cfg(target_os = "macos")]
+        crate::owner_only::judge_path_no_follow(ancestor).map_err(|reason| {
+            AncestorRefusal::ExtendedAcl {
+                ancestor: ancestor.to_owned(),
+                reason,
+            }
+        })?;
     }
     Ok(())
 }
 
 /// Whether an ancestor is safe: owned by root or `user`, and not writable by
 /// group or others unless sticky.
-#[cfg(target_os = "linux")]
 fn judge_ancestor(owner: u32, mode: u32, user: u32) -> bool {
     let trusted_owner = owner == ROOT_USER || owner == user;
     let closed_to_writers = mode & ANCESTOR_WRITE_BITS == 0 || mode & STICKY_BIT != 0;
     trusted_owner && closed_to_writers
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::judge_ancestor;
 

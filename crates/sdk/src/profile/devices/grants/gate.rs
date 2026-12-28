@@ -28,6 +28,7 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{correspondents, error::StoreError, own_mailboxes};
 
 use crate::{
+    contacts::StoredContact,
     error::SdkError,
     profile::{Profile, directory::address::sender_address},
 };
@@ -220,7 +221,8 @@ impl Profile {
 
     /// Row W10 at the seal: `Ok(Ok(()))` when a grant for `network` may go to
     /// `peer`, whose verified `IdentityDoc` the profile holds as `peer_doc`,
-    /// else why none may. Reads no key. Errors: [`SdkError::Store`].
+    /// else why none may. Signs nothing and builds no grant; the own mailbox record is opened
+    /// only to read its registration version. Errors: [`SdkError::Store`].
     pub(in crate::profile) fn seal_refusal(
         &self,
         peer: &AccountId,
@@ -229,6 +231,7 @@ impl Profile {
     ) -> Result<Result<(), GrantRefusal>, SdkError> {
         let accepted_correspondent = self.is_accepted_correspondent(peer)?;
         let own_mailboxes = self.own_mailbox_networks()?;
+        let mailbox_nodes = self.mailbox_node_networks(network)?;
         Ok(send_refusal(&SendFacts::Seal {
             accepted_correspondent,
             networks: NetworkFacts {
@@ -236,6 +239,7 @@ impl Profile {
                 listed: peer_doc.network_ids(),
                 own_mailboxes: &own_mailboxes,
             },
+            mailbox_nodes: &mailbox_nodes,
         }))
     }
 
@@ -255,10 +259,12 @@ impl Profile {
             .map(|read| read.contact.identity_doc_crypto().network_ids());
         let accepted_correspondent = self.is_accepted_correspondent(peer)?;
         let own_mailboxes = self.own_mailbox_networks()?;
+        let mailbox_nodes = self.mailbox_node_networks(network)?;
         Ok(send_refusal(&SendFacts::BeforeRequest {
             accepted_correspondent,
             network,
             own_mailboxes: &own_mailboxes,
+            mailbox_nodes: &mailbox_nodes,
             listed,
         }))
     }
@@ -308,6 +314,21 @@ impl Profile {
     pub(in crate::profile) fn keep_grant(&self, held: HeldGrant) {
         let HeldGrant { grant, sender } = held;
         self.store_grant(&sender, &grant);
+    }
+
+    /// Row G1 for `held`, whose record became `0x02` while it waited: judged by the
+    /// `contact` that is held now, as a grant that arrives now.
+    pub(in crate::profile) fn keep_held_on_send_ready(
+        &self,
+        contact: &StoredContact,
+        held: HeldGrant,
+    ) {
+        let HeldGrant { grant, sender } = held;
+        let holder = contact
+            .device_list_crypto()
+            .active_device(sender.device_id());
+        let source = GrantSource::of(holder.as_ref(), &sender, contact);
+        self.keep_received_grant(&source, &grant);
     }
 
     /// Stores `grant` under the address of `sender` once the gate let it

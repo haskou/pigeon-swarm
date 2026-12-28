@@ -54,6 +54,9 @@ impl DirectoryNode for StoringNode {
             | DirectoryRequest::PublishHandle { .. }
             | DirectoryRequest::LookupHandle { .. }
             | DirectoryRequest::SearchHandles { .. }
+            | DirectoryRequest::ProveAccess(_)
+            | DirectoryRequest::OpenNetwork { .. }
+            | DirectoryRequest::UnreadableOpenNetwork(_)
             | DirectoryRequest::Unreadable(_) => Err(TransportError::UnexpectedResponse),
         };
         std::future::ready(result)
@@ -68,7 +71,7 @@ async fn refill(profile: &Profile, pool: u32) -> Vec<OneTimePrekey> {
         batches: Vec::new(),
     });
     profile
-        .refill_one_time_prekeys(&crate::test_network::network(b"public"), &mut directory)
+        .refill_for_tests(&crate::test_network::network(b"public"), &mut directory)
         .await
         .result
         .unwrap();
@@ -96,6 +99,19 @@ fn first_message_naming(
     from.seal(&mut conversation, text)
 }
 
+/// Without the record a refill can draw an id that is held, and the merge refuses the batch.
+#[test]
+fn every_id_a_fresh_receiver_holds_is_recorded_as_used() {
+    let bob = receiver(10);
+
+    let used = bob.profile.used_prekey_ids().unwrap();
+
+    let held = bob.held_ids();
+    assert_eq!(held.len(), 10);
+    assert!(held.iter().all(|id| used.contains(*id)));
+    assert_eq!(used.len(), held.len());
+}
+
 #[tokio::test]
 async fn a_first_message_from_a_refilled_key_opens_and_spends_that_key() {
     let bob = receiver(10);
@@ -107,7 +123,7 @@ async fn a_first_message_from_a_refilled_key_opens_and_spends_that_key() {
     let plaintext = bob
         .profile
         .inbox(clock())
-        .open(&bob.device.account, &first)
+        .read(&bob.device.account, &first)
         .unwrap();
 
     assert_eq!(plaintext.as_slice(), b"to a refilled key");
@@ -124,13 +140,13 @@ async fn an_inbox_built_before_the_refill_of_another_handle_opens_a_message_to_a
     let (alice, carol) = (sender("alice"), sender("carol"));
     let mut inbox = bob.profile.inbox(clock());
     let warm = bob.first_message_from(&alice, 0, b"builds the inbox");
-    inbox.open(&bob.device.account, &warm).unwrap();
+    inbox.read(&bob.device.account, &warm).unwrap();
     // Another handle of the profile tops up the pool after the inbox was built.
     let other = bob.restarted();
     let refilled = refill(&other, 9).await;
     let from_carol = first_message_naming(&bob, &carol, &refilled[0], b"to a key it never saw");
 
-    let plaintext = inbox.open(&bob.device.account, &from_carol).unwrap();
+    let plaintext = inbox.read(&bob.device.account, &from_carol).unwrap();
 
     assert_eq!(plaintext.as_slice(), b"to a key it never saw");
     let held = bob.held_ids();
@@ -145,19 +161,19 @@ async fn a_key_another_handle_spent_is_refused_by_the_inbox_that_saw_it_held() {
     let published = bob.published_ids();
     let mut inbox = bob.profile.inbox(clock());
     let warm = bob.first_message_from(&alice, 0, b"builds the inbox");
-    inbox.open(&bob.device.account, &warm).unwrap();
+    inbox.read(&bob.device.account, &warm).unwrap();
     // Another handle spends the key that the inbox still holds.
     let other = bob.restarted();
     let dave = sender("dave");
     let spend = bob.first_message_from(&dave, 1, b"spends the second key");
     other
         .inbox(clock())
-        .open(&bob.device.account, &spend)
+        .read(&bob.device.account, &spend)
         .unwrap();
     let held_before = sorted(bob.held_ids());
     let from_carol = bob.first_message_from(&carol, 1, b"names a spent key");
 
-    let refused = inbox.open(&bob.device.account, &from_carol);
+    let refused = inbox.read(&bob.device.account, &from_carol);
 
     assert!(refused.is_err(), "a spent key opens nothing");
     assert_eq!(

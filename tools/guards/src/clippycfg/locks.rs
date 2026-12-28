@@ -44,9 +44,9 @@ pub const REVIEWED_TOOLING_LOCKS: &[ReviewedLock] = &[
     },
     ReviewedLock {
         path: "tools/guards/Cargo.lock",
-        sha256: "915c93140e5f4533beebfab19311fe351b8966e042b0316c44e968ca8cfc52ba",
+        sha256: "1bcd7114b4665753f47a112613db5d1fb7ec970b77579469e2cf896c5bbc695d",
         macro_crates: &["serde_derive", "thiserror-impl"],
-        reason: "24 packages; procedural-macro crates serde_derive 1.0.229 and thiserror-impl 2.0.21 (identifiers built from a fixed prefix and an index or field name, no build script, no cfg written, no environment read besides CARGO_PKG_VERSION_PATCH for a private-name suffix); no joiner (paste, pastey) and no discriminator (rustversion)",
+        reason: "24 packages; procedural-macro crates serde_derive 1.0.230 and thiserror-impl 2.0.21 (identifiers built from a fixed prefix and an index or field name, no build script, no cfg written, no environment read besides CARGO_PKG_VERSION_PATCH for a private-name suffix); no joiner (paste, pastey) and no discriminator (rustversion)",
     },
 ];
 

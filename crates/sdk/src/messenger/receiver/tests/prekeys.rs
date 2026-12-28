@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The prekey step of the receiver (`prekeys.rs`): once per receiver, after a
-//! round that read both sources and handled no blob, never in a linking-only
-//! round, and never a reason for a poll to fail. A real profile; the class N
-//! connection is a double that counts the refills it is asked for. What a refill
-//! sends and what the custody step stamps and wipes is tested with the profile
-//! (`profile/pending_publication`).
+//! The prekey step of the receiver (`prekeys.rs`): in the first round that
+//! handed out no blob and then once a day, never in a linking-only round, and
+//! never a reason for a poll to fail. A real profile; the class N connection is a
+//! double that counts the refills it is asked for. What a refill sends and what
+//! the custody step stamps is tested with the profile
+//! (`profile/pending_publication`), and the wipes in `prekey_wipe`.
 
 use std::{
     future::{Future, ready},
@@ -17,30 +17,34 @@ use std::{
 };
 
 use pigeon_core::{account::Account, payload::BlobSource};
-use pigeon_proto::identity_records::NetworkId;
 
-use super::doubles::{Fixture, Node, ScriptedOpens, no_refill};
+use super::doubles::{Fixture, Node, ScriptedOpens};
 use crate::{
     error::SdkError,
     own_recheck::OwnListLearner,
     profile::{
-        Profile, ReceiverDirectory,
+        PrekeyStep, Profile, ReceiverDirectory, UseOfNetwork,
         devices::grants::receive::PrekeyUpkeep,
-        pending_publication::{
-            Attempt, RefillError, ledgered_ids, plant_published_node, retired_ids,
-        },
+        pending_publication::{ledgered_ids, plant_published_node, retired_ids},
+        prekeys::planted::retired_pair,
     },
 };
 
-/// A class N connection that counts its refills and fails each with `fault`
-/// builds, or does them when it is `None`.
-struct CountingRefills {
+/// A class N connection that counts its refills, each of which ends as `end` says.
+pub(super) struct CountingRefills {
     asked: Arc<AtomicUsize>,
-    fault: Option<fn() -> RefillError>,
-    /// What the attempt it returns says about a batch reaching the node.
-    reached: bool,
+    end: StepEnd,
     /// The steps it was asked for, in order, when a test reads the order.
     steps: Option<Steps>,
+}
+
+/// How a step of the double ends.
+#[derive(Clone, Copy, Default)]
+struct StepEnd {
+    /// A batch was handed to the connection of the node.
+    reached: bool,
+    /// A request had no answer.
+    unanswered: bool,
 }
 
 /// The steps one class N connection was asked for, in order: `static` or
@@ -48,7 +52,11 @@ struct CountingRefills {
 /// node of the profile when it was asked (the stamp moves its keys to the
 /// retired list).
 #[derive(Clone, Default)]
-struct Steps(Arc<Mutex<Vec<String>>>);
+pub(super) struct Steps {
+    taken: Arc<Mutex<Vec<String>>>,
+    /// Whether the profile held a retired pair when each static step was asked.
+    pairs_held: Arc<Mutex<Vec<bool>>>,
+}
 
 impl Steps {
     fn record(&self, step: &str, profile: &Profile) {
@@ -57,32 +65,31 @@ impl Steps {
         } else {
             "after"
         };
-        self.0
+        self.taken
             .lock()
             .unwrap()
             .push(format!("{step} {when} the stamp"));
+        if step == "static" {
+            let held = retired_pair(profile).is_some();
+            self.pairs_held.lock().unwrap().push(held);
+        }
     }
 
-    fn taken(&self) -> Vec<String> {
-        self.0.lock().unwrap().clone()
+    pub(super) fn taken(&self) -> Vec<String> {
+        self.taken.lock().unwrap().clone()
+    }
+
+    pub(super) fn pairs_held(&self) -> Vec<bool> {
+        self.pairs_held.lock().unwrap().clone()
     }
 }
 
 impl CountingRefills {
-    fn answering(fault: Option<fn() -> RefillError>) -> (Box<Self>, Arc<AtomicUsize>) {
-        Self::reaching(fault, false)
-    }
-
-    /// As [`Self::answering`], and every attempt says `reached`.
-    fn reaching(
-        fault: Option<fn() -> RefillError>,
-        reached: bool,
-    ) -> (Box<Self>, Arc<AtomicUsize>) {
+    fn ending(end: StepEnd) -> (Box<Self>, Arc<AtomicUsize>) {
         let asked = Arc::new(AtomicUsize::new(0));
         let directory = Box::new(Self {
             asked: Arc::clone(&asked),
-            fault,
-            reached,
+            end,
             steps: None,
         });
         (directory, asked)
@@ -90,9 +97,12 @@ impl CountingRefills {
 
     /// A connection that records the order of its steps and says its refill
     /// reached the node (so the custody step stamps).
-    fn recording() -> (Box<Self>, Steps) {
+    pub(super) fn recording() -> (Box<Self>, Steps) {
         let steps = Steps::default();
-        let (mut directory, _) = Self::reaching(None, true);
+        let (mut directory, _) = Self::ending(StepEnd {
+            reached: true,
+            ..StepEnd::default()
+        });
         directory.steps = Some(steps.clone());
         (directory, steps)
     }
@@ -118,8 +128,9 @@ impl PrekeyUpkeep for CountingRefills {
     fn keep_prekeys<'call>(
         &'call mut self,
         profile: &'call Profile,
-        _network: &'call NetworkId,
-    ) -> Pin<Box<dyn Future<Output = Attempt> + 'call>> {
+        _used: &'call UseOfNetwork,
+        step: &'call mut PrekeyStep,
+    ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
         if let Some(steps) = &self.steps {
             steps.record("static", profile);
         }
@@ -127,24 +138,16 @@ impl PrekeyUpkeep for CountingRefills {
         if let Some(steps) = &self.steps {
             steps.record("refill", profile);
         }
-        let mut attempt = no_refill();
-        attempt.reached = self.reached;
-        if let Some(fault) = self.fault {
-            attempt.result = Err(fault());
-        }
-        Box::pin(ready(attempt))
+        *step = PrekeyStep::ended_for_a_test(self.end.reached, self.end.unanswered);
+        Box::pin(ready(()))
     }
-}
-
-fn node_fault() -> RefillError {
-    RefillError::SequenceContended
 }
 
 #[tokio::test]
 async fn the_step_runs_once_after_the_first_round_that_read_both_sources() {
     let fixture = Fixture::new();
     let node = Node::default();
-    let (directory, asked) = CountingRefills::answering(None);
+    let (directory, asked) = CountingRefills::ending(StepEnd::default());
     let mut receiver = fixture.receiver(&node).with_directory(directory);
     assert_eq!(asked.load(Ordering::SeqCst), 0, "nothing at open");
 
@@ -152,7 +155,43 @@ async fn the_step_runs_once_after_the_first_round_that_read_both_sources() {
     assert_eq!(asked.load(Ordering::SeqCst), 1);
     assert!(receiver.poll().await.unwrap().is_none());
 
-    assert_eq!(asked.load(Ordering::SeqCst), 1, "once per receiver");
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "not in the next round");
+}
+
+#[tokio::test]
+async fn the_step_runs_once_in_each_period_of_24_hours_however_many_rounds_there_are() {
+    const DAY: Duration = Duration::from_hours(24);
+    const SECOND: Duration = Duration::from_secs(1);
+    let fixture = Fixture::new();
+    let clock = &fixture.scene.clock;
+    let node = Node::default();
+    let (directory, asked) = CountingRefills::ending(StepEnd::default());
+    let mut receiver = fixture.receiver(&node).with_directory(directory);
+    let almost = DAY.checked_sub(SECOND).unwrap();
+
+    // How far the clock goes on before the rounds, and how many steps ran after them.
+    for (forward, steps) in [
+        (Duration::ZERO, 1),
+        (almost, 1),
+        (SECOND, 2),
+        (almost, 2),
+        (SECOND, 3),
+        (DAY + SECOND, 4),
+        (almost, 4),
+        (DAY * 5, 5),
+    ] {
+        clock.advance(forward);
+        for _ in 0..3 {
+            assert!(receiver.poll().await.unwrap().is_none());
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), steps, "after {forward:?}");
+    }
+
+    clock.set_back(DAY * 2);
+    for _ in 0..3 {
+        assert!(receiver.poll().await.unwrap().is_none());
+    }
+    assert_eq!(asked.load(Ordering::SeqCst), 6, "a clock set back runs one");
 }
 
 #[tokio::test]
@@ -161,7 +200,7 @@ async fn a_round_that_hands_out_a_blob_waits_for_the_round_that_does_not() {
         let fixture = Fixture::new();
         let node = Node::default();
         node.put(source, b"a message".to_vec());
-        let (directory, asked) = CountingRefills::answering(None);
+        let (directory, asked) = CountingRefills::ending(StepEnd::default());
         let mut receiver = fixture
             .receiver_opening(&node, Box::new(ScriptedOpens::default()))
             .with_directory(directory);
@@ -180,7 +219,7 @@ async fn a_round_that_hands_out_a_blob_waits_for_the_round_that_does_not() {
 async fn a_linking_only_round_never_runs_the_step() {
     let fixture = Fixture::new();
     let node = Node::default();
-    let (directory, asked) = CountingRefills::answering(None);
+    let (directory, asked) = CountingRefills::ending(StepEnd::default());
     let mut receiver = fixture.receiver(&node).with_directory(directory);
 
     assert!(receiver.poll_linking().await.unwrap().is_none());
@@ -191,16 +230,28 @@ async fn a_linking_only_round_never_runs_the_step() {
 }
 
 #[tokio::test]
-async fn a_refill_that_fails_does_not_fail_the_poll_and_is_not_repeated() {
+async fn a_step_that_no_node_answered_does_not_fail_the_poll_and_is_made_again_after_an_hour() {
+    const ALMOST_AN_HOUR: Duration = Duration::from_secs(3599);
     let fixture = Fixture::new();
     let node = Node::default();
-    let (directory, asked) = CountingRefills::answering(Some(node_fault));
+    let (directory, asked) = CountingRefills::ending(StepEnd {
+        unanswered: true,
+        ..StepEnd::default()
+    });
     let mut receiver = fixture.receiver(&node).with_directory(directory);
 
-    assert!(receiver.poll().await.unwrap().is_none());
-    assert!(receiver.poll().await.unwrap().is_none());
-
-    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    for (forward, steps) in [
+        (Duration::ZERO, 1),
+        (ALMOST_AN_HOUR, 1),
+        (Duration::from_secs(1), 2),
+        (ALMOST_AN_HOUR, 2),
+    ] {
+        fixture.scene.clock.advance(forward);
+        for _ in 0..2 {
+            assert!(receiver.poll().await.unwrap().is_none());
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), steps, "after {forward:?}");
+    }
 }
 
 #[tokio::test]
@@ -212,9 +263,11 @@ async fn a_receiver_with_no_directory_connection_runs_the_step_without_a_refill(
     assert!(receiver.poll().await.unwrap().is_none());
 }
 
-/// What a double connection does when asked for a refill: the fault it fails
-/// with, if any, and whether it says a batch reached the node.
-type Refill = (Option<fn() -> RefillError>, bool);
+/// A step whose batch reached the node.
+const REACHED: StepEnd = StepEnd {
+    reached: true,
+    unanswered: false,
+};
 
 /// The keys the planted node took.
 const PLANTED: usize = 20;
@@ -230,13 +283,13 @@ fn silent_node_fixture() -> (Fixture, Vec<u32>) {
 }
 
 /// The ids still in the ledger and the ids on the retired list after one poll
-/// of a receiver of the public network whose refill is `refill`.
-async fn custody_after_one_poll(refill: Option<Refill>) -> (Vec<u32>, Vec<u32>) {
+/// of a receiver of the public network whose prekey step ends as `end`.
+async fn custody_after_one_poll(end: Option<StepEnd>) -> (Vec<u32>, Vec<u32>) {
     let (fixture, _) = silent_node_fixture();
     let node = Node::default();
     let mut receiver = fixture.receiver(&node);
-    if let Some((fault, reached)) = refill {
-        receiver = receiver.with_directory(CountingRefills::reaching(fault, reached).0);
+    if let Some(end) = end {
+        receiver = receiver.with_directory(CountingRefills::ending(end).0);
     }
     assert!(receiver.poll().await.unwrap().is_none());
     (
@@ -246,8 +299,8 @@ async fn custody_after_one_poll(refill: Option<Refill>) -> (Vec<u32>, Vec<u32>) 
 }
 
 /// What the custody step did to the planted silent node: stamped it, or not.
-async fn assert_stamped(refill: Option<Refill>, stamped: bool, why: &str) {
-    let (ledgered, retired) = custody_after_one_poll(refill).await;
+async fn assert_stamped(end: Option<StepEnd>, stamped: bool, why: &str) {
+    let (ledgered, retired) = custody_after_one_poll(end).await;
     if stamped {
         assert_eq!(ledgered, Vec::<u32>::new(), "{why}: nothing stays listed");
         assert_eq!(retired.len(), PLANTED, "{why}: every key is retired");
@@ -259,32 +312,38 @@ async fn assert_stamped(refill: Option<Refill>, stamped: bool, why: &str) {
 
 #[tokio::test]
 async fn the_step_stamps_the_silent_node_of_its_mailbox_network_when_a_batch_reached_a_node() {
-    assert_stamped(Some((None, true)), true, "a batch reached the node").await;
+    assert_stamped(Some(REACHED), true, "a batch reached the node").await;
 }
 
 #[tokio::test]
 async fn the_step_stamps_nothing_when_no_batch_left() {
-    assert_stamped(Some((None, false)), false, "no batch left").await;
+    assert_stamped(Some(StepEnd::default()), false, "no batch left").await;
     assert_stamped(None, false, "no directory connection: nothing was sent").await;
 }
 
 #[tokio::test]
 async fn a_failed_refill_that_reached_the_node_still_stamps_and_one_that_did_not_does_not() {
     assert_stamped(
-        Some((Some(node_fault), true)),
+        Some(StepEnd {
+            unanswered: true,
+            ..REACHED
+        }),
         true,
-        "a refusal or a timeout is a node that was reached",
+        "a timeout is a node that was reached",
     )
     .await;
     assert_stamped(
-        Some((Some(node_fault), false)),
+        Some(StepEnd {
+            unanswered: true,
+            ..StepEnd::default()
+        }),
         false,
         "a refill that failed before the wire reached nothing",
     )
     .await;
 }
 
-// ---- the static prekey step (spec 3.2.1 rows P1 to P5; ADR 0014 section 2.6.1) ----
+// ---- the static prekey step (spec 3.2.1 rows P1 to P4; ADR 0014 section 2.6.1) ----
 //
 // The double stands in for `Profile::keep_prekeys`, so these tests prove when the
 // receiver asks for the entry and that its steps run before the settle. That the
@@ -293,8 +352,7 @@ async fn a_failed_refill_that_reached_the_node_still_stamps_and_one_that_did_not
 // (`profile::prekeys::rotation::tests::record`).
 
 #[tokio::test]
-async fn the_static_step_runs_once_per_receiver_after_both_reads_and_before_the_refill_and_the_settle()
- {
+async fn the_static_step_runs_once_after_both_reads_and_before_the_refill_and_the_settle() {
     let (fixture, planted) = silent_node_fixture();
     let node = Node::default();
     let (directory, steps) = CountingRefills::recording();
@@ -314,7 +372,7 @@ async fn the_static_step_runs_once_per_receiver_after_both_reads_and_before_the_
         "then the settle stamped the silent node"
     );
     assert!(receiver.poll().await.unwrap().is_none());
-    assert_eq!(steps.taken().len(), 2, "once per receiver");
+    assert_eq!(steps.taken().len(), 2, "not in the next round");
 }
 
 #[tokio::test]

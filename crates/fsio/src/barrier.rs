@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one durability barrier of every profile-file write on unix (spec section
 //! 3.15.7, ADR 0008 section 2.10): a move that a later step or a success report
-//! relies on is on disk before it is reported. Four commits, each a fixed order
-//! of the steps of `BarrierSteps`: [`replace`] (`replace_through`),
+//! relies on is on disk before it is reported. Four commits of a file, each a
+//! fixed order of the steps of `BarrierSteps`: [`replace`] (`replace_through`),
 //! [`move_onto`] (`move_through`), [`link_new`] (`link_through`: the first
 //! directory sync makes the staging database durable before its key file can
-//! exist) and [`remove_durably`] (`remove_through`). The first failure stops a
-//! commit and is its result; no commit reports success before its directory
-//! sync returned. `SystemBarrier` is the one real implementation; the trait
-//! lets the unit tests see the order and fail each step. Every step and every
+//! exist) and [`remove_durably`] (`remove_through`); and two of a new folder:
+//! [`name_folder`] (`name_folder_through`) and [`keep_folder`]. The first
+//! failure stops a commit and is its result; no commit reports success before
+//! its directory sync returned. `SystemBarrier` is the one real implementation; the
+//! trait lets the unit tests see the order and fail each step. Every step and every
 //! `*_through` is crate-private: no caller reaches a bare rename, link or
 //! removal. Off unix every commit answers `io::ErrorKind::Unsupported` and
 //! moves, links and removes nothing. Steps: ADR 0008 section 2.10.2.
@@ -134,6 +135,47 @@ pub fn move_onto(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// Gives the complete new folder `staging` its final name `folder` durably: the
+/// sync of every file in it, of the folder, the rename, the sync of the
+/// directory that holds it. `staging` holds files and no folder.
+///
+/// # Errors
+///
+/// The failure of the first step that fails; nothing is removed. Before the
+/// rename `folder` is not there; after it `folder` is whole, but its name is not
+/// proven durable. [`io::ErrorKind::Unsupported`] off unix.
+pub fn name_folder(staging: &Path, folder: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let files = std::fs::read_dir(staging)?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<io::Result<Vec<_>>>()?;
+        name_folder_through(&SystemBarrier, &files, staging, folder)
+    }
+    #[cfg(not(unix))]
+    {
+        off_unix::move_onto(staging, folder)
+    }
+}
+
+/// Makes the entry of the new folder `folder` durable: the sync of the directory
+/// that holds it, so what is made in the folder later cannot outlive its name.
+///
+/// # Errors
+///
+/// The failure of the sync: the entry is not proven durable.
+/// [`io::ErrorKind::Unsupported`] off unix.
+pub fn keep_folder(folder: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        sync_directory_of(folder)
+    }
+    #[cfg(not(unix))]
+    {
+        off_unix::sync_directory(folder)
+    }
+}
+
 /// Removes `path` durably: removal, directory sync. A file that is not there is
 /// a removal that already happened (it may be repeated after a crash), so it
 /// succeeds and syncs nothing.
@@ -172,7 +214,7 @@ pub(crate) fn remove_uncommitted(path: &Path) -> io::Result<()> {
 /// sync). Every step returns its own failure; the order lives in the commits.
 #[cfg(unix)]
 pub(crate) trait BarrierSteps {
-    /// Syncs the content of the file at `path`.
+    /// Syncs the content of the file, or the entries of the folder, at `path`.
     fn sync_file(&self, path: &Path) -> io::Result<()>;
     /// Renames `from` onto `to`, replacing a file at `to`.
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
@@ -212,9 +254,9 @@ impl BarrierSteps for SystemBarrier {
     }
 }
 
-/// Syncs the directory that holds `path`, so the name of a file created there
-/// is durable: the last step of keeping a new file at its own name
-/// ([`crate::owner_only::NewFile::write_sync_and_keep`]).
+/// Syncs the directory that holds `path`, so the name of a file or a folder
+/// created there is durable: the last step of keeping a new file at its own name
+/// ([`crate::owner_only::NewFile::write_sync_and_keep`]), and [`keep_folder`].
 #[cfg(unix)]
 pub(crate) fn sync_directory_of(path: &Path) -> io::Result<()> {
     SystemBarrier.sync_directory(path)
@@ -254,6 +296,22 @@ pub(crate) fn move_through(steps: &impl BarrierSteps, from: &Path, to: &Path) ->
     steps.sync_file(from)?;
     steps.rename(from, to)?;
     steps.sync_directory(to)
+}
+
+/// [`name_folder`] through `steps`, with `files` the files of `staging`.
+#[cfg(unix)]
+pub(crate) fn name_folder_through(
+    steps: &impl BarrierSteps,
+    files: &[PathBuf],
+    staging: &Path,
+    folder: &Path,
+) -> io::Result<()> {
+    for file in files {
+        steps.sync_file(file)?;
+    }
+    steps.sync_file(staging)?;
+    steps.rename(staging, folder)?;
+    steps.sync_directory(folder)
 }
 
 /// [`link_new`] through `steps`.

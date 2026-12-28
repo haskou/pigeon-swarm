@@ -33,8 +33,9 @@ fail() {
 
 compiling_line='   Compiling pigeon-x v0.1.0 (/tmp/cargo-mutants-w.tmp/crates/x)'
 fail_line='        FAIL [   0.011s] pigeon-x tests::the_killer'
-timeout_line='     TIMEOUT [ 120.000s] pigeon-x tests::the_hang'
-abort_line='     SIGABRT [   0.500s] pigeon-x tests::the_abort'
+# One line of each kind that nextest prints for a test that is no pass; `none` is the end of a run that names no test.
+declare -A nextest_line=([FAIL]=$fail_line [SLOW]='        SLOW [> 30.000s] pigeon-x tests::the_hang' [TERMINATING]=' TERMINATING [>120.000s] pigeon-x tests::the_hang'
+    [TIMEOUT]='     TIMEOUT [ 120.000s] pigeon-x tests::the_hang' [SIGABRT]='     SIGABRT [   0.500s] pigeon-x tests::the_abort' [SIGTERM]='     SIGTERM [   0.500s] pigeon-x tests::the_abort' [none]='error: test run failed')
 
 # new_out <name>: an empty `mutants.out` folder with the baseline log (Compiling and a pass) and its outcome.
 new_out() {
@@ -121,32 +122,23 @@ case_ev0_a_log_with_fail_and_compiling_is_a_kill() {
     check "$1" "$out" 0 - - - -
 }
 
-case_ev1_a_timeout_only_caught_log_is_no_kill() {
-    local out
+# One row for each order of lines: the first three are kills.
+case_ev1_only_a_fail_before_the_first_hung_test_is_a_kill() {
+    local out row word lines n=0
     out=$(new_out "ev1.$(basename "$1")")
-    add_row "$out" mutant_1.log CaughtMutant "$compiling_line" "$timeout_line"
-    check "$1" "$out" 0 - mutant_1.log mutant_1.log -
+    for row in 'FAIL SLOW TERMINATING TIMEOUT' FAIL 'SLOW FAIL' TIMEOUT SIGABRT SIGTERM none 'SLOW FAIL TIMEOUT' 'TERMINATING FAIL TIMEOUT'; do
+        lines=() n=$((n + 1))
+        for word in $row; do lines+=("${nextest_line[$word]}"); done
+        add_row "$out" "mutant_$n.log" CaughtMutant "$compiling_line" "${lines[@]}"
+    done
+    check "$1" "$out" 0 - "mutant_4.log mutant_5.log mutant_6.log mutant_7.log" "mutant_8.log mutant_9.log" -
 }
 
-case_ev2_a_fail_and_timeout_log_is_no_kill() {
+case_ev2_a_timeout_before_the_fail_is_no_kill() {
     local out
     out=$(new_out "ev2.$(basename "$1")")
-    add_row "$out" mutant_1.log CaughtMutant "$compiling_line" "$fail_line" "$timeout_line"
+    add_row "$out" mutant_1.log CaughtMutant "$compiling_line" "${nextest_line[TIMEOUT]}" "$fail_line"
     check "$1" "$out" 0 - - mutant_1.log -
-}
-
-case_ev3_a_caught_log_without_fail_is_listed() {
-    local out
-    out=$(new_out "ev3.$(basename "$1")")
-    add_row "$out" mutant_1.log CaughtMutant "$compiling_line" '     Summary [   1.000s] 3 tests run: 2 passed, 1 failed' 'error: test run failed'
-    check "$1" "$out" 0 - mutant_1.log - -
-}
-
-case_ev4_a_sigabrt_only_log_is_no_kill() {
-    local out
-    out=$(new_out "ev4.$(basename "$1")")
-    add_row "$out" mutant_1.log CaughtMutant "$compiling_line" "$abort_line"
-    check "$1" "$out" 0 - mutant_1.log - -
 }
 
 case_ev5_a_log_without_compiling_is_listed_and_baseline_is_not() {
@@ -192,10 +184,8 @@ case_ev8_an_outcome_with_a_missing_log_is_unreadable() {
 
 cases=(
     case_ev0_a_log_with_fail_and_compiling_is_a_kill
-    case_ev1_a_timeout_only_caught_log_is_no_kill
-    case_ev2_a_fail_and_timeout_log_is_no_kill
-    case_ev3_a_caught_log_without_fail_is_listed
-    case_ev4_a_sigabrt_only_log_is_no_kill
+    case_ev1_only_a_fail_before_the_first_hung_test_is_a_kill
+    case_ev2_a_timeout_before_the_fail_is_no_kill
     case_ev5_a_log_without_compiling_is_listed_and_baseline_is_not
     case_ev6_a_disk_full_mark_is_listed
     case_ev7_a_malformed_outcomes_file_is_unreadable
@@ -227,9 +217,14 @@ PY
     if "$case_name" "$copy"; then fail "planted bug $name: $case_name stayed green"; fi
 }
 
-plant timeout-check-dropped 'TIMEOUT_LINE = re.compile(r"^ *TIMEOUT ", re.M)' 'TIMEOUT_LINE = re.compile(r"^ *NEVER ", re.M)' case_ev1_a_timeout_only_caught_log_is_no_kill
-plant timeout-check-dropped-ev2 'TIMEOUT_LINE = re.compile(r"^ *TIMEOUT ", re.M)' 'TIMEOUT_LINE = re.compile(r"^ *NEVER ", re.M)' case_ev2_a_fail_and_timeout_log_is_no_kill
-plant fail-regex-matches-sigabrt 'FAIL_LINE = re.compile(r"^ *FAIL ", re.M)' 'FAIL_LINE = re.compile(r"^ *(FAIL|SIGABRT) ", re.M)' case_ev4_a_sigabrt_only_log_is_no_kill
+plant timeout-check-dropped-ev2 'TIMEOUT_LINE = re.compile(r"^ *TIMEOUT ", re.M)' 'TIMEOUT_LINE = re.compile(r"^ *NEVER ", re.M)' case_ev2_a_timeout_before_the_fail_is_no_kill
+# In the merged case: rows 1, then 8 and 9, then 4, then 5, then 6 change; the summary ignored lists the missed and the unviable row of ev0.
+plant order-not-compared ' and HUNG_LINE.search(text).start() < fail.start()' '' case_ev1_only_a_fail_before_the_first_hung_test_is_a_kill
+plant order-compared-with-the-timeout-only '(SLOW|TERMINATING|TIMEOUT)' '(TIMEOUT)' case_ev1_only_a_fail_before_the_first_hung_test_is_a_kill
+plant timeout-alone-accepted 'return NO_FAIL' 'return None if TIMEOUT_LINE.search(text) else NO_FAIL' case_ev1_only_a_fail_before_the_first_hung_test_is_a_kill
+plant fail-regex-matches-sigabrt 'FAIL_LINE = re.compile(r"^ *FAIL ", re.M)' 'FAIL_LINE = re.compile(r"^ *(FAIL|SIGABRT) ", re.M)' case_ev1_only_a_fail_before_the_first_hung_test_is_a_kill
+plant fail-regex-matches-sigterm 'FAIL_LINE = re.compile(r"^ *FAIL ", re.M)' 'FAIL_LINE = re.compile(r"^ *(FAIL|SIGTERM) ", re.M)' case_ev1_only_a_fail_before_the_first_hung_test_is_a_kill
+plant summary-ignored '    if summary != CAUGHT:' '    if False:' case_ev0_a_log_with_fail_and_compiling_is_a_kill
 plant fail-regex-matches-nothing 'FAIL_LINE = re.compile(r"^ *FAIL ", re.M)' 'FAIL_LINE = re.compile(r"^ *NEVER ", re.M)' case_ev0_a_log_with_fail_and_compiling_is_a_kill
 plant compiling-check-dropped 'COMPILING_MARK = "Compiling"' 'COMPILING_MARK = ""' case_ev5_a_log_without_compiling_is_listed_and_baseline_is_not
 plant baseline-log-counted 'BASELINE_LOG = "baseline.log"' 'BASELINE_LOG = "no-such.log"' case_ev5_a_log_without_compiling_is_listed_and_baseline_is_not
@@ -242,7 +237,7 @@ plant unreadable-status-dropped '        return 1
 plant unreadable-status-dropped-ev8 '        return 1
     print("\n".join(lines))' '        return 0
     print("\n".join(lines))' case_ev8_an_outcome_with_a_missing_log_is_unreadable
-plant caught-summary-changed 'CAUGHT = "CaughtMutant"' 'CAUGHT = "NoSuchSummary"' case_ev3_a_caught_log_without_fail_is_listed
+plant caught-summary-changed 'CAUGHT = "CaughtMutant"' 'CAUGHT = "NoSuchSummary"' case_ev1_only_a_fail_before_the_first_hung_test_is_a_kill
 
 # --- the wiring: ci-selftest runs this file ----------------------------------------------------------------------
 # A recipe that dropped the line would leave the rule unproven while every other stage stays green.

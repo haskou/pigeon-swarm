@@ -7,7 +7,7 @@
 //! device, network); [`Profile::received_grants`] lists them as sealed rows and
 //! [`Profile::with_received_grant`] opens one under the root key for one read.
 
-use pigeon_crypto::write_grant::ReceivedWriteGrant;
+use pigeon_crypto::write_grant::{GrantNode, ReceivedWriteGrant};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     error::{MailboxError, StoreError},
@@ -21,12 +21,14 @@ use crate::profile::{Profile, ProfileError};
 #[cfg(test)]
 pub(in crate::profile) mod open_probe;
 
-/// A received grant as the store holds it, sealed: the sender device and the
-/// network it is stored under, which are public. It holds no key; the profile
-/// opens it with [`Profile::with_received_grant`] for one read.
+/// A received grant as the store holds it, sealed: the sender device, the
+/// network it is stored under and the node it names, which are public. It holds
+/// no key; the profile opens it with [`Profile::with_received_grant`] for one
+/// read.
 pub(crate) struct StoredGrant {
     address: SenderDeviceAddress,
     network: NetworkId,
+    node: GrantNode,
 }
 
 impl StoredGrant {
@@ -40,23 +42,36 @@ impl StoredGrant {
     pub(crate) const fn network_id(&self) -> &NetworkId {
         &self.network
     }
+
+    /// The node of the mailbox the grant names.
+    pub(crate) const fn node(&self) -> &GrantNode {
+        &self.node
+    }
 }
 
 impl Profile {
     /// Every write grant this account received, as the sealed rows of the store
-    /// in store order, with their sender and network. No key is opened: the
+    /// in store order, with their sender, network and node. No key is opened: the
     /// planner works on these public fields, and the writer of the payload
     /// opens a row when it appends the entry ([`Profile::with_received_grant`]).
     /// A record name that is not a grant's fails the whole listing: no grant is
-    /// left out silently.
+    /// left out silently. The left-over rows of every contact are swept first, so
+    /// no grant of a revoked key travels.
     ///
     /// # Errors
     /// `ProfileError::Store` for a record name that is not the canonical name
     /// of a grant.
     pub(crate) fn received_grants(&self) -> Result<Vec<CarriedGrant>, ProfileError> {
-        Ok(received_grants::held(&self.database)?
+        self.sweep_contacts()?;
+        Ok(received_grants::held_with_nodes(&self.database)?
             .into_iter()
-            .map(|(address, network)| CarriedGrant::stored(StoredGrant { address, network }))
+            .map(|(address, network, node)| {
+                CarriedGrant::stored(StoredGrant {
+                    address,
+                    network,
+                    node,
+                })
+            })
             .collect())
     }
 

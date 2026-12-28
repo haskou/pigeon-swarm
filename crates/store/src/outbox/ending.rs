@@ -27,8 +27,9 @@ use super::terminal::TerminalRecord;
 use crate::database::{RawRecords, Transaction};
 use crate::error::{OutboxError, StoreError};
 
-/// The terminal state `trigger` ends a queued copy of either kind in, per the
-/// table: a range drop reads names only, never the kind of a copy.
+/// The terminal state `trigger` ends a queued copy of every kind in, per the
+/// table: the one end of a range drop by reason. The drop of a removed device
+/// ends each copy by its kind and does not ask this.
 pub(super) fn ending_of(trigger: Trigger) -> Result<DeliveryState, StoreError> {
     trigger
         .ends_any_queued()
@@ -39,7 +40,8 @@ pub(super) fn ending_of(trigger: Trigger) -> Result<DeliveryState, StoreError> {
 /// A move to a terminal state deletes the queued or awaiting row and writes the
 /// finished record, then prunes the finished records when they are over their
 /// cap (the retention is applied only by [`super::prune_terminal_in`]); a node that
-/// took a message copy replaces its queued row by its awaiting record. The re-seal of
+/// took a message copy replaces its queued row by its awaiting record, which keeps the state the
+/// copy was sealed on and the time it is due by `settings`. The re-seal of
 /// a copy awaiting its acknowledgement is [`super::reseal_in`], not this move.
 ///
 /// # Errors
@@ -71,7 +73,7 @@ pub fn finish_in(
         DeliveryState::Pending | DeliveryState::Queued(_) => Err(OutboxError::NotAnEnding.into()),
         DeliveryState::AwaitingAck(_) => match held {
             Held::Queued { name, copy } => {
-                let record = AwaitingRecord::new(*id, copy.attempt(), copy.route().byte(), now)
+                let record = AwaitingRecord::of_taken(&copy, settings, now)
                     .ok_or(OutboxError::NotAnEnding)?;
                 RawRecords::delete(transaction, &name)?;
                 RawRecords::put(transaction, &awaiting_name(address, id), &record.encode())
@@ -99,11 +101,11 @@ pub fn finish_in(
 }
 
 /// Ends copy `id` of `address` as `Acknowledged` at `now`, in the caller's
-/// transaction, when it awaits its acknowledgement under exactly that address:
-/// the one move an acknowledgement makes ([`finish_in`] with
-/// [`Trigger::Acknowledged`]). Returns whether it moved; an acknowledgement of a
-/// copy that is unknown, queued, finished or of another address changes
-/// nothing and is no error.
+/// transaction, when it awaits its acknowledgement under exactly that address, or was sealed again
+/// and is still queued there: the one move an acknowledgement makes ([`finish_in`] with
+/// [`Trigger::Acknowledged`]). Returns whether it moved; an acknowledgement of a copy that is
+/// unknown, queued and never taken by a node, finished or of another address changes nothing and is
+/// no error.
 ///
 /// # Errors
 /// [`OutboxError::RecordMalformed`] for a row of the copy that is not

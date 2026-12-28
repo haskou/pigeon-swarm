@@ -79,9 +79,13 @@ async fn the_retry_asks_the_profile_before_it_puts_or_reserves_anything() {
     // before every attempt, the first one included.
     let scene = scene();
     remove_the_existing_device(&scene);
-    let mut node = crate::port::LinkingConnector::connect_linking(&scene.connector, "unused")
-        .await
-        .expect("node");
+    let mut node = crate::port::LinkingConnector::connect_linking(
+        &scene.connector,
+        &crate::NetworkId::public(),
+        "unused",
+    )
+    .await
+    .expect("node");
 
     let outcome = put_until_stored(
         &mut node,
@@ -178,9 +182,13 @@ async fn a_device_removed_while_the_retry_waits_reserves_no_new_ticket() {
     let scene = scene();
     scene.connector.refuse_puts(1_000);
     let (refused, mut refusals) = tokio::sync::mpsc::unbounded_channel();
-    let inner = crate::port::LinkingConnector::connect_linking(&scene.connector, "unused")
-        .await
-        .expect("node");
+    let inner = crate::port::LinkingConnector::connect_linking(
+        &scene.connector,
+        &crate::NetworkId::public(),
+        "unused",
+    )
+    .await
+    .expect("node");
     let mut node = SignalsRefusal { inner, refused };
     let permit = scene
         .profile

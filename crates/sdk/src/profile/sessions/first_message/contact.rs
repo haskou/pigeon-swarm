@@ -25,6 +25,7 @@ use super::{
     Failure, Opened, ProfileInbox, ReceiveError,
     commit::BoundAttached,
     established::{Arrival, Established},
+    received::{Home, ReadFrom},
     store::Committed,
 };
 use crate::profile::{
@@ -32,6 +33,14 @@ use crate::profile::{
 };
 
 impl ProfileInbox<'_> {
+    /// `source` in the network this inbox reads.
+    fn origin(&self, source: BlobSource) -> ReadFrom<'_> {
+        ReadFrom {
+            source,
+            used: self.used.as_ref(),
+        }
+    }
+
     /// A message that is not session-starting, on the stored record of a sender
     /// whose device list the profile holds. The record is read, decrypted on
     /// and written back in one transaction, so a message that was opened is a
@@ -59,6 +68,7 @@ impl ProfileInbox<'_> {
             outcome: opened,
             standing,
             verdict,
+            request,
         } = self.open_established_checking(
             inbox,
             account,
@@ -81,7 +91,12 @@ impl ProfileInbox<'_> {
         }
         let bound = GrantSource::of(Some(&holder), &holder, &read.contact);
         self.profile
-            .received_holding(opened, &bound, source, standing)
+            .received_holding(
+                opened,
+                &bound,
+                self.origin(source),
+                Home::of(request, standing),
+            )
             .map_err(|shown| Failure::AlreadyShown(shown.ack))
     }
 
@@ -117,16 +132,21 @@ impl ProfileInbox<'_> {
         if bound.message_id().is_some() && self.list_due(&sender)? {
             return Err(Failure::ListDue(*sender.account_id()));
         }
-        let Committed { outcome, verdict } = self.commit_keeping_what_was_learned(
+        let Committed {
+            outcome,
+            verdict,
+            request,
+        } = self.commit_keeping_what_was_learned(
             inbox,
-            sender.account_id(),
+            &sender,
             read.as_ref(),
             &acceptance,
             records.as_ref(),
             bound,
         )?;
         // The commit stored the contact, the spent prekey, the base key and the session;
-        // a text shown before, or whose sender time is refused, is not shown.
+        // a text shown before, or whose sender time is refused, is not shown. The first sight of
+        // a request never gets here with such a text: its commit rolled back (`store/requests.rs`).
         match verdict {
             SeenVerdict::Unseen => {}
             SeenVerdict::Shown(seen) => {
@@ -144,7 +164,12 @@ impl ProfileInbox<'_> {
             &acceptance.acceptance.contact,
         );
         self.profile
-            .received_holding(outcome, &bound, source, standing)
+            .received_holding(
+                outcome,
+                &bound,
+                self.origin(source),
+                Home::of(request, standing),
+            )
             .map_err(|shown| Failure::AlreadyShown(shown.ack))
     }
 }

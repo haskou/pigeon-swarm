@@ -23,8 +23,14 @@ use pigeon_platform::{clock::SystemClock, timer::TokioTimer};
 use super::net::{Net, Script};
 use crate::{
     ContactCard, NetworkId, NodeRoles, Profile, ProfileError,
-    handle::{Handle, HandleError, HandleLimits},
+    handle::{
+        Handle, HandleError, HandleLimits,
+        deletion::{Deletions, requests},
+        unsent::{self, UnsentServer},
+    },
     new_device_draft::ProfileEnvironment,
+    node_address::KnownNode,
+    test_profile_net::ADDRESS_TWO,
 };
 
 /// The password of the profile of every test.
@@ -47,6 +53,20 @@ impl Home {
 
     pub(super) fn path(&self) -> PathBuf {
         self.directory.path().join("profile.db")
+    }
+
+    /// This home, whose profile nothing holds open, moved to the disk of the folder of the test
+    /// program: a measurement fills a profile in memory and pays for its commits on a disk.
+    pub(super) fn moved_to_the_disk(self) -> Self {
+        let program = std::env::current_exe().unwrap();
+        let directory = tempfile::tempdir_in(program.parent().unwrap()).unwrap();
+        for entry in std::fs::read_dir(self.directory.path()).unwrap() {
+            let entry = entry.unwrap();
+            let copy = directory.path().join(entry.file_name());
+            pigeon_test_support::files::copy(entry.path(), &copy).unwrap();
+            std::fs::File::open(&copy).unwrap().sync_all().unwrap();
+        }
+        Self { directory }
     }
 
     /// The opener that creates the profile of the account of mother A, or opens it again, inside
@@ -80,6 +100,16 @@ impl Home {
         })
         .await
     }
+}
+
+/// The requests of nobody to delete `profile`, for a test of the signals of the owner thread.
+pub(super) fn no_deletions(profile: &Profile) -> Deletions<'_> {
+    Deletions::new(requests().1, profile)
+}
+
+/// The requests of nobody on an unsent text of `profile`, as [`no_deletions`].
+pub(super) fn no_unsent(profile: &Profile) -> UnsentServer<'_> {
+    UnsentServer::new(unsent::requests().1, profile)
 }
 
 /// The builder of the runtime of a normal owner thread.
@@ -176,9 +206,9 @@ pub(super) fn network(name: &[u8]) -> NetworkId {
     crate::test_network::sdk_network(name)
 }
 
-/// The roles of one node, which takes both classes.
+/// The roles of one node, which takes both classes. It is not the node of [`card_address`].
 pub(super) fn roles() -> NodeRoles {
-    NodeRoles::choose(&["node-a".to_owned()]).unwrap()
+    NodeRoles::choose(&[ADDRESS_TWO.to_owned()]).unwrap()
 }
 
 /// The roles of two nodes, each at an address a card accepts: the own mailbox is at the first, the
@@ -200,6 +230,16 @@ pub(super) fn card_address() -> String {
         "/ip4/10.0.0.1/tcp/4001/p2p/{}",
         crate::test_network::fixed_peer_id(1)
     )
+}
+
+/// The node `index` as a person chose it. The node 1 is the one of [`card_address`] and the own
+/// node of [`split_roles`].
+pub(super) fn known_node(index: u8) -> KnownNode {
+    KnownNode::parse(&format!(
+        "/ip4/10.0.0.{index}/tcp/4001/p2p/{}",
+        crate::test_network::fixed_peer_id(index)
+    ))
+    .unwrap()
 }
 
 /// A card of `account` at one node address that a card accepts.

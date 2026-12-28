@@ -41,8 +41,7 @@ pub(super) enum Kind {
     IdentitySeed,
     /// `0x02`: the node secret.
     NodeSecret,
-    /// `0x03`: the `pnet` key; parsed and refused by the two slots of this
-    /// module.
+    /// `0x03`: the `pnet` key of a private network.
     Pnet,
 }
 
@@ -147,6 +146,3 @@ impl<'a> Slot<'a> {
         <&[u8; BODY_LEN]>::try_from(body).map_err(|_| NodeKeyFileError::WrongLength)
     }
 }
-
-#[cfg(test)]
-mod tests;

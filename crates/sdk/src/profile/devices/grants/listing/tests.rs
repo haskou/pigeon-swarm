@@ -8,12 +8,12 @@ use std::{fmt::Write as _, path::PathBuf};
 
 use pigeon_crypto::{
     mailbox_write_key::MailboxWritePublicKey,
-    write_grant::{ReceivedWriteGrant, WriteGrant},
+    write_grant::{GrantNode, ReceivedWriteGrant, WriteGrant},
 };
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_store::{
     error::{MailboxError, StoreError},
-    received_grants::SenderDeviceAddress,
+    received_grants::{SenderDeviceAddress, plant_row_for_a_test, remove_row_for_a_test},
 };
 
 use super::{StoredGrant, open_probe};
@@ -33,8 +33,8 @@ use crate::{
 const SEED: &[u8] = pigeon_crypto::mothers::provisioning_b();
 const PASSWORD: &str = "received grants test password";
 /// Payload bytes enough for the two grants of the planner test (an entry is 64
-/// sender bytes and at most 329 of grant record).
-const ROOM_FOR_TWO_GRANTS: usize = 2 * (64 + 329);
+/// sender bytes and at most 585 of grant record).
+const ROOM_FOR_TWO_GRANTS: usize = 2 * (64 + 585);
 
 /// A profile file that can be opened again.
 struct Disk {
@@ -60,11 +60,15 @@ impl Disk {
     }
 }
 
-/// A sealed row names its sender and network and holds no key: naming every
-/// field with no `..` makes a field added later fail to compile until it is
-/// classified, so no received key can ride in a planner item.
-const _: fn(StoredGrant) -> (SenderDeviceAddress, NetworkId) =
-    |StoredGrant { address, network }| (address, network);
+/// A sealed row names its sender, network and node and holds no key: naming
+/// every field with no `..` makes a field added later fail to compile until it
+/// is classified, so no received key can ride in a planner item.
+const _: fn(StoredGrant) -> (SenderDeviceAddress, NetworkId, GrantNode) =
+    |StoredGrant {
+         address,
+         network,
+         node,
+     }| (address, network, node);
 
 fn hex(byte: u8) -> String {
     format!("{byte:02x}").repeat(32)
@@ -224,12 +228,12 @@ fn a_grant_replaced_by_a_higher_version_is_listed_once_at_that_version() {
 fn a_record_that_is_not_a_grant_fails_the_listing_and_is_not_skipped() {
     let (_disk, profile) = Disk::new();
     hold(&profile, 1, b"public", 1);
-    assert!(
-        profile
-            .database
-            .put_if_absent("grant.v1.not-an-address.7075626c6963", &[0; 135])
-            .unwrap()
-    );
+    plant_row_for_a_test(
+        &profile.database,
+        "grant.v1.not-an-address.7075626c6963",
+        &[0; 135],
+    )
+    .unwrap();
 
     let error = profile.received_grants().err().unwrap();
 
@@ -255,19 +259,16 @@ fn record_name(sender_byte: u8, network_name: &[u8]) -> String {
 }
 
 #[test]
-fn a_well_named_record_with_a_body_that_is_not_a_grant_fails_its_open_and_is_not_skipped() {
+fn a_well_named_record_with_a_body_that_is_not_a_grant_fails_the_listing_and_is_not_skipped() {
     let (_disk, profile) = Disk::new();
     hold(&profile, 1, b"public", 1);
-    assert!(
-        profile
-            .database
-            .put_if_absent(&record_name(2, b"other"), &[0; 7])
-            .unwrap()
-    );
+    plant_row_for_a_test(&profile.database, &record_name(2, b"other"), &[0; 7]).unwrap();
 
-    // The listing reads names only: the body fails where the key is opened.
-    assert_eq!(profile.received_grants().unwrap().len(), 2);
-    let error = open_every_row(&profile).err().unwrap();
+    // The listing reads the public fields of every record, so the body fails it
+    // before any key is opened.
+    open_probe::reset();
+    let error = profile.received_grants().err().unwrap();
+    assert_eq!(open_probe::read(), (0, 0, 0), "the listing opened no key");
 
     assert!(matches!(
         error,
@@ -284,15 +285,11 @@ fn a_grant_whose_sealed_key_was_edited_fails_its_open_as_a_key_that_does_not_ope
     let name = record_name(1, b"public");
     let stored = profile.database.get(&name).unwrap().unwrap();
     let mut edited = stored.to_vec();
-    // The sealed key is the last field of the record.
-    let last = edited.len() - 1;
+    // The sealed key is the last field of the record but the node: a length byte and the node of
+    // `node_for_tests(1)`, which `hold` grants name.
+    let last = edited.len() - 2 - crate::grant_node::node_for_tests(1).as_bytes().len();
     edited[last] ^= 0x01;
-    assert!(
-        profile
-            .database
-            .replace_if(&name, &stored, &edited)
-            .unwrap()
-    );
+    plant_row_for_a_test(&profile.database, &name, &edited).unwrap();
 
     let error = open_every_row(&profile).err().unwrap();
 
@@ -413,8 +410,9 @@ fn the_planner_opens_no_key_and_the_overflow_stays_a_sealed_row() {
     let networks: Vec<SdkNetworkId> = listed.iter().map(CarriedGrant::network_id).collect();
     let nobody = GrantSender::from_parts([0xEE; 32], [0xEE; 32]);
 
-    // Room for one entry (64 sender bytes and 80 record bytes), not two.
-    let plan = plan_grants(listed, Vec::new(), &nobody, 144 + 143, &networks).unwrap();
+    // Room for one entry (64 sender bytes and the record), not two.
+    let entry = listed[0].entry_len();
+    let plan = plan_grants(listed, Vec::new(), &nobody, entry + entry - 1, &networks).unwrap();
 
     assert_eq!(
         (plan.in_message.len(), plan.overflow.len(), plan.total),
@@ -436,7 +434,7 @@ fn a_row_removed_after_the_listing_fails_its_open() {
     let (_disk, profile) = Disk::new();
     hold(&profile, 1, b"public", 1);
     let listed = profile.received_grants().unwrap();
-    profile.database.delete(&record_name(1, b"public")).unwrap();
+    assert!(remove_row_for_a_test(&profile.database, &record_name(1, b"public")).unwrap());
     let row = listed[0].stored_row().unwrap();
 
     let error = profile.with_received_grant(row, |_| ()).err().unwrap();

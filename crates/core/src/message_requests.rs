@@ -11,6 +11,13 @@
 //! caller's: the room of the list of base keys first, then the room for the request ([`admit`]),
 //! then the session bytes ([`check_session_bytes`]).
 //!
+//! The texts of a request are kept with it, at most [`REQUEST_TEXT_BYTES`] charged bytes of them
+//! ([`request_text_fits`]). At the bound the new text is the one that is not kept: the older ones
+//! may be owed an acknowledgement, and the first is what the user judges the request by.
+//!
+//! The user can refuse the first messages of strangers ([`admit_sender`], ADR 0021 section 2.7.1).
+//! Who a stranger is has one rule, [`is_stranger`].
+//!
 //! The records and the removal are in `pigeon-store`; the eviction runs only with the
 //! [`EvictionToken`] that [`admit`] returns (ADR 0028 section 2.6), so no caller of the store can
 //! evict an account of its own choosing. The constants are bounds, not settings.
@@ -18,8 +25,10 @@
 use pigeon_crypto::account::ACCOUNT_ID_LEN;
 use pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES;
 
+use crate::history::charge::{Usage, row_charge};
+
 /// The most message requests a profile holds. Derivation (ADR 0028 section 2.10): a worst request
-/// stores 510 555 bytes and adds 2.0 ms to the open. At the default caps 128 requests gave open
+/// stores 473 280 bytes and adds 2.0 ms to the open. At the default caps 128 requests gave open
 /// 977 ms and sum 1 172 ms (over 1 000), 64 gave 746 and 910; 1 024, 512 and 256 were predicted
 /// at 2 667, 1 643 and 1 131 ms of open and skipped. At the range maximum 64 gave 862 and 1 095
 /// ms, falling to 764 and 945 as the outbox maxima were lowered ("Lowered maximum" there).
@@ -28,6 +37,19 @@ pub const REQUEST_CAP: usize = 64;
 /// The most bytes of session rows one request holds: one largest blob, the most a stranger can
 /// deliver in one message (`MAX_BLOB_BYTES`), so a request never stores more than that.
 pub const SESSION_BYTES_BOUND: u64 = MAX_BLOB_BYTES as u64;
+
+/// The most the texts of one request are charged, in bytes: each text costs its stored value and
+/// the overhead of a row, as a row of the chat history does (`crate::history::charge`). With
+/// [`REQUEST_CAP`] requests the texts of strangers hold at most 4 MiB of the profile. The cost at
+/// the open is in ADR 0028 section 2.10.
+pub const REQUEST_TEXT_BYTES: u64 = 65_536;
+
+/// Whether one more text, stored as `value_len` bytes, fits a request whose texts are `held`. A
+/// total equal to the bound fits; a sum that overflows is over it.
+#[must_use]
+pub const fn request_text_fits(held: Usage, value_len: u64) -> bool {
+    held.charged().saturating_add(row_charge(value_len)) <= REQUEST_TEXT_BYTES
+}
 
 /// The account of a request as the store names it: the 32 bytes of an account id.
 pub type AccountBytes = [u8; ACCOUNT_ID_LEN];
@@ -58,11 +80,11 @@ impl RequestCap {
     }
 }
 
-/// Why a request is refused. The blob that caused it can never open: both are final.
+/// Why a request is refused. The refusal is final for the blob that caused it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[expect(
     clippy::exhaustive_enums,
-    reason = "the two limits of a request; a caller decides what each one means"
+    reason = "the limits of a request and the setting; a caller decides what each one means"
 )]
 pub enum RequestRefusal {
     /// The profile holds the most requests and none of them can be evicted.
@@ -71,6 +93,50 @@ pub enum RequestRefusal {
     /// The session rows of the request would hold more than [`SESSION_BYTES_BOUND`] bytes.
     #[error("the session rows of the message request are over their byte bound")]
     SessionTooLarge,
+    /// The profile refuses strangers and the sender is one ([`is_stranger`]).
+    #[error("the profile refuses first messages from strangers")]
+    Stranger,
+}
+
+/// What this device holds of the account that a message names as its sender. The caller reads each
+/// fact from the record itself: a record that does not read back is an error of the read, never a
+/// `false` here, so damage never makes a stranger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KnownSender {
+    /// The account is the own one: the sender is another device of the user.
+    pub own_account: bool,
+    /// The account has a correspondent record: the user added it, wrote to it, replied to it or
+    /// accepted it, on this device or on the device that linked this one.
+    pub correspondent: bool,
+    /// The account has a contact row, which it had before the message: a contact that was only
+    /// looked up, or an open request.
+    pub contact: bool,
+}
+
+/// Whether the sender is a stranger: this device holds neither a correspondent record nor a
+/// contact row of it, and it is not the own account. A deleted contact, a deleted request and an
+/// evicted one are strangers again; the tombstone of a deletion is no contact row. The queue the
+/// message came through never counts.
+#[must_use]
+pub const fn is_stranger(sender: KnownSender) -> bool {
+    !(sender.own_account || sender.correspondent || sender.contact)
+}
+
+/// Whether a message of `sender` may go on: always while `refuses_strangers` is off, and only for
+/// a sender that is no stranger while it is on.
+///
+/// # Errors
+///
+/// [`RequestRefusal::Stranger`].
+pub const fn admit_sender(
+    refuses_strangers: bool,
+    sender: KnownSender,
+) -> Result<(), RequestRefusal> {
+    if refuses_strangers && is_stranger(sender) {
+        Err(RequestRefusal::Stranger)
+    } else {
+        Ok(())
+    }
 }
 
 /// Refuses session rows that total more than [`SESSION_BYTES_BOUND`] bytes. A total at the bound

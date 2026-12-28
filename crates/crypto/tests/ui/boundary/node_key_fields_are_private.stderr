@@ -1,23 +1,29 @@
 error[E0616]: field `0` of struct `OperatorKey` is private
- --> tests/ui/boundary/node_key_fields_are_private.rs:7:18
-  |
-7 |     let _ = &key.0;
-  |                  ^ private field
+  --> tests/ui/boundary/node_key_fields_are_private.rs:15:18
+   |
+15 |     let _ = &key.0;
+   |                  ^ private field
 
 error[E0616]: field `0` of struct `NodeSecret` is private
- --> tests/ui/boundary/node_key_fields_are_private.rs:8:21
-  |
-8 |     let _ = &secret.0;
-  |                     ^ private field
+  --> tests/ui/boundary/node_key_fields_are_private.rs:16:21
+   |
+16 |     let _ = &secret.0;
+   |                     ^ private field
 
 error[E0616]: field `0` of struct `NodeIdentitySeed` is private
- --> tests/ui/boundary/node_key_fields_are_private.rs:9:19
-  |
-9 |     let _ = &seed.0;
-  |                   ^ private field
+  --> tests/ui/boundary/node_key_fields_are_private.rs:17:19
+   |
+17 |     let _ = &seed.0;
+   |                   ^ private field
 
 error[E0616]: field `0` of struct `NodeHedgeKey` is private
-  --> tests/ui/boundary/node_key_fields_are_private.rs:10:20
+  --> tests/ui/boundary/node_key_fields_are_private.rs:18:20
    |
-10 |     let _ = &hedge.0;
+18 |     let _ = &hedge.0;
    |                    ^ private field
+
+error[E0616]: field `0` of struct `NetworkKey` is private
+  --> tests/ui/boundary/node_key_fields_are_private.rs:19:26
+   |
+19 |     let _ = &network_key.0;
+   |                          ^ private field

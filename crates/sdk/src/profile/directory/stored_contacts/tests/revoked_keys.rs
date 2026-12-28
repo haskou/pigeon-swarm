@@ -278,12 +278,14 @@ fn the_same_list_served_again_does_not_bring_a_revoked_device_back() {
     assert!(alone.active_device(device(2)).is_some());
 }
 
+mod added_devices;
 mod cap;
 mod device_notices;
 pub(super) mod floor_implied;
 mod fork;
 mod key_set;
 mod notice_bound;
+mod stored_notices;
 
 #[test]
 fn a_contact_written_with_no_revoked_key_loads_with_none() {
@@ -305,7 +307,7 @@ fn a_stored_record_of_the_retired_format_two_does_not_load() {
     let story = Story::new();
     story.accept(&profile, &story.listing_v6).unwrap();
     super::damage_stored_record(&profile, |record| {
-        assert_eq!(record[0], 5);
+        assert_eq!(record[0], 6);
         record[0] = 2;
     });
     drop(profile);

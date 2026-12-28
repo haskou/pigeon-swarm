@@ -2,9 +2,11 @@
 //! The delete of a contact: one transaction removes every record of the account and writes its
 //! tombstone, leaves every other account whole, and rolls back to the state before it when any
 //! step fails (ADR 0011 section 2.6.7, "The tombstone"). Real `SQLCipher` files; each family is
-//! planted through the module that writes it, except the grant, the notices and the trust record,
-//! which are planted by their documented names because the delete removes them without reading.
+//! planted through the module that writes it, except the grant, which is planted by its documented
+//! name. The bytes of the grant, the notices and the trust record are no real ones, because the
+//! delete removes the rows without reading them.
 
+use pigeon_core::history::row_id::RowId;
 use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::outbox::MessageId;
 use pigeon_core::outbox::attempt::Attempt;
@@ -19,9 +21,12 @@ use pigeon_store::contacts::{held_account_of_claim, load, load_tombstone, replac
 use pigeon_store::database::Database;
 use pigeon_store::error::{ContactError, StoreError};
 use pigeon_store::outbox::{
-    QueuedCopy, Route, delivery_state, drop_for_deleted_contact_in, enqueue_in, finish_in,
+    NewUnsentText, QueuedCopy, Route, SealedBlob, delivery_state, drop_for_deleted_contact_in,
+    enqueue_in, finish_in, store_unsent_in,
 };
-use pigeon_store::{correspondents, grant_fanout, history, public_profiles};
+use pigeon_store::{
+    contact_device_notices, correspondents, grant_fanout, heard_from, history, public_profiles,
+};
 
 use super::support::{
     ALICE_SEED, BOB_SEED, Profile, account_of, contact, record_name, revoked_key, signed,
@@ -32,19 +37,22 @@ use crate::shared::plant_contact_row;
 const NOW: u64 = 1_800_000_000;
 
 /// Every family of records that names an account, by the prefix of its record names.
-const FAMILIES: [&str; 12] = [
+const FAMILIES: [&str; 15] = [
     "contact.v1.",
     "contact.tombstone.v1.",
     "contact.profile.v1.",
     "contact.device_notices.v1.",
     "correspondent.v1.",
+    "heard-from.v1.",
     "trust.v1.",
+    "kept-nodes.v1.",
     "grant.v1.",
     "linking.fanout.v1.",
     "history.v1.",
     "outbox.q.v1.",
     "outbox.s.v1.",
     "outbox.t.v1.",
+    "outbox.u.v1.",
 ];
 
 /// The device ids planted for each account.
@@ -66,7 +74,7 @@ fn message_id(account_byte: u8, number: u8) -> MessageId {
 
 fn copy(id: MessageId, attempt: Attempt) -> QueuedCopy {
     let route = Route::Mailbox { network: vec![1] };
-    QueuedCopy::new(id, NOW, route, attempt, vec![1, 2, 3]).unwrap()
+    QueuedCopy::new(id, NOW, route, attempt, SealedBlob::for_tests(&[1, 2, 3])).unwrap()
 }
 
 /// The copies planted for one account: per device a control copy still queued and a text that a
@@ -78,8 +86,9 @@ struct Planted {
 }
 
 /// Plants a row of every family for the account of `seed`: the contact (with a revoked key),
-/// notices, a profile, a correspondent, a trust record, a grant, a fan-out record, a
-/// conversation and, per device, one queued control copy and one text a node took.
+/// notices, a profile, a correspondent, the mark that it wrote, a trust record, kept nodes, a
+/// grant, a fan-out record, a conversation, an unsent text and, per device, one queued control copy
+/// and one text a node took.
 fn plant(profile: &Profile, seed: &[u8], tag: u8) -> Planted {
     let database = &profile.database;
     let settings = OutboxSettings::default();
@@ -124,16 +133,14 @@ fn plant(profile: &Profile, seed: &[u8], tag: u8) -> Planted {
         queued.push((address.clone(), control));
         awaiting.push((address, text));
     }
-    database
-        .put(&format!("contact.device_notices.v1.{digits}"), b"notices")
-        .unwrap();
+    contact_device_notices::plant_row_for_a_test(database, &account, b"notices").unwrap();
     public_profiles::replace_contact(database, &account, None, &signed(1, b"profile")).unwrap();
-    correspondents::add(database, &account).unwrap();
-    database
-        .put(&format!("trust.v1.{digits}"), &[1, 1, 0, 0])
-        .unwrap();
+    correspondents::add_for_a_test(database, &account).unwrap();
+    heard_from::plant_row_for_a_test(database, &account, &[1]).unwrap();
+    correspondents::trust::plant_row_for_a_test(database, &account, &[1, 1, 0, 0]).unwrap();
     let grant = format!("grant.v1.{digits}.{}.7075626c6963", "01".repeat(32));
-    database.put(&grant, b"grant").unwrap();
+    pigeon_store::received_grants::plant_row_for_a_test(database, &grant, b"grant").unwrap();
+    pigeon_store::kept_nodes::plant_row_for_a_test(database, &account, b"nodes").unwrap();
     database
         .transaction(|transaction| grant_fanout::add_pending_in(transaction, account.as_bytes()))
         .unwrap();
@@ -145,6 +152,7 @@ fn plant(profile: &Profile, seed: &[u8], tag: u8) -> Planted {
                 &account,
                 1,
                 b"hello",
+                &pigeon_store::history::SentRow::to_one_device(),
             )?;
             history::record_sent(
                 transaction,
@@ -152,8 +160,18 @@ fn plant(profile: &Profile, seed: &[u8], tag: u8) -> Planted {
                 &account,
                 2,
                 b"again",
+                &pigeon_store::history::SentRow::to_one_device(),
             )
         })
+        .unwrap();
+    let unsent = NewUnsentText {
+        id: RowId::from_bytes([tag; 16]),
+        time_ms: NOW * 1_000,
+        network: &[1],
+        text: b"not sent yet",
+    };
+    database
+        .transaction(|transaction| store_unsent_in(transaction, &settings, &account, &unsent, None))
         .unwrap();
     Planted {
         account,
@@ -286,7 +304,7 @@ fn an_account_that_is_no_contact_is_refused_with_a_typed_error_and_nothing_is_wr
     let database = &profile.database;
     let (stranger, _) = account_of(BOB_SEED);
     // Records of other families under the account of a stranger stay: only a contact is deleted.
-    correspondents::add(database, &stranger).unwrap();
+    correspondents::add_for_a_test(database, &stranger).unwrap();
     database
         .transaction(|transaction| {
             history::record_sent(
@@ -295,6 +313,7 @@ fn an_account_that_is_no_contact_is_refused_with_a_typed_error_and_nothing_is_wr
                 &stranger,
                 1,
                 b"kept",
+                &pigeon_store::history::SentRow::to_one_device(),
             )
         })
         .unwrap();

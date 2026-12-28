@@ -34,7 +34,14 @@ fn password_only_calls_take_the_charter(
 ) {
     let _ = create_password_only(password, environment, charter);
     let _ = create_password_only_with_seed(password, seed, clock, environment, charter);
-    let _ = unlock_password_only(wrapped, password, RamPolicy::Checked, environment, charter);
+    let _ = unlock_password_only(
+        wrapped,
+        password,
+        RamPolicy::Checked,
+        &|| {},
+        environment,
+        charter,
+    );
     let _ = change_password(wrapped, password, password, environment, charter);
 }
 
@@ -55,6 +62,7 @@ fn factor_calls_take_the_charter(
         Some(password),
         access(),
         RamPolicy::Checked,
+        &|| {},
         environment,
         charter,
     );

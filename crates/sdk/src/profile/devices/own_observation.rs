@@ -5,7 +5,9 @@
 //!
 //! Two writers of the observed set, and only two. A received list goes through
 //! `ObservedTransition::observe_received` before it is verified or joined,
-//! since a verify-then-join would drop keys at the cap of 1 024; no received
+//! since a verify-then-join would drop keys at the cap of 1 024. A learning
+//! exit verifies the list it was served first, with no held list and so with no
+//! join, and observes the `VerifiedOwnList` that proves it; no other received
 //! path may call `observe_verified`. The keep (`Profile::keep_byte_records`
 //! for a list of bytes, `Profile::keep_signed_records` for a list a gated
 //! operation signed) joins the list before its first request leaves; only a
@@ -17,6 +19,7 @@
 //! device are refused.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
+use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::{
     account::AccountId,
     device_auth::DeviceAuthPublicKey,
@@ -38,6 +41,7 @@ use pigeon_crypto::{
 use pigeon_platform::error_chain::chain_text;
 use pigeon_store::{
     database::Transaction,
+    error::StoreError,
     offered_keys::OfferedKeys,
     own_device_notices::{self, ChangeId as StoreChangeId},
 };
@@ -55,6 +59,10 @@ pub use self::notices::{
     StoredNotice,
 };
 pub use self::queries::AnswerError;
+#[cfg(test)]
+use self::read_back_hook::before_read_back;
+#[cfg(test)]
+pub(crate) use self::read_back_hook::set_before_read_back;
 use crate::profile::Profile;
 use crate::{
     error::{RecordCause, SdkError},
@@ -69,6 +77,8 @@ mod events;
 mod intended_check;
 mod notices;
 mod queries;
+#[cfg(test)]
+mod read_back_hook;
 mod rotation_join;
 
 /// A keep of bytes that no gated operation signed through the keep path (ADR
@@ -80,7 +90,7 @@ pub(in crate::profile) enum ByteKeep<'a> {
     /// before any baseline exists, take this form.
     Plain(&'a [u8]),
     /// The first list of a new account: its baseline observation, with the
-    /// own key listed. [`Profile::keep_created_records`] makes it, and it asks
+    /// own key listed. [`Profile::keep_created_records_with`] makes it, and it asks
     /// for the witness only account creation holds.
     Creation(&'a [u8]),
     /// The first keep of a recovery from the seed: stored with the
@@ -175,7 +185,11 @@ impl Profile {
         keys: &AccountKeys,
         bytes: &[u8],
     ) -> Result<(), SdkError> {
-        self.observe_attempts(account_id, keys, bytes, None)
+        self.observe_attempts(|transaction| {
+            Ok(self
+                .observe_received_own_list_in(transaction, account_id, keys, bytes)?
+                .change)
+        })
     }
 
     /// As [`Profile::observe_received_own_list`], inside `transaction`, for a
@@ -190,11 +204,9 @@ impl Profile {
         bytes: &[u8],
     ) -> Result<Kept, SdkError> {
         let own_key = self.signer.public_key()?;
-        let observed = own_device_notices::load_observed_set_in(transaction, account_id)
+        let (observed, anchor) = own_device_notices::load_observation_in(transaction, account_id)
             .map_err(own_store_error)?;
-        let Some(anchor) = own_device_notices::load_own_anchor_in(transaction, account_id)
-            .map_err(own_store_error)?
-        else {
+        let Some(anchor) = anchor else {
             return Ok(Kept::default());
         };
         check_anchor_key(&anchor, &own_key)?;
@@ -206,6 +218,33 @@ impl Profile {
             }
             Err(other) => return Err(own_record_error(other)),
         };
+        let change = self.commit_transition_in(transaction, &transition)?;
+        Ok(Kept {
+            change,
+            transition: Some(transition),
+        })
+    }
+
+    /// Observes `served`, a list of a learning exit, inside `transaction`, with
+    /// no second check of what its verification checked. [`VerifiedOwnList`]
+    /// verifies with no held list, so the list is whole: the step sees every key
+    /// of it, also at the cap of the observed set. Returns as
+    /// [`Profile::observe_received_own_list_in`].
+    fn observe_served_list_in(
+        &self,
+        transaction: &Transaction<'_>,
+        account_id: &AccountId,
+        served: &VerifiedOwnList,
+    ) -> Result<Kept, SdkError> {
+        let own_key = self.signer.public_key()?;
+        let (observed, anchor) = own_device_notices::load_observation_in(transaction, account_id)
+            .map_err(own_store_error)?;
+        let Some(anchor) = anchor else {
+            return Ok(Kept::default());
+        };
+        check_anchor_key(&anchor, &own_key)?;
+        let transition = ObservedTransition::observe_verified(served.list(), &observed, &anchor)
+            .map_err(own_record_error)?;
         let change = self.commit_transition_in(transaction, &transition)?;
         Ok(Kept {
             change,
@@ -227,9 +266,7 @@ impl Profile {
         offered_before: Option<&OfferedKeys>,
     ) -> Result<(Kept, KeptDeviceList), SdkError> {
         let own_key = self.signer.public_key()?;
-        let observed = own_device_notices::load_observed_set_in(transaction, account_id)
-            .map_err(own_store_error)?;
-        let anchor = own_device_notices::load_own_anchor_in(transaction, account_id)
+        let (observed, anchor) = own_device_notices::load_observation_in(transaction, account_id)
             .map_err(own_store_error)?;
         let Some(anchor) = anchor else {
             return Ok((Kept::default(), keep.into_intended().without_exemption()));
@@ -262,9 +299,7 @@ impl Profile {
         keep: ByteKeep<'_>,
     ) -> Result<Kept, SdkError> {
         let own_key = self.signer.public_key()?;
-        let observed = own_device_notices::load_observed_set_in(transaction, account_id)
-            .map_err(own_store_error)?;
-        let anchor = own_device_notices::load_own_anchor_in(transaction, account_id)
+        let (observed, anchor) = own_device_notices::load_observation_in(transaction, account_id)
             .map_err(own_store_error)?;
         let transition = match (&anchor, keep) {
             (None, ByteKeep::Creation(_)) => {
@@ -289,20 +324,22 @@ impl Profile {
         })
     }
 
-    /// Queues the event of the notices a commit raised. Called after the
-    /// commit, never inside it (ADR 0027 section 2.5). A notice that cannot be
-    /// read back stays in the store and is reported at the next unlock.
+    /// Wakes the owned handle and, when a stream was taken, queues the event of
+    /// the notices a commit raised. Called after the commit, never inside it (ADR 0027 section
+    /// 2.5). The wake comes first and does not depend on the read-back: the
+    /// notices are stored, so a front end that is told to list them finds them
+    /// even when the read for the event fails: the notice stays in the store and
+    /// is reported when a stream is taken.
     pub(in crate::profile) fn report(&self, change: Option<StoreChangeId>) {
         let Some(change_id) = change else {
             return;
         };
-        match own_device_notices::notices(&self.database) {
-            Ok(all) => {
-                let notices: Vec<StoredNotice> = all
-                    .iter()
-                    .filter(|notice| notice.change_id() == change_id)
-                    .map(StoredNotice::from_store)
-                    .collect();
+        self.events.wake();
+        if !self.events.is_taken() {
+            return;
+        }
+        match self.read_back(change_id) {
+            Ok(notices) => {
                 self.events.emit(OwnDeviceEvent::OwnDeviceListNotice {
                     change_id: ChangeId::from_store(change_id),
                     notices,
@@ -312,6 +349,19 @@ impl Profile {
                 tracing::warn!(error = %chain_text(&error), "raised notices could not be read back for the event");
             }
         }
+    }
+
+    /// The notices of `change_id` as the store holds them now, in ascending notice id
+    /// order.
+    fn read_back(&self, change_id: StoreChangeId) -> Result<Vec<StoredNotice>, StoreError> {
+        if let Some(fault) = before_read_back() {
+            return Err(fault);
+        }
+        Ok(own_device_notices::notices(&self.database)?
+            .iter()
+            .filter(|notice| notice.change_id() == change_id)
+            .map(StoredNotice::from_store)
+            .collect())
     }
 }
 
@@ -343,6 +393,12 @@ fn check_anchor_key(
             RecordError::InvalidKey,
         )))
     }
+}
+
+/// Nothing runs before the read-back of a report in a product build.
+#[cfg(not(test))]
+const fn before_read_back() -> Option<StoreError> {
+    None
 }
 
 #[cfg(test)]

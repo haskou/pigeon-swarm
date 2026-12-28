@@ -10,15 +10,22 @@ use crate::directory::NodeGate;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::handle::index_key::{HandleIndexKey, IndexKind};
+use pigeon_crypto::handle::name::HandleName;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
+use pigeon_crypto::identity_records::handle_entry::HandleEntryDraft;
 use pigeon_crypto::mothers;
+use pigeon_proto::handle_entry::HandleKind;
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, IdentityDoc, NetworkId, Profile, Signed};
 use rusqlite::Connection;
 
 use super::RecordStoreError;
 use super::device_list::{DevicePurge, PurgeScope, SqliteDeviceListStore};
-use super::identity_doc::{IdentityAdmission, ServedNetworks, SqliteIdentityDocStore};
+use super::handle_entry::{
+    HandlePublish, HandlePublishOutcome, HandleStore as _, HandleStoreSetup, SqliteHandleStore,
+};
+use super::identity_doc::{IdentityAdmission, NetworkAdmission, SqliteIdentityDocStore};
 use super::profile::SqliteProfileStore;
 
 /// Two canonical test seeds (the vectors of ADR 0001 section 2.4, test
@@ -48,16 +55,22 @@ pub(super) fn doc_with_pq_key_of(
     .unwrap()
 }
 
-/// An admission policy that takes up to `max_identities` identities that list
-/// one of the `served` networks.
-pub(super) fn open_admission(max_identities: u64, served: &[&str]) -> IdentityAdmission {
-    let networks = served
-        .iter()
-        .map(|name| NetworkId::new(name.as_bytes().to_vec()).unwrap());
-    IdentityAdmission::Open {
-        max_identities: std::num::NonZeroU64::new(max_identities).unwrap(),
-        served_networks: ServedNetworks::new(networks).unwrap(),
-    }
+/// The admission of the set of `network` that takes up to `max_identities`
+/// identities.
+pub(super) fn open_admission(max_identities: u64, network: &str) -> NetworkAdmission {
+    let max_identities = std::num::NonZeroU64::new(max_identities).unwrap();
+    NetworkAdmission::new(
+        NetworkId::new(network.as_bytes().to_vec()).unwrap(),
+        IdentityAdmission::Open { max_identities },
+    )
+}
+
+/// The admission of the set of `network` that takes no new identity.
+pub(super) fn closed_admission(network: &str) -> NetworkAdmission {
+    NetworkAdmission::new(
+        NetworkId::new(network.as_bytes().to_vec()).unwrap(),
+        IdentityAdmission::Closed,
+    )
 }
 
 /// A third account, for the tests that need more than Alice and Bob.
@@ -137,11 +150,11 @@ pub(super) struct Directory {
 
 impl Directory {
     pub(super) fn new() -> Self {
-        Self::with_admission(IdentityAdmission::Closed)
+        Self::with_admission(closed_admission("public"))
     }
 
     /// As [`new`](Self::new), for a node with an admission policy.
-    pub(super) fn with_admission(admission: IdentityAdmission) -> Self {
+    pub(super) fn with_admission(admission: NetworkAdmission) -> Self {
         Self::with_gate(
             admission,
             crate::records::verification_gate::roomy_gate_for_tests(),
@@ -151,7 +164,7 @@ impl Directory {
     /// As [`with_admission`](Self::with_admission), with the verification `gate`
     /// that every store of the node shares: a test that fills the gate passes
     /// its own.
-    pub(super) fn with_gate(admission: IdentityAdmission, gate: NodeGate) -> Self {
+    pub(super) fn with_gate(admission: NetworkAdmission, gate: NodeGate) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("directory.db");
         let docs = Arc::new(
@@ -173,6 +186,41 @@ impl Directory {
             gate,
             _files: directory,
         }
+    }
+
+    /// Gives `account` a place by a username record in the network `public`, as this node stored it
+    /// while it took new identities. The account gets no document.
+    pub(super) fn hold_place_by_username(&self, account: &mothers::Account) {
+        let network_id = NetworkId::new(b"public".to_vec()).unwrap();
+        let name = HandleName::from_canonical(b"alice").unwrap();
+        let record = account
+            .signer()
+            .handle_entry(&HandleEntryDraft {
+                kind: HandleKind::Entry,
+                index: IndexKind::Name,
+                name: &name,
+                network_id: &network_id,
+                version: 1,
+                clock_now: 1_800_000_000,
+                supersedes: None,
+            })
+            .unwrap();
+        let handles = SqliteHandleStore::open(
+            &self.path,
+            open_admission(10, "public"),
+            HandleStoreSetup::for_tests(),
+            self.gate.clone(),
+        )
+        .unwrap();
+        let outcome = handles
+            .publish(&HandlePublish {
+                index_kind: IndexKind::Name,
+                network_id: &network_id,
+                index_key: *HandleIndexKey::name(&name).as_bytes(),
+                record: &record,
+            })
+            .unwrap();
+        assert_eq!(outcome, HandlePublishOutcome::Stored { version: 1 });
     }
 
     /// Another handle on the same file with a cold key cache (the node

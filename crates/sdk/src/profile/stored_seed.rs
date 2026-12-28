@@ -12,7 +12,7 @@ use pigeon_crypto::{account::AccountId, seed::Seed};
 use pigeon_key_protection::binding::check_account;
 
 use super::{Profile, ProfileError};
-use crate::device_account::DeviceAccount;
+use crate::{device_account::DeviceAccount, error::SdkError};
 
 /// Where an open takes the seed from.
 #[derive(Clone, Copy)]
@@ -62,5 +62,14 @@ impl Profile {
     /// As [`Profile::open_existing_in`] for the sealed seed.
     pub fn device_account(&self) -> Result<DeviceAccount, ProfileError> {
         self.stored_account().map(DeviceAccount::of)
+    }
+
+    /// As [`Profile::device_account`], for work that needs the account and says nothing of why it
+    /// cannot be opened.
+    ///
+    /// # Errors
+    /// [`SdkError::SeedUnreadable`] for any failure.
+    pub(crate) fn unsealed_account(&self) -> Result<DeviceAccount, SdkError> {
+        self.device_account().map_err(|_| SdkError::SeedUnreadable)
     }
 }

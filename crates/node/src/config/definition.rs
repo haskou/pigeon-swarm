@@ -17,23 +17,23 @@ use super::{
     directory_budgets::DirectoryBudgetArgs, handle_limits::HandleArgs, id,
     identity_admission::IdentityAdmissionArgs, intro::IntroArgs, invitation_command,
     invitation_source, mailbox_admission::MailboxAdmissionArgs, mailbox_budgets::MailboxBudgetArgs,
-    mailbox_jobs::MailboxJobArgs, node_proof::NodeProofArgs, notify_limits::NotifyArgs,
-    peer_cache::PeerCacheArgs, port_range::PortRangeArgs, verification_limits::VerificationArgs,
-    write::WriteArgs,
+    mailbox_jobs::MailboxJobArgs, network_member_command, node_proof::NodeProofArgs,
+    notify_limits::NotifyArgs, peer_cache::PeerCacheArgs, port_range::PortRangeArgs,
+    private_networks::PrivateNetworkArgs, verification_limits::VerificationArgs, write::WriteArgs,
 };
 
-/// The whole program: `pigeon-node` and its `health`, `admission-token`,
+/// The whole program: `pigeon-node` and its `health`, `admission-token`, `network-member`,
 /// `invitation create` and `operator-key create` commands.
 pub(super) fn command() -> ClapCommand {
     ClapCommand::new("pigeon-node")
         .version(env!("CARGO_PKG_VERSION"))
-        .about("Pigeon Swarm node (public network)")
+        .about("Pigeon Swarm node")
         .group(ArgGroup::new("Config").multiple(true))
-        .group(ArgGroup::new("IdentityAdmissionArgs").multiple(true).args([
-            id::ALLOW_NEW_IDENTITIES,
-            id::MAX_IDENTITIES,
-            id::SERVED_NETWORKS,
-        ]))
+        .group(
+            ArgGroup::new("IdentityAdmissionArgs")
+                .multiple(true)
+                .args([id::ALLOW_NEW_IDENTITIES, id::MAX_IDENTITIES]),
+        )
         .group(ArgGroup::new("IntroArgs").multiple(true))
         .group(
             ArgGroup::new("LinkingArgs")
@@ -80,6 +80,7 @@ pub(super) fn command() -> ClapCommand {
                 .multiple(true)
                 .args([id::PORT_RANGE_START, id::PORT_RANGE_END]),
         )
+        .group(PrivateNetworkArgs::group())
         .group(
             ArgGroup::new("NotifyArgs")
                 .multiple(true)
@@ -112,6 +113,7 @@ pub(super) fn command() -> ClapCommand {
         .args(MailboxBudgetArgs::arguments())
         .args(DirectoryBudgetArgs::arguments())
         .args(PortRangeArgs::arguments())
+        .args(PrivateNetworkArgs::arguments())
         .args(NotifyArgs::arguments())
         .args(NodeProofArgs::arguments())
         .args(PeerCacheArgs::arguments())
@@ -120,6 +122,7 @@ pub(super) fn command() -> ClapCommand {
         .arg(invitation_source::argument())
         .subcommand(health())
         .subcommand(admission_token_command::definition())
+        .subcommand(network_member_command::definition())
         .subcommand(invitation_command::definition())
         .subcommand(operator_key())
 }

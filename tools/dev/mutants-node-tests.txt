@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # The node-driving tests: the tests that start the prebuilt `pigeon-node` (`PIGEON_NODE_BIN`, docs/dev.md, "Group-run mutants"). One nextest
 # filterset, written here and nowhere else, read by `ms_node_filter` (tools/dev/mutants-scope.sh). A generated mutant scope that removes
-# the prebuilt node (a package inside the node closure, or more than one job: `pn_decide` says REMOVE) runs its baseline, its mutant run
+# the prebuilt node (a package inside the node closure: `pn_decide` says REMOVE) runs its baseline, its mutant run
 # and its scope check with `not (<this set>)`; a scope that keeps the node runs every test. Why: against an unmutated node, a killer of a
 # mutated test-side library (an encode step, a domain or KDF label) fails on the version skew and would count as a false kill.
 # Both errors fail closed: a node-driving test missing here fails the baseline of a removed-node scope (exit 4, red); an extra test only

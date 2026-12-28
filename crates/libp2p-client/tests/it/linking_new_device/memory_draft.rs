@@ -26,14 +26,15 @@ pub(super) mod race;
 
 pub(super) const PASSWORD: &str = "linking new device memory password";
 
-/// The environment of a drafter: unknown memory (no raise) and a stopped
-/// clock. The Argon2id cost is the production one, which `test_cost` lowers for
+/// The environment of a drafter: unknown memory (no raise), a stopped clock and
+/// no key store. The Argon2id cost is the production one, which `test_cost` lowers for
 /// the callers that do not test the cost.
 fn drafter_environment() -> ProfileEnvironment {
     ProfileEnvironment::with_ports(
         Box::new(UnknownMemory),
         Box::new(ManualMonotonicClock::stopped()),
     )
+    .without_key_store()
 }
 
 /// The real drafter at the test cost of ADR 0002 section 2.3.
@@ -111,7 +112,10 @@ pub(super) async fn the_existing_device_lists_the_new_key(
         .confirm_account_number();
     let mut directory = DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(&scene.world.addresses[0])
+            .connect_directory(
+                pigeon_sdk::port::NetworkEntry::public(),
+                &scene.world.addresses[0],
+            )
             .await
             .unwrap(),
     );
@@ -261,7 +265,10 @@ async fn a_cancel_after_the_listing_leaves_the_key_listed_without_a_holder() {
     // R11: the list that names the key is still served, and nobody holds it.
     let mut directory = DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(&scene.world.addresses[0])
+            .connect_directory(
+                pigeon_sdk::port::NetworkEntry::public(),
+                &scene.world.addresses[0],
+            )
             .await
             .unwrap(),
     );

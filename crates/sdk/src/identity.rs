@@ -28,26 +28,42 @@ use pigeon_crypto::{
 use crate::{
     error::{SdkError, StoreCause},
     profile::{
-        Profile, ProfileError, Protection, environment::ProfileEnvironment,
+        Profile, ProfileError, Protection, UserAuthorization, environment::ProfileEnvironment,
         own_records::PublishedRecords,
     },
 };
 
 mod first_publication;
+mod first_resend;
+mod join_network;
+mod kept_first_records;
+mod opened_account;
 mod reconcile;
 mod revoke;
+mod revoke_in_networks;
+#[cfg(any(test, feature = "test-support"))]
+mod test_support;
 
-pub(crate) use revoke::publish_revocation;
-
+pub use join_network::{JoinNetworkError, JoinedNetwork};
+pub use opened_account::{
+    ConfirmedProfile, OpenedAccount, ResendOutcome, UnfinishedProfile, UnfinishedState,
+};
 pub use reconcile::{ReconcileError, Reconciled};
 
 /// The witness that the list being kept is the first one of a new account:
 /// the one operation whose list may start the observed set of the profile
 /// (ADR 0027 section 2.6, "Account creation") and list this device's own key
-/// without a notice. Only `DeviceIdentity::prepare_first_publication` (the first publication of
+/// without a notice. Only `DeviceIdentity::keep_first_records` (the first publication of
 /// [`DeviceIdentity::publish`]) makes one, and nothing outside this module can: the field is
 /// private.
 pub struct AccountCreation(());
+
+/// The witness for the tests of the keep, which stand in for account creation. A free function
+/// and not an associated one, so no message of the compiler about a hand-made witness points at it.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) const fn for_tests() -> AccountCreation {
+    AccountCreation(())
+}
 
 /// A seed that was made and not yet confirmed by the user.
 pub struct PendingIdentity {
@@ -129,6 +145,9 @@ impl ConfirmedIdentity {
     ///
     /// Use [`Profile::check_new_in`] first, before the seed is shown. Argon2id
     /// runs for about a second and uses 256 MiB.
+    ///
+    /// It uses the key store of this computer, in a test too. A test takes
+    /// `open_profile_in` with `test_cost()` or `without_key_store()`.
     ///
     /// # Errors
     /// [`ProfileError`]; [`ProfileError::AccountMismatch`] when a profile is
@@ -250,6 +269,25 @@ impl DeviceIdentity {
         self.profile.protection()
     }
 
+    /// Whether a first publication of this identity can still sign the first
+    /// records. `false` once a publication took the creation witness, whatever
+    /// failed after it, and for an identity made by recovery: no later
+    /// publish of it succeeds, at any node. Public data; it hands out no
+    /// capability (ADR 0014 section 2.13).
+    #[must_use]
+    pub const fn can_sign_first_records(&self) -> bool {
+        self.creation.is_some()
+    }
+
+    /// The [`UserAuthorization`] of the gated operations of this identity (spec
+    /// section 3.2): one line over [`Profile::authorize`].
+    ///
+    /// # Errors
+    /// As [`Profile::authorize`].
+    pub fn authorize(&self, password: &[u8]) -> Result<UserAuthorization, ProfileError> {
+        self.profile.authorize(password)
+    }
+
     /// Where the publication of this device's keys stands: a publication in
     /// progress and its node, when another node may take it over, and when the
     /// private keys of a replaced batch are wiped (ADR 0014 section 8, decision row
@@ -288,7 +326,7 @@ impl DeviceIdentity {
     clippy::needless_pass_by_value,
     reason = "a `map_err` function: the store error is moved out of the variant"
 )]
-fn custody_failure(error: crate::profile::ProfileError) -> SdkError {
+pub(crate) fn custody_failure(error: crate::profile::ProfileError) -> SdkError {
     match error {
         crate::profile::ProfileError::Store(StoreCause(store)) => {
             SdkError::Store(StoreCause(store))

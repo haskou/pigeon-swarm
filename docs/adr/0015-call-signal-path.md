@@ -66,7 +66,7 @@ whoever also sees the sender's connection can match the two by time.
 ### 2.2 Where it runs, and where it does not
 
 - It is a control-plane message under the cap of ADR 0009 section 2.7, over the same transports as the mailbox protocol (QUIC, or
-  TCP with `pnet`, Noise and Yamux; WebRTC-direct from a browser), inside the gated swarm (ADR 0009 §2.2). The client
+  TCP with `pnet`, TLS and Yamux; WebRTC-direct from a browser), inside the gated swarm (ADR 0009 §2.2). The client
   opens the connection, so a client behind a NAT needs no inbound port: the held `Listen` is an outbound request.
 - **No bulk data, no media.** The media of a call goes through the media relay of the call ADR. The signal is a few KiB.
 - The node never initiates a `Send` to another node: **no node-to-node forwarding, no gossip, no replication** (there is
@@ -119,7 +119,7 @@ whoever also sees the sender's connection can match the two by time.
 ### 2.5 What a node sees
 
 The node that gets a `Send` sees: the random `signal_id`, the padded size bucket, the time, the sender's IP address and
-the Noise `PeerId` of the connection. The node that holds a `Listen` sees: the `signal_id` and the listen public key, the
+the authenticated `PeerId` of the connection. The node that holds a `Listen` sees: the `signal_id` and the listen public key, the
 listener's IP and `PeerId`, and that it polls (so this device is online *at this IP*). It does **not** see, in any
 record or request: an `AccountId`, a sender or recipient account, a mailbox id (except by matching IP and `PeerId` with
 mailbox reads on the same node, below), the content, the call type, the media relay or the codec choice. It does not
@@ -239,7 +239,7 @@ fraction is unknown until nodes ship). The public option needs the service and a
 - The envelope is signed by the node's key and sealed with the network key, so a non-member can neither read nor forge
   it. A member cannot forge another member's capabilities; an insider can overwrite a slot (ADR 0010 O3), which can hide
   or inject a claim for a whole record but is the same failure as a liar (2.8.5).
-- **A client cannot read the slots.** It is not a member and never holds the `pnet` key (not built yet), and the
+- **A client cannot read the slots.** It is not a member and never holds the `pnet` key, and the
   record is sealed under a key derived from it. **Proposed, needs a decision (ADR 0010 §2.3.2):** the client's
   **member gateway**, which reads the slots as a member, answers one client-protocol request: for the derived key of
   2.3, it returns at most 8 `client_addresses` entries of the nearest records whose `capabilities` list
@@ -264,7 +264,7 @@ fraction is unknown until nodes ship). The public option needs the service and a
   there are none, on the order of one gateway it has chosen to trust, knowing that a liar can put its own nodes first.
   The gateway orders only what it can read of the slots (ADR 0010 O1, O3). The client runs no Identify (ADR 0018 §1.1):
   an absent service shows at protocol negotiation, the explicit "service absent" of 2.8.2 step 2.
-- *The client never uses its gateway as a signal node.* The client keeps at most two connections to a node, class U
+- *The client never uses its gateway as a signal node.* The client keeps two classes of connections to a node, class U
   (which carries `Listen`) and class N (which carries `Send`) (ADR 0021 section 2.13.1, which amends ADR 0018 §3.1
   item 2), so whichever of them carried a `Listen` or a `Send` to the gateway would let it read `signal_id`. The gateway leaves itself out of its
   answer, and the client drops any entry whose `/p2p` is the gateway's `PeerId`; 8 entries are returned for 5 needed, so
@@ -279,12 +279,13 @@ fraction is unknown until nodes ship). The public option needs the service and a
   (then the capability is a promise of the policy, and `signal_slack` can be 0 in practice). An option only.
 
 **2.8.4 Public network: the gateway resolves, as in a private one (proposed, needs decision).** A client cannot run the
-lookup or read Identify: its swarm runs `request_response` only, and ADR 0018 §3.3 requires an amendment for any other
-behaviour. It cannot hold a routing table either. So the public node the client is connected to answers **the same
-request as 2.8.3**: given the derived key it runs the lookup, walks down the result in order, reads each candidate's
-Identify list, and returns at most 8 client endpoints of the nearest nodes that list `/pigeon/signal/0`. Reasons: the
-client swarm stays as ADR 0018 §3.3 fixes it, there is one client implementation for both networks, and the derived key
-goes to one party that already knows the client's IP. The options rejected (5.7, 5.8) and the cost follow.
+lookup or read Identify: its swarm runs `request_response` and the notify behaviour of ADR 0036 only, and ADR 0018 §3.3
+requires an amendment for any further behaviour. It cannot hold a routing table either. So the public node the client is
+connected to answers **the same request as 2.8.3**: given the derived key it runs the lookup, walks down the result in
+order, reads each candidate's Identify list, and returns at most 8 client endpoints of the nearest nodes that list
+`/pigeon/signal/0`. Reasons: the client swarm stays as ADR 0018 §3.3 fixes it, there is one client implementation for
+both networks, and the derived key goes to one party that already knows the client's IP. The options rejected (5.7, 5.8)
+and the cost follow.
 
 *Cost.* One request per derived key, cached by the gateway and by the client; the gateway pays one lookup and up to 20
 candidate connections per uncached key. **Latency of an uncached first resolve:** the sender waits for it before the
@@ -318,7 +319,7 @@ parties, it sees the same key from two IPs and links them as contacts. It does n
 which go to the signal nodes over other connections with a fresh key (ADR 0018). The nodes on the lookup path see the
 derived key and the gateway's IP, not the client's.
 
-*The client never uses its gateway as a signal node.* A client keeps at most two connections to a node, class U for
+*The client never uses its gateway as a signal node.* A client keeps two classes of connections to a node, class U for
 `Listen` and class N for `Send` (ADR 0021 section 2.13.1, which amends ADR 0018 §3.1 item 2). A public gateway is a DHT server and can be among the closest nodes for the key, or return itself. If the
 client used it as a signal node, `Send` or `Listen` would run on a connection to the gateway, and the gateway would read
 `signal_id` and tie it to the derived key, the client's `PeerId` and its mailbox traffic. So the gateway leaves itself

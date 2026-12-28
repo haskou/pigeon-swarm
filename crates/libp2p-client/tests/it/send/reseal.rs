@@ -9,7 +9,10 @@
 //! its acknowledgement ends the copy under the id it had; an intro copy whose custodian ended
 //! custody is sealed again for the intro queue of the contact's other node; a copy nothing
 //! answers ends as failed, with the reason the grants of the sender give; and the original and
-//! the new seal both reach the receiver, which shows the text once.
+//! the new seal both reach the receiver, which shows the text once. A person who deleted the contact
+//! or the message request of the sender gets a text it wrote after that in a new request, and once
+//! that person adds the sender again both sides write to the mailbox of the other. When that person
+//! adds the sender again and writes, the texts it lost come at the next resend, with no wait.
 
 use std::{sync::Arc, time::Duration};
 
@@ -17,8 +20,9 @@ use pigeon_crypto::{clock::Clock, mailbox_write_proof::BlobDigest};
 use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_proto::mailbox_v1::{MailboxBlobDigest, MailboxBlobDigests};
 use pigeon_sdk::{
-    AccountId, ContactCard, DeliveryState, DeviceId, FailedReason, InboxOutcome, Messenger,
-    NodeRoles, Profile, PublishRequest, Receiver, ResendReport,
+    AccountId, ContactCard, DeliveryState, DeviceId, FailedReason, Handle, HandleLimits,
+    InboxOutcome, MessageRequestPageSize, Messenger, NodeRoles, OutgoingText, Profile,
+    PublishRequest, Receiver, ReceiverId, ResendReport,
     messenger::{Delivery, MIN_RECEIVE_POLL_INTERVAL, MessageId, SendReport},
     port::{NodeConnector, OwnMailboxNode as _},
 };
@@ -89,6 +93,28 @@ impl Party {
             _directory: directory,
         }
     }
+
+    /// The party after its application was closed and opened again: only the database is kept, and
+    /// the clock goes on.
+    pub(super) fn reopened(self) -> Self {
+        let Self {
+            profile,
+            account_id,
+            device,
+            clock,
+            _directory: directory,
+        } = self;
+        drop(profile);
+        let environment = test_cost_environment().with_wall_clock(clock.wall_clock());
+        let path = directory.path().join("profile.db");
+        Self {
+            profile: Profile::open_existing_in(&path, PASSWORD.as_bytes(), &environment).unwrap(),
+            account_id,
+            device,
+            clock,
+            _directory: directory,
+        }
+    }
 }
 
 pub(super) type PartyInbox<'a> =
@@ -96,6 +122,7 @@ pub(super) type PartyInbox<'a> =
 
 /// The device of a party: its messenger over the recording connector, its receiver and its card.
 pub(super) struct Device<'a> {
+    pub(super) profile: &'a Profile,
     pub(super) messenger: Messenger<'a, Recording>,
     pub(super) inbox: PartyInbox<'a>,
     pub(super) card: ContactCard,
@@ -110,8 +137,12 @@ impl<'a> Device<'a> {
     ) -> Self {
         let messenger = Messenger::new(connector, &party.profile, clock).unwrap();
         let inbox = messenger.publish_inbox(&network(), roles).await.unwrap();
-        let card = messenger.contact_card(roles).await.unwrap();
+        let card = messenger
+            .contact_card(&pigeon_sdk::NetworkId::public(), roles)
+            .await
+            .unwrap();
         Self {
+            profile: &party.profile,
             messenger,
             inbox,
             card,
@@ -138,6 +169,8 @@ impl<'a> Device<'a> {
             .accept(&mut self.inbox, to, &network())
             .await
             .unwrap()
+            .into_reply()
+            .unwrap()
     }
 
     /// The drain of the copies queued or awaiting for `to`, with the card that reaches it now.
@@ -153,7 +186,7 @@ impl<'a> Device<'a> {
     }
 
     pub(super) async fn next_message(&mut self) -> Vec<u8> {
-        support::text_of(&mut self.inbox).await
+        support::text_of(self.profile, &mut self.inbox).await
     }
 
     /// Waits until a control message was read.
@@ -178,7 +211,7 @@ pub(super) async fn granted(alice: &mut Device<'_>, bob: &mut Device<'_>) {
     let first = alice.send(&bob.card, b"first").await;
     assert_eq!(first.devices().len(), 1);
     assert_eq!(bob.next_message().await, b"first");
-    assert!(bob.accept(&alice.card).await.delivered_to_all());
+    assert!(bob.accept(&alice.card).await.taken_for_every_device());
     alice.next_control().await;
 }
 
@@ -228,6 +261,10 @@ async fn a_copy_a_node_took_and_the_receiver_lost_reaches_it_once_through_a_new_
     )
     .await;
     granted(&mut alice_device, &mut bob_device).await;
+    // Alice answered Bob's accept into his intro queue, never by `Put` (ADR 0021 section 2.16): Bob
+    // reads her grant before the text and answers it once into hers, and Alice reads that answer.
+    bob_device.next_control().await;
+    alice_device.next_control().await;
     let second = alice_device.send(&bob_device.card, b"second").await;
     assert_eq!(second.devices(), &[(bob.device, Delivery::Put)]);
     let id = second.copies()[0].id;
@@ -432,4 +469,284 @@ async fn the_original_and_the_new_seal_both_reach_bob_and_their_acknowledgements
         alice_device.resend(&bob, &bob_device.card).await,
         ResendReport::default()
     );
+}
+
+/// Bob behind the owned handle, as an application runs him: his wall clock moves with that of
+/// Alice, and the clock of his messenger can go ahead.
+struct Served {
+    handle: Handle,
+    receiver: ReceiverId,
+    card: ContactCard,
+    account_id: AccountId,
+    device: DeviceId,
+    wall: ManualClock,
+    messenger_clock: Arc<AheadClock>,
+    _directory: tempfile::TempDir,
+}
+
+impl Served {
+    async fn start(party: Party, roles: &NodeRoles) -> Self {
+        let Party {
+            profile,
+            account_id,
+            device,
+            clock: wall,
+            _directory: directory,
+        } = party;
+        drop(profile);
+        let messenger_clock = Arc::new(AheadClock::default());
+        let environment = test_cost_environment().with_wall_clock(wall.wall_clock());
+        let path = directory.path().join("profile.db");
+        let handle = Handle::spawn(
+            HandleLimits::default(),
+            Arc::clone(&messenger_clock) as Arc<dyn Clock>,
+            crate::support::connector(),
+            move || Profile::open_existing_in(&path, PASSWORD.as_bytes(), &environment),
+        )
+        .await
+        .unwrap();
+        let receiver = handle.publish_inbox(&network(), roles).await.unwrap();
+        let card = handle
+            .contact_card(&pigeon_sdk::NetworkId::public(), roles)
+            .await
+            .unwrap();
+        Self {
+            handle,
+            receiver,
+            card,
+            account_id,
+            device,
+            wall,
+            messenger_clock,
+            _directory: directory,
+        }
+    }
+
+    /// The next text, of a contact or of a message request.
+    async fn next_message(&self) -> Vec<u8> {
+        loop {
+            let outcome = self
+                .handle
+                .receive(self.receiver, WAIT, MIN_RECEIVE_POLL_INTERVAL)
+                .await
+                .unwrap();
+            if !matches!(outcome, InboxOutcome::Control) {
+                return support::message_through(&self.handle, outcome)
+                    .await
+                    .to_vec();
+            }
+        }
+    }
+
+    /// Reads both own queues until nothing is left, and shows no text.
+    async fn reads_no_text(&self) {
+        while let Some(outcome) = self.handle.poll(self.receiver).await.unwrap() {
+            assert!(matches!(outcome, InboxOutcome::Control), "a text was shown");
+        }
+    }
+
+    /// How many message requests the profile holds.
+    async fn requests(&self) -> usize {
+        let size = MessageRequestPageSize::new(10).unwrap();
+        let page = self.handle.message_requests(None, size).await.unwrap();
+        page.total()
+    }
+
+    async fn send(&self, to: &ContactCard, text: &[u8]) -> SendReport {
+        let text = OutgoingText::new(text.to_vec()).unwrap();
+        self.handle
+            .send(self.receiver, to, &network(), text)
+            .await
+            .unwrap()
+    }
+}
+
+/// Alice drains what waits for Bob.
+async fn resend_to(alice: &mut Device<'_>, bob: &Served) -> ResendReport {
+    alice
+        .messenger
+        .resend_queued(&mut alice.inbox, &bob.account_id, &bob.card, &network())
+        .await
+        .unwrap()
+}
+
+/// The wait goes by and one resend of Alice brings `text`, which Bob lost, into a new request.
+async fn comes_in_a_new_request(
+    alice: &mut Device<'_>,
+    clock: &ManualClock,
+    bob: &Served,
+    text: &[u8],
+) {
+    bob.reads_no_text().await;
+    assert_eq!(bob.requests().await, 0, "the text is lost so far");
+    clock.advance(PAST_THE_WAIT);
+    bob.wall.advance(PAST_THE_WAIT);
+
+    let report = resend_to(alice, bob).await;
+
+    assert_eq!(report.sent(), 2, "the first text too: {report:?}");
+    assert_eq!(bob.next_message().await, text);
+    bob.reads_no_text().await;
+    assert_eq!(bob.requests().await, 1);
+}
+
+/// Bob adds Alice again and each writes once: then both hold the grant of the other, and a new
+/// text of Alice is acknowledged.
+async fn both_write_to_the_mailbox_of_the_other(alice: &mut Device<'_>, bob: &Served) {
+    bob.handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &alice.card)
+        .await
+        .unwrap();
+    assert_eq!(bob.requests().await, 0, "the request became a chat");
+    bob.send(&alice.card, b"from bob").await;
+    assert_eq!(alice.next_message().await, b"from bob");
+    alice.send(&bob.card, b"from alice").await;
+    assert_eq!(bob.next_message().await, b"from alice");
+
+    let answer = bob.send(&alice.card, b"by put").await;
+    let sent = alice.send(&bob.card, b"acknowledged").await;
+
+    assert_eq!(answer.devices()[0].1, Delivery::Put);
+    assert_eq!(sent.devices(), &[(bob.device, Delivery::Put)]);
+    assert_eq!(alice.next_message().await, b"by put");
+    assert_eq!(bob.next_message().await, b"acknowledged");
+    let id = sent.copies()[0].id;
+    bob.messenger_clock.move_ahead(PAST_THE_FIRST_DELAY);
+    let alices_account = alice
+        .profile
+        .device_account()
+        .unwrap()
+        .account_id()
+        .unwrap();
+    let due = bob
+        .handle
+        .resend_queued(bob.receiver, &alices_account, &alice.card, &network())
+        .await
+        .unwrap();
+    assert!(due.sent() > 0, "{due:?}");
+    for _ in 0..due.sent() {
+        alice.next_control().await;
+    }
+    assert_eq!(alice.state(&id), DeliveryState::Acknowledged);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_to_a_person_who_deleted_the_contact_comes_in_a_new_request_and_both_write_again() {
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
+    let roles = roles_of(&address);
+    let alice = Party::published_at(&[&address]).await;
+    let mut alice_device = Device::on_the_system_clock(&alice, Recording::new(), &roles).await;
+    let bob = Served::start(Party::published_at(&[&address]).await, &roles).await;
+    alice_device.send(&bob.card, b"first").await;
+    assert_eq!(bob.next_message().await, b"first");
+    let accepted = bob
+        .handle
+        .accept(bob.receiver, &alice_device.card, &network())
+        .await
+        .unwrap();
+    assert!(accepted.into_reply().unwrap().taken_for_every_device());
+    alice_device.next_control().await;
+    bob.handle.delete_contact(&alice.account_id).await.unwrap();
+
+    let second = alice_device.send(&bob.card, b"second").await;
+
+    assert_eq!(second.devices(), &[(bob.device, Delivery::Put)]);
+    comes_in_a_new_request(&mut alice_device, &alice.clock, &bob, b"second").await;
+    both_write_to_the_mailbox_of_the_other(&mut alice_device, &bob).await;
+    bob.handle.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_to_a_person_who_deleted_the_request_comes_in_a_new_request_and_both_write_again() {
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
+    let roles = roles_of(&address);
+    let alice = Party::published_at(&[&address]).await;
+    let mut alice_device = Device::on_the_system_clock(&alice, Recording::new(), &roles).await;
+    let bob = Served::start(Party::published_at(&[&address]).await, &roles).await;
+    alice_device.send(&bob.card, b"first").await;
+    assert_eq!(bob.next_message().await, b"first");
+    bob.handle
+        .delete_message_request(&alice.account_id)
+        .await
+        .unwrap();
+
+    let second = alice_device.send(&bob.card, b"second").await;
+
+    assert_eq!(second.devices(), &[(bob.device, Delivery::Intro)]);
+    comes_in_a_new_request(&mut alice_device, &alice.clock, &bob, b"second").await;
+    both_write_to_the_mailbox_of_the_other(&mut alice_device, &bob).await;
+    bob.handle.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn texts_a_person_lost_come_at_once_when_that_person_adds_the_sender_again_and_writes() {
+    // About a hundred requests in a second, more than a node serves by default: it would refuse an
+    // acknowledgement, which then waits for its next try.
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
+    let roles = roles_of(&address);
+    let alice = Party::published_at(&[&address]).await;
+    let ahead = Arc::new(AheadClock::default());
+    let clock = Arc::clone(&ahead) as Arc<dyn Clock>;
+    let mut alice_device = Device::start(&alice, Recording::new(), &roles, clock).await;
+    let bob = Served::start(Party::published_at(&[&address]).await, &roles).await;
+    alice_device.send(&bob.card, b"first").await;
+    assert_eq!(bob.next_message().await, b"first");
+    let accepted = bob
+        .handle
+        .accept(bob.receiver, &alice_device.card, &network())
+        .await
+        .unwrap();
+    assert!(accepted.into_reply().unwrap().taken_for_every_device());
+    alice_device.next_control().await;
+    bob.handle.delete_contact(&alice.account_id).await.unwrap();
+    let mut lost = Vec::new();
+    for text in [b"second".as_slice(), b"third"] {
+        let sent = alice_device.send(&bob.card, text).await;
+        assert_eq!(sent.devices(), &[(bob.device, Delivery::Put)]);
+        lost.push(sent.copies()[0].id);
+    }
+    bob.reads_no_text().await;
+    bob.handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &alice_device.card)
+        .await
+        .unwrap();
+    bob.send(&alice_device.card, b"back").await;
+    assert_eq!(alice_device.next_message().await, b"back");
+
+    // Only the delay of the acknowledgement of "back" goes by, not a second of the wait.
+    ahead.move_ahead(PAST_THE_FIRST_DELAY);
+    let report = resend_to(&mut alice_device, &bob).await;
+
+    assert_eq!(
+        report.sent(),
+        3,
+        "the first text too, behind the acknowledgement of \"back\": {report:?}"
+    );
+    assert_eq!(bob.next_message().await, b"second");
+    assert_eq!(bob.next_message().await, b"third");
+    bob.reads_no_text().await;
+    assert_eq!(bob.requests().await, 0, "they are in the chat");
+    bob.messenger_clock.move_ahead(PAST_THE_FIRST_DELAY);
+    let acknowledged = bob
+        .handle
+        .resend_queued(
+            bob.receiver,
+            &alice.account_id,
+            &alice_device.card,
+            &network(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        acknowledged.sent(),
+        3,
+        "of the first text too: {acknowledged:?}"
+    );
+    for _ in 0..acknowledged.sent() {
+        alice_device.next_control().await;
+    }
+    for id in &lost {
+        assert_eq!(alice_device.state(id), DeliveryState::Acknowledged);
+    }
+    bob.handle.close().await.unwrap();
 }

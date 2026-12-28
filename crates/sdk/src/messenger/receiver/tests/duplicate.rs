@@ -76,14 +76,14 @@ async fn a_copy_refused_by_its_sender_time_is_confirmed_and_deleted_and_never_op
 }
 
 /// The profile of `fixture` holds an expired entry of `sender()` under `id(number)`.
-fn plant_expired(fixture: &Fixture, number: u8) {
+pub(super) fn plant_expired(fixture: &Fixture, number: u8) {
     fixture
         .scene
         .profile
         .plant_shown_id_for_a_test(&sender(), &id(number), (0, 0));
 }
 
-fn holds(fixture: &Fixture, number: u8) -> bool {
+pub(super) fn holds(fixture: &Fixture, number: u8) -> bool {
     fixture
         .scene
         .profile
@@ -170,13 +170,13 @@ async fn an_intro_read_that_fails_holds_the_sweep_back_until_the_intro_queue_is_
     let fixture = Fixture::new();
     plant_expired(&fixture, 1);
     let node = Node::default();
-    node.fail_intro_reads(true);
+    node.fail_reads(BlobSource::IntroQueue, true);
     let mut receiver = fixture.receiver(&node);
 
     receiver.poll().await.unwrap();
     assert!(holds(&fixture, 1), "the intro pages were not read");
 
-    node.fail_intro_reads(false);
+    node.fail_reads(BlobSource::IntroQueue, false);
     receiver.poll().await.unwrap();
     assert!(!holds(&fixture, 1), "both sources were read dry");
 }

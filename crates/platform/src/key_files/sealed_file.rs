@@ -155,10 +155,11 @@ fn read_sealed_as(path: &Path, user: u32) -> Result<Option<Vec<u8>>, SealedFileE
     read_capped_as(path, user, SEALED_FILE_READ_CAP)
 }
 
-/// The descriptor checks and the capped read of a node key file.
+/// The descriptor checks (on macOS with the extended ACL of the descriptor)
+/// and the capped read of a node key file.
 #[cfg(target_os = "linux")]
 fn read_capped_as(path: &Path, user: u32, cap: usize) -> Result<Option<Vec<u8>>, SealedFileError> {
-    use super::descriptor::{OpenFailure, classify_open_error, judge_descriptor};
+    use super::descriptor::{OpenFailure, classify_open_error, judge_opened};
     use super::refusal_error::refusal_error;
     use pigeon_fsio::key_file::open_no_follow;
 
@@ -181,7 +182,7 @@ fn read_capped_as(path: &Path, user: u32, cap: usize) -> Result<Option<Vec<u8>>,
         source,
     };
     let facts = opened.facts().map_err(read_error)?;
-    judge_descriptor(&facts, user).map_err(|refusal| refusal_error(path, user, refusal))?;
+    judge_opened(&opened, &facts, user).map_err(|refusal| refusal_error(path, user, refusal))?;
     let bytes = opened.read_at_most(cap).map_err(read_error)?;
     Ok(Some(bytes))
 }

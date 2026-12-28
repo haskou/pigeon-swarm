@@ -6,6 +6,7 @@
 use super::*;
 use crate::mailbox_write_key::MailboxWriteKey;
 use crate::received_write_key::ReceivedWriteKey;
+use pigeon_keys::test_support::libsignal_accepts;
 
 const TIMESTAMP: u64 = 1_792_800_000_000;
 
@@ -21,10 +22,16 @@ fn public(key: &MailboxWriteKey) -> MailboxWritePublicKey {
     key.public_key().expect("public key")
 }
 
+/// The whole message that the signer of a `Put` puts together.
+fn put_message(mailbox_id: &MailboxId, timestamp_ms: u64, digest: &BlobDigest) -> Vec<u8> {
+    let fields = MailboxWriteProof::signed_fields(mailbox_id, timestamp_ms, digest);
+    [MAILBOX_PUT_DOMAIN.as_bytes(), &fields].concat()
+}
+
 #[test]
 fn the_signed_bytes_are_the_domain_the_id_the_timestamp_and_the_digest() {
     let digest = BlobDigest::of(b"blob");
-    let signed = MailboxWriteProof::signed_bytes(&mailbox_id(7), 0x0102_0304_0506_0708, &digest);
+    let signed = put_message(&mailbox_id(7), 0x0102_0304_0506_0708, &digest);
     assert_eq!(signed.len(), 93);
     assert_eq!(&signed[..21], b"pigeon.mailbox-put.v1");
     assert_eq!(signed[21..53], [7; 32]);
@@ -101,30 +108,34 @@ fn a_proof_is_refused_under_another_key_mailbox_blob_or_timestamp() {
     );
 }
 
+/// Signed by the scalar: the typed signer admits no other domain.
 #[test]
 fn a_signature_over_another_domain_is_refused() {
     let key = write_key();
     let digest = BlobDigest::of(b"blob");
-    let mut signed = MailboxWriteProof::signed_bytes(&mailbox_id(1), TIMESTAMP, &digest);
+    let mut signed = put_message(&mailbox_id(1), TIMESTAMP, &digest);
     signed[..21].copy_from_slice(b"pigeon.mailbox-get.v1");
-    let signature = key.sign(&signed).expect("sign");
-    let proof =
-        MailboxWriteProof::from_parts(TIMESTAMP, signature.as_bytes()).expect("well-formed");
+    let signature = key.scalar().sign_whole_message(&signed).expect("sign");
+    let proof = MailboxWriteProof::from_parts(TIMESTAMP, &signature).expect("well-formed");
     assert_eq!(
         proof.verify(&public(&key), &mailbox_id(1), &digest),
         Err(MailboxProofError::InvalidSignature)
     );
 }
 
+/// Signed by the scalar: the typed signer of a mailbox key takes no domain of a
+/// write key.
 #[test]
 fn a_mailbox_key_signature_over_the_same_bytes_is_refused() {
     let write = write_key();
     let mailbox_key = crate::mailbox_key::MailboxKey::generate_for_tests().expect("mailbox key");
     let digest = BlobDigest::of(b"blob");
-    let signed = MailboxWriteProof::signed_bytes(&mailbox_id(1), TIMESTAMP, &digest);
-    let signature = mailbox_key.sign(&signed).expect("sign");
-    let proof =
-        MailboxWriteProof::from_parts(TIMESTAMP, signature.as_bytes()).expect("well-formed");
+    let signed = put_message(&mailbox_id(1), TIMESTAMP, &digest);
+    let signature = mailbox_key
+        .scalar()
+        .sign_whole_message(&signed)
+        .expect("sign");
+    let proof = MailboxWriteProof::from_parts(TIMESTAMP, &signature).expect("well-formed");
     assert_eq!(
         proof.verify(&public(&write), &mailbox_id(1), &digest),
         Err(MailboxProofError::InvalidSignature)
@@ -214,15 +225,20 @@ fn an_own_and_a_received_key_both_sign_through_the_signer_trait() {
     }
 }
 
-/// The message of the signer method is what `sign` builds, with
-/// the write domain in front; the one constructor is private to this file.
+/// The signer method of a received key puts the write domain in front of the
+/// fields; the one constructor of the fields is private to this file.
 #[test]
 fn the_message_of_the_signer_holds_the_write_domain_in_front() {
-    let signed = MailboxWriteProof::signed_bytes(&mailbox_id(7), TIMESTAMP, &BlobDigest::of(b"x"));
-    let message = sealed::SignedPutMessage::new(signed);
-    assert_eq!(&message.as_bytes()[..21], b"pigeon.mailbox-put.v1");
+    let digest = BlobDigest::of(b"x");
+    let fields = MailboxWriteProof::signed_fields(&mailbox_id(7), TIMESTAMP, &digest);
     let key = ReceivedWriteKey::from_grant_bytes(&[0x42; 32]);
-    let signature = key.sign_put(&message).expect("sign");
+    let signature = key
+        .sign_put(MAILBOX_PUT_DOMAIN, &sealed::PutFields::new(fields))
+        .expect("sign");
+    let message = put_message(&mailbox_id(7), TIMESTAMP, &digest);
+    assert_eq!(&message[..21], b"pigeon.mailbox-put.v1");
+    let public = key.public_key().expect("public").serialize();
+    assert!(libsignal_accepts(&public, &message, signature.as_bytes()));
     let proof = MailboxWriteProof::from_parts(TIMESTAMP, signature.as_bytes()).expect("parts");
     assert_eq!(
         proof.verify(

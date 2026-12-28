@@ -553,10 +553,16 @@ struct HookedNode {
 impl LinkingConnector for Hooked {
     type Node = HookedNode;
 
-    async fn connect_linking(&self, address: &str) -> Result<HookedNode, TransportError> {
+    async fn connect_linking(
+        &self,
+        network: &pigeon_sdk::NetworkId,
+        address: &str,
+    ) -> Result<HookedNode, TransportError> {
         self.hooks.connections.fetch_add(1, Ordering::SeqCst);
         Ok(HookedNode {
-            inner: crate::support::connector().connect_linking(address).await?,
+            inner: crate::support::connector()
+                .connect_linking(network, address)
+                .await?,
             hooks: self.hooks.clone(),
         })
     }
@@ -729,7 +735,7 @@ impl QueueAtNode {
 
 async fn connect_linking_node(address: &str) -> Libp2pNode<ClassN> {
     crate::support::connector()
-        .connect_linking(address)
+        .connect_linking(&pigeon_sdk::NetworkId::public(), address)
         .await
         .unwrap()
 }

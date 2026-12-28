@@ -11,6 +11,7 @@
 //! `INVALID`.
 //!
 //! [`port_registry`] keeps the listeners of one process on distinct ports.
+//! [`private_network`] decides which connections a private network accepts.
 //!
 //! [`logging`] holds the node's log filter, with the audited dependency caps that
 //! `RUST_LOG` cannot raise. `pigeon-node health` is [`status`], [`status_file`] and
@@ -32,15 +33,19 @@ pub mod invitation_cli;
 pub mod invitation_input;
 pub mod invitation_intake;
 pub mod linking;
+mod listen_address;
 pub mod logging;
 pub mod mailbox_v1;
 mod millis;
+pub mod network_member_cli;
+pub mod networks;
 pub mod node;
 pub mod node_proof;
 pub mod nonce_source;
 pub mod notify;
 pub mod peer_cache;
 pub mod port_registry;
+pub mod private_network;
 pub mod read_auth;
 pub mod records;
 pub mod registration;

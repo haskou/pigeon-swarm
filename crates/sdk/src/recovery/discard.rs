@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Removing a profile that a recovery made and then could not use, when the node
-//! never stored a `DeviceList` that names it.
+//! Removing a profile that a recovery made and that ends with nothing left to keep: no request that
+//! carries its key left the device, or a list a node serves revokes the key.
 
 use pigeon_key_protection::t1_store::T1Store;
 use pigeon_platform::error_chain::chain_text;
@@ -14,14 +14,16 @@ use crate::profile::Profile;
 /// no other process can open or create the profile in
 /// between).
 ///
-/// Only for a profile that no record from it ever reached a node: the keys in
-/// it signed nothing that was published, so removing it strands nothing. A
+/// Only for a profile whose key no node can hold as active: nothing of it was sent, or a verified
+/// served list revokes the key, so removing it strands nothing. A
 /// failure to remove a file, and what a removal kept, is logged by its class and
 /// not returned, because the error the caller reports is the one that ended the recovery; the
 /// leftover makes the next recovery on this path fail with `AlreadyExists` instead of reuse it, and
-/// a kept T1 name is removed by the next clean-up at this path.
+/// a kept T1 name is removed by the next clean-up at this path. The item goes from the key store of
+/// the environment the profile was made in.
 pub(super) fn discard_new_profile(profile: Profile) {
-    discard_through(profile, &PlatformFiles, &T1Store::of_this_target());
+    let source = profile.key_store();
+    discard_through(profile, &PlatformFiles, &source);
 }
 
 /// As [`discard_new_profile`], through `files`, the store's file-system port,

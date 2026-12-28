@@ -33,7 +33,7 @@ use pigeon_proto::mailbox_v1::MailboxBlobDigests;
 use super::{
     SEED_B, Scene,
     mesh::{Ask, Mesh, MeshDirectory, MeshOutbound},
-    opens_as_control, run,
+    run,
     scene::{NAMED_NODE, OWN_NODE, clock, two_node_roles},
 };
 use crate::{
@@ -42,11 +42,17 @@ use crate::{
     linking::InboxOutcome,
     mailbox_vault::MailboxVault as _,
     messenger::{Delivery, Messenger},
+    node_roles::NodeRoles,
     port::{DirectoryConnector, NodeConnector, OwnMailboxNode, SendPermit},
 };
 
 /// Class U: serves `blobs` as the own mailbox and confirms what it is asked to.
-struct ServesBlobs(Vec<Vec<u8>>);
+struct ServesBlobs {
+    blobs: Vec<Vec<u8>>,
+    address: String,
+    /// How many blobs each confirm named.
+    confirmed: Arc<Mutex<Vec<usize>>>,
+}
 
 impl OwnMailboxNode for ServesBlobs {
     fn register(
@@ -57,19 +63,24 @@ impl OwnMailboxNode for ServesBlobs {
         ready(Ok(()))
     }
 
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        crate::scripted::peer_id_at(&self.address)
+    }
+
     fn fetch(
         &mut self,
         _mailbox_key: &MailboxKey,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        ready(Ok(self.0.clone()))
+        ready(Ok(self.blobs.clone()))
     }
 
     fn confirm(
         &mut self,
         _mailbox_key: &MailboxKey,
         _confirm_ts_ms: u64,
-        _digests: &MailboxBlobDigests,
+        digests: &MailboxBlobDigests,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        self.confirmed.lock().unwrap().push(digests.len());
         ready(Ok(()))
     }
 }
@@ -82,6 +93,8 @@ struct Wiring {
     mesh: Mesh,
     mailbox: Vec<Vec<u8>>,
     directory_dials: Arc<Mutex<Vec<String>>>,
+    /// How many blobs of the own mailbox each confirm named.
+    confirmed: Arc<Mutex<Vec<usize>>>,
     /// Every directory connection fails.
     directory_down: bool,
 }
@@ -94,6 +107,7 @@ impl Wiring {
             mesh: mesh.clone(),
             mailbox,
             directory_dials: Arc::default(),
+            confirmed: Arc::default(),
             directory_down: false,
         }
     }
@@ -108,20 +122,36 @@ impl NodeConnector for Wiring {
     type Own = ServesBlobs;
     type Outbound = MeshOutbound;
 
-    async fn connect_own(&self, address: &str) -> Result<ServesBlobs, TransportError> {
-        let _ = self.mesh.connect_own(address).await?;
-        Ok(ServesBlobs(self.mailbox.clone()))
+    async fn connect_own(
+        &self,
+        network: &crate::NetworkId,
+        address: &str,
+    ) -> Result<ServesBlobs, TransportError> {
+        let _ = self.mesh.connect_own(network, address).await?;
+        Ok(ServesBlobs {
+            blobs: self.mailbox.clone(),
+            address: address.to_owned(),
+            confirmed: Arc::clone(&self.confirmed),
+        })
     }
 
-    async fn connect_outbound(&self, address: &str) -> Result<MeshOutbound, TransportError> {
-        self.mesh.connect_outbound(address).await
+    async fn connect_outbound(
+        &self,
+        entry: crate::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<MeshOutbound, TransportError> {
+        self.mesh.connect_outbound(entry, address).await
     }
 }
 
 impl DirectoryConnector for Wiring {
     type Node = MeshDirectory;
 
-    async fn connect_directory(&self, address: &str) -> Result<MeshDirectory, TransportError> {
+    async fn connect_directory(
+        &self,
+        entry: crate::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<MeshDirectory, TransportError> {
         self.directory_dials
             .lock()
             .unwrap()
@@ -129,13 +159,13 @@ impl DirectoryConnector for Wiring {
         if self.directory_down {
             return Err(TransportError::TimedOut);
         }
-        self.mesh.connect_directory(address).await
+        self.mesh.connect_directory(entry, address).await
     }
 }
 
-/// The scene after the fan-out: the first device of the correspondent has the
-/// blob of the new device for its mailbox, and the node serves the new device's
-/// records, as it does once the device published them.
+/// The scene after the fan-out: the intro queue of the first device of the
+/// correspondent took the blob of the new device, and the node serves the new
+/// device's records, as it does once the device published them.
 struct Fanned {
     scene: Scene,
     blob: Vec<u8>,
@@ -148,7 +178,16 @@ impl Fanned {
         let scene = Scene::new(&[(SEED_B, 1)]);
         run(&scene).await;
         let correspondent = &scene.correspondents[0];
-        let blob = scene.mesh.stored_in(correspondent.mailbox(1)).remove(0);
+        // The fan-out leaves the message in the intro queue of the device, never in its mailbox.
+        assert_eq!(
+            scene.mesh.all_put_attempts(),
+            0,
+            "the carried grant was not put"
+        );
+        let blob = scene
+            .mesh
+            .intro_blob_for(correspondent.bytes(), 1)
+            .expect("the intro queue of the device took the message");
         let account = scene.account.account_id().unwrap();
         if accepted {
             correspondent
@@ -243,7 +282,15 @@ async fn the_public_reader_has_no_directory_and_keeps_no_grant_of_a_bound_record
     let fanned = Fanned::with(true).await;
     let correspondent = &fanned.scene.correspondents[0];
 
-    assert!(opens_as_control(correspondent, &fanned.blob).await);
+    // The correspondent accepted the account, so a message with no text is no request.
+    let handle = correspondent.profile.device_account().unwrap();
+    let outcome = correspondent
+        .profile
+        .inbox(clock())
+        .open_or_link(&handle, &fanned.blob)
+        .await
+        .unwrap();
+    assert!(matches!(outcome, InboxOutcome::Control));
 
     assert!(!fanned.correspondent_holds_the_grant());
     assert_eq!(
@@ -294,7 +341,12 @@ async fn a_stranger_causes_no_fetch_at_the_receiver() {
 
     let polled = receiver.poll().await.unwrap();
 
-    assert!(matches!(polled, Some(InboxOutcome::Control)), "delivered");
+    assert!(polled.is_none(), "no request is handed out");
+    assert_eq!(
+        *wiring.confirmed.lock().unwrap(),
+        [1],
+        "the refusal is for good: the node deletes the blob"
+    );
     assert!(!fanned.correspondent_holds_the_grant());
     assert_eq!(
         fanned.list_asks_about_the_new_device(),
@@ -370,11 +422,12 @@ async fn the_correspondent_writes_to_the_new_device_by_put_with_no_intro() {
     let scene = &fanned.scene;
     let wiring = Wiring::holding(&scene.mesh, vec![fanned.blob.clone()], Vec::new());
     let messenger = fanned.correspondent_messenger(&wiring);
+    // The correspondent keeps its own mailbox off the node the new device's grant names: a `Put`
+    // never goes to the class U node of the sender (ADR 0021 section 2.13.1, Q3).
+    let roles =
+        NodeRoles::choose(&[crate::test_profile_net::address(3), NAMED_NODE.to_owned()]).unwrap();
     let mut receiver = messenger
-        .publish_inbox(
-            &SdkNetworkId::from_proto(scene.network.clone()),
-            &two_node_roles(),
-        )
+        .publish_inbox(&SdkNetworkId::from_proto(scene.network.clone()), &roles)
         .await
         .unwrap();
     assert!(receiver.poll().await.unwrap().is_some());

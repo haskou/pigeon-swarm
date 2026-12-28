@@ -38,6 +38,8 @@ pub struct SweepReport {
     pub chunks: usize,
     /// The most entries one chunk was asked to delete.
     pub largest_chunk: usize,
+    /// The caller ended the sweep before its last chunk ([`sweep_while`]): the rest is still there.
+    pub stopped: bool,
 }
 
 /// An entry the listing found expired.
@@ -56,28 +58,64 @@ struct Expired {
 /// [`StoreError::BackendFault`] and the authentication errors of a row read; the chunks that were
 /// deleted before the error stay deleted.
 pub fn sweep(database: &Database, now_ms: u64) -> Result<SweepReport, StoreError> {
+    sweep_while(database, now_ms, || true)
+}
+
+/// [`sweep`] for a caller that may have to end it: `goes_on` is asked before each chunk and before
+/// the listing of the watermarks, and at the first `false` the sweep ends with
+/// [`SweepReport::stopped`]. Every chunk is a transaction of its own, so what was deleted stays
+/// deleted and the next sweep finds the rest.
+///
+/// # Errors
+///
+/// As [`sweep`].
+pub fn sweep_while(
+    database: &Database,
+    now_ms: u64,
+    goes_on: impl Fn() -> bool,
+) -> Result<SweepReport, StoreError> {
+    let mut report = SweepReport::default();
+    report.stopped = !delete_while(database, now_ms, goes_on, &mut report)?;
+    Ok(report)
+}
+
+/// The walk of [`sweep_while`], counted in `report`. Returns whether it came to its end.
+fn delete_while(
+    database: &Database,
+    now_ms: u64,
+    goes_on: impl Fn() -> bool,
+    report: &mut SweepReport,
+) -> Result<bool, StoreError> {
     // Before anything is read through the marks: a floor or a watermark that does not read back
     // is rewritten, so a damaged mark cannot stop the expiry that follows.
     database.transaction(|transaction| watermark::repair_in(transaction, now_ms))?;
     let expired = database.transaction(|transaction| list_expired_in(transaction, now_ms))?;
-    let mut report = SweepReport::default();
     for chunk in expired.chunks(SWEEP_CHUNK) {
+        if !goes_on() {
+            return Ok(false);
+        }
         report.deleted +=
             database.transaction(|transaction| delete_chunk_in(transaction, chunk, now_ms))?;
         report.chunks += 1;
         report.largest_chunk = report.largest_chunk.max(chunk.len());
     }
+    if !goes_on() {
+        return Ok(false);
+    }
     // Listed after the expiry, so a floor that the expired entries just raised covers watermarks
     // in this sweep.
     let plan = database.transaction(|transaction| watermark::plan_in(transaction, now_ms))?;
     for chunk in plan.prune.chunks(SWEEP_CHUNK) {
+        if !goes_on() {
+            return Ok(false);
+        }
         report.marks_deleted += database.transaction(|transaction| {
             watermark::apply_chunk_in(transaction, chunk, plan.floor_ms)
         })?;
         report.chunks += 1;
         report.largest_chunk = report.largest_chunk.max(chunk.len());
     }
-    Ok(report)
+    Ok(true)
 }
 
 /// The expired entries among the first [`TOTAL_CAP`] rows, shown rows before owed ones. A

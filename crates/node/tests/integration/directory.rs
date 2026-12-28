@@ -24,7 +24,7 @@ use std::{
 
 use clap::Parser as _;
 use common::fixture::next_node_identity;
-use common::records::{Account, Device, SERVED_NETWORK, SERVED_NETWORK_HEX};
+use common::records::{Account, Device, SERVED_NETWORK};
 use common::{NodeProcess, TestClient, WAIT, is_probe_answer, peer_of, probe_request};
 use libp2p::{Multiaddr, PeerId};
 use pigeon_crypto::clock::Clock;
@@ -34,9 +34,9 @@ use pigeon_node::directory::{NodeGate, PublishLimits};
 use pigeon_node::{
     config::Config,
     directory::{DIRECTORY_DB_FILE, DirectoryStores},
-    mailbox_v1,
+    mailbox_v1::wiring::{NodeShared, build_public},
     node::{Node, NodeEvent},
-    records::handle_entry::HandleStoreSetup,
+    records::{handle_entry::HandleStoreSetup, identity_doc::NetworkAdmission},
     store::SqliteMailboxStore,
 };
 use pigeon_platform::clock::SystemClock;
@@ -73,8 +73,6 @@ fn open_node(data_dir: &std::path::Path) -> NodeProcess {
             "--allow-new-identities",
             "--max-identities",
             "10",
-            "--served-network",
-            SERVED_NETWORK_HEX,
         ],
     )
 }
@@ -237,8 +235,6 @@ async fn the_identity_quota_of_the_flags_is_enforced_over_the_wire() {
             "--allow-new-identities",
             "--max-identities",
             "1",
-            "--served-network",
-            SERVED_NETWORK_HEX,
         ],
     );
     let addr = server.listen_addr("/tcp/");
@@ -292,15 +288,9 @@ async fn serve_both(extra_args: &[&str]) -> Served {
         SqliteMailboxStore::open(&data.path().join("mailboxes.db"), config.store_limits()).unwrap(),
     );
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let mailbox_v1 = mailbox_v1::wiring::build(
-        &config,
-        &mailboxes,
-        &stores,
-        &peer_id,
-        &clock,
-        crate::common::test_nonce_source(),
-    )
-    .unwrap();
+    let nonces = crate::common::test_nonce_source();
+    let shared = NodeShared::new(&config, &peer_id, &clock, nonces).unwrap();
+    let mailbox_v1 = build_public(&config, &shared, &mailboxes, &stores).unwrap();
     let node = Node::with_identity(&config, &identity.keypair, &identity.own)
         .unwrap()
         .serving_directory(stores.service())
@@ -568,8 +558,6 @@ async fn serve_directory_over(gate: &NodeGate) -> Served {
         "--allow-new-identities",
         "--max-identities",
         "10",
-        "--served-network",
-        SERVED_NETWORK_HEX,
     ])
     .unwrap();
     config.validate().unwrap();
@@ -578,7 +566,7 @@ async fn serve_directory_over(gate: &NodeGate) -> Served {
     let stores = DirectoryStores::open(
         &config.data_dir.join(DIRECTORY_DB_FILE),
         &peer_id,
-        config.identity_admission.policy().unwrap(),
+        NetworkAdmission::public(config.identity_admission.policy().unwrap()),
         config.prekey_limits().unwrap(),
         HandleStoreSetup {
             config: config.handles.config(config.max_total_bytes).unwrap(),

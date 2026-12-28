@@ -16,7 +16,7 @@ use crate::{
     handle::{Handle, HandleLimits},
     linking::{ProfileHold, Scene},
     linking_code::CheckCode,
-    test_seed::permanent_key,
+    test_support::seed::permanent_key,
 };
 
 /// What a scene's linking state shows before the handle sees it.

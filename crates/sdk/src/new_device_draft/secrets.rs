@@ -23,7 +23,10 @@ use pigeon_crypto::{
 };
 use pigeon_key_protection::handle::{RootKeyHandle, mailbox::SealedMailbox};
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
-use pigeon_store::error::{KeyFileError, StoreError};
+use pigeon_store::{
+    error::{KeyFileError, StoreError},
+    own_mailboxes::AcceptedVersion,
+};
 use zeroize::Zeroizing;
 
 /// The one lock that the draft, its vault and its drafter share.
@@ -36,15 +39,17 @@ pub(super) fn locked(shared: &Shared) -> MutexGuard<'_, Secrets> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The version of a mailbox that a node accepted (the in-memory form of the
-/// record `mailbox.registered.v1.*` of the store).
+/// The version of a mailbox that a node accepted and the address the node was
+/// reached at (the in-memory form of the record `mailbox.registered.v1.*` of the
+/// store).
 pub(super) struct Registration {
     pub(super) mailbox_id: MailboxId,
-    pub(super) version: u64,
+    pub(super) accepted: AcceptedVersion,
 }
 
-/// A node address and the network it registered a mailbox of.
-pub(super) type RegistrationKey = (NetworkId, String);
+/// The network of a mailbox and the peer id, as its handshake proved it, of a
+/// node that registered it.
+pub(super) type RegistrationKey = (NetworkId, Vec<u8>);
 
 /// Everything the draft holds. Each secret item is an `Option` so that it is
 /// erased by itself and the erasure of each is observable; `None` means

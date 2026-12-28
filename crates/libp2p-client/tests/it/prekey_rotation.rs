@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The rotation of the own static prekey pair at app open, against the real
+//! The rotation of the own static prekey pair, against the real
 //! `pigeon-node` binary over TCP on the loopback address (spec 3.2.1 rows P1 to
 //! P5; ADR 0014 section 2.6.1). Accounts made the way F01 makes them (a seed
 //! shown and confirmed, a profile with Argon2id at the test cost of ADR 0002
@@ -19,6 +19,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support::bundle_wire::BundleDirectory;
+use crate::support::message;
 use crate::support::username::roles_of;
 use pigeon_sdk::AccountId;
 use std::{path::Path, sync::Arc, time::Duration};
@@ -65,7 +66,7 @@ async fn deliver_held(net: &Recording, address: &str) {
     assert!(!blobs.is_empty(), "a blob was held");
     let sender = support::TestSender::new();
     let mut outbound = crate::support::connector()
-        .connect_outbound(address)
+        .connect_outbound(pigeon_sdk::port::NetworkEntry::public(), address)
         .await
         .unwrap();
     for (device, blob) in blobs {
@@ -143,6 +144,7 @@ fn open(path: &Path, wall_clock: Option<&ManualClock>) -> Profile {
 
 /// A device in a test: its messenger and the card that reaches it.
 struct Device<'profile> {
+    profile: &'profile Profile,
     net: Recording,
     roles: NodeRoles,
     messenger: Messenger<'profile, Recording>,
@@ -154,8 +156,12 @@ impl<'profile> Device<'profile> {
         let roles = roles_of(address);
         let messenger = Messenger::new(net.clone(), &party.profile, Arc::new(SystemClock)).unwrap();
         drop(messenger.publish_inbox(&network(), &roles).await.unwrap());
-        let card = messenger.contact_card(&roles).await.unwrap();
+        let card = messenger
+            .contact_card(&pigeon_sdk::NetworkId::public(), &roles)
+            .await
+            .unwrap();
         Self {
+            profile: &party.profile,
             net,
             roles,
             messenger,
@@ -180,7 +186,7 @@ impl<'profile> Device<'profile> {
             .send(&mut inbox, to, &network(), text)
             .await
             .unwrap();
-        assert!(report.delivered_to_all(), "the first message left");
+        assert!(report.taken_for_every_device(), "the first message left");
     }
 }
 
@@ -191,11 +197,11 @@ async fn bob_opens(bob: &Device<'_>) -> Vec<Vec<u8>> {
     let mut texts = Vec::new();
     loop {
         match receiver.poll().await {
-            Ok(Some(InboxOutcome::Message(text, _) | InboxOutcome::UnconfirmedMessage(text))) => {
-                texts.push(text.to_vec());
+            Ok(Some(InboxOutcome::Control | InboxOutcome::Linking(_))) => {
                 receiver.confirm_delivered().await.unwrap();
             }
-            Ok(Some(InboxOutcome::Control | InboxOutcome::Linking(_))) => {
+            Ok(Some(outcome)) => {
+                texts.push(message(bob.profile, outcome).to_vec());
                 receiver.confirm_delivered().await.unwrap();
             }
             Ok(None) | Err(_) => return texts,
@@ -212,10 +218,8 @@ async fn bob_reads_one(bob: &Device<'_>) -> Vec<u8> {
             .await
             .unwrap()
         {
-            InboxOutcome::Message(text, _) | InboxOutcome::UnconfirmedMessage(text) => {
-                return text.to_vec();
-            }
             InboxOutcome::Control | InboxOutcome::Linking(_) => {}
+            outcome => return message(bob.profile, outcome).to_vec(),
         }
     }
 }
@@ -262,9 +266,7 @@ async fn a_first_message_from_the_bundle_fetched_before_the_rotation_opens_durin
     let alice_party = Party::published_at(&scene.address, &SystemClock, None).await;
     let bob = Device::start(&bob_party, Recording::new(), &scene.address).await;
     let alice = Device::start(&alice_party, holding(), &scene.address).await;
-    alice
-        .send_first(&bob.card, b"sealed before the rotation")
-        .await;
+    Box::pin(alice.send_first(&bob.card, b"sealed before the rotation")).await;
     assert_eq!(served_version(&scene.address, &bob_party).await, 1);
 
     scene.bob_clock.advance(PERIOD);
@@ -290,7 +292,7 @@ async fn a_first_message_from_the_bundle_fetched_before_the_rotation_is_not_open
     let carol_party = Party::published_at(&scene.address, &SystemClock, None).await;
     let bob = Device::start(&bob_party, Recording::new(), &scene.address).await;
     let carol = Device::start(&carol_party, holding(), &scene.address).await;
-    carol.send_first(&bob.card, b"late past the grace").await;
+    Box::pin(carol.send_first(&bob.card, b"late past the grace")).await;
 
     scene.bob_clock.advance(PERIOD);
     assert_eq!(bob_opens(&bob).await, Vec::<Vec<u8>>::new());
@@ -327,7 +329,7 @@ async fn a_first_message_from_the_version_two_bundle_the_node_serves_opens_after
     scene.bob_clock.advance(PERIOD);
     assert_eq!(bob_opens(&bob).await, Vec::<Vec<u8>>::new());
     assert_eq!(served_version(&scene.address, &bob_party).await, 2);
-    dave.send_first(&bob.card, b"sealed from version two").await;
+    Box::pin(dave.send_first(&bob.card, b"sealed from version two")).await;
     scene.bob_clock.advance(GRACE);
     assert_eq!(bob_opens(&bob).await, Vec::<Vec<u8>>::new(), "the drop");
 

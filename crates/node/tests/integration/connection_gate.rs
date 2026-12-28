@@ -25,14 +25,13 @@ use libp2p::{
     core::{Endpoint, transport::PortUse},
     futures::StreamExt as _,
     identity::Keypair,
-    noise,
     swarm::{
         ConnectionDenied, ConnectionId, FromSwarm, ListenError, NetworkBehaviour, SwarmEvent,
         THandler, THandlerInEvent, THandlerOutEvent, ToSwarm,
         dial_opts::{DialOpts, PeerCondition},
         dummy,
     },
-    tcp, yamux,
+    tcp, tls, yamux,
 };
 use pigeon_node::connection_gate::{ConnectionGate, GateLimits, PrefixLengths};
 
@@ -55,7 +54,7 @@ fn limits() -> GateLimits {
     }
 }
 
-/// A swarm over TCP and Noise; `behaviour` decides what it does with
+/// A swarm over TCP and TLS; `behaviour` decides what it does with
 /// connections.
 fn swarm_with<B: libp2p::swarm::NetworkBehaviour>(
     keypair: Keypair,
@@ -65,7 +64,7 @@ fn swarm_with<B: libp2p::swarm::NetworkBehaviour>(
         .with_tokio()
         .with_tcp(
             tcp::Config::default(),
-            noise::Config::new,
+            tls::Config::new,
             yamux::Config::default,
         )
         .unwrap()

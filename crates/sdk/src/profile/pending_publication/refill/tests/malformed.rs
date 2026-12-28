@@ -7,11 +7,9 @@
 
 use pigeon_core::registration::resign::SignedFloor;
 use pigeon_proto::directory::PrekeyBatch;
-use pigeon_store::{
-    batch_sequence,
-    error::{BatchSequenceError, StoreError},
-};
+use pigeon_store::batch_sequence;
 
+use super::super::sequence::{self, Start};
 use super::{
     Answer, Device, PEER, PoolNode, RefillError, START, public, refill,
     reoffer::{OTHER_NODE, remove_this_device, with_forty_listed},
@@ -22,7 +20,10 @@ use crate::{
     error::SdkError,
     profile::{
         NodeFaultCause, Profile, ProfileError, StoredRecord,
-        pending_publication::signed_floor::{SIGNED_FLOOR_RECORD_NAME, StoredFloor},
+        pending_publication::{
+            signed_floor::{SIGNED_FLOOR_RECORD_NAME, StoredFloor},
+            tests::held_now,
+        },
     },
 };
 
@@ -39,13 +40,13 @@ fn record_name_of(node_peer_id: &[u8]) -> String {
     name
 }
 
-fn record_of(profile: &Profile, node_peer_id: &[u8]) -> Vec<u8> {
+/// The stored bytes of the record of `node_peer_id`, `None` when there is none.
+fn record_of(profile: &Profile, node_peer_id: &[u8]) -> Option<Vec<u8>> {
     profile
         .database
         .get(&record_name_of(node_peer_id))
         .unwrap()
-        .unwrap()
-        .to_vec()
+        .map(|record| record.to_vec())
 }
 
 fn damage(device: &Device) {
@@ -87,17 +88,23 @@ fn write_counter(profile: &Profile, batch_sequence: u64) {
         .unwrap();
 }
 
-/// Refills [`PEER`] and asserts that nothing left and that the record and the
-/// held keys are as they were; returns the error.
+/// Deletes the counter, which no path of the product does.
+fn lose_counter(profile: &Profile) {
+    profile.database.delete(SIGNED_FLOOR_RECORD_NAME).unwrap();
+}
+
+/// Refills [`PEER`] and asserts that nothing left and that the record, the
+/// counter and the sealed keys are the bytes they were; returns the error.
 async fn refused_and_unchanged(device: &Device) -> RefillError {
-    let held = device.held();
+    let record = record_of(&device.profile, PEER);
+    let sealed = held_now(&device.profile).sealed;
     let counter = device.profile.stored_signed_floor_record().unwrap();
 
     let (outcome, node) = refill(&device.profile, PoolNode::holding(100)).await;
 
     assert_eq!(node.batches.len(), 0, "no request left");
-    assert_eq!(record_of(&device.profile, PEER), MALFORMED);
-    assert_eq!(device.held(), held);
+    assert_eq!(record_of(&device.profile, PEER), record);
+    assert_eq!(*held_now(&device.profile).sealed, *sealed);
     assert_eq!(
         device.profile.stored_signed_floor_record().unwrap(),
         counter
@@ -149,47 +156,45 @@ async fn a_reserved_number_that_was_never_signed_may_come_back_and_no_signed_one
 // ---- both records -----------------------------------------------------------
 
 #[tokio::test]
-async fn a_malformed_record_with_no_counter_signs_nothing() {
-    let device = damaged_at_two().await;
-    device
-        .profile
-        .database
-        .delete(SIGNED_FLOOR_RECORD_NAME)
-        .unwrap();
+async fn no_state_of_the_record_lets_a_refill_go_on_without_a_valid_counter() {
+    type Plant = fn(&Device);
+    let records: [(&str, Plant); 3] = [
+        ("valid", |device| {
+            batch_sequence::record_sent(&device.profile.database, PEER, 7).unwrap();
+        }),
+        ("malformed", damage),
+        ("missing", |_| {}),
+    ];
+    for (record, plant) in records {
+        let device = Device::published(10);
+        plant(&device);
+        lose_counter(&device.profile);
 
-    let error = refused_and_unchanged(&device).await;
+        let error = refused_and_unchanged(&device).await;
 
-    assert!(
-        matches!(
-            error,
-            RefillError::Store(StoreError::BatchSequence(
-                BatchSequenceError::BatchSequenceMalformed
-            ))
-        ),
-        "{error:?}"
-    );
-}
+        assert!(
+            matches!(error, RefillError::Profile(ProfileError::RecordMissing)),
+            "{record} record, no counter: {error:?}"
+        );
 
-#[tokio::test]
-async fn a_malformed_record_with_a_malformed_counter_signs_nothing() {
-    let device = damaged_at_two().await;
-    device
-        .profile
-        .database
-        .put(SIGNED_FLOOR_RECORD_NAME, b"not a counter")
-        .unwrap();
+        device
+            .profile
+            .database
+            .put(SIGNED_FLOOR_RECORD_NAME, b"not a counter")
+            .unwrap();
 
-    let error = refused_and_unchanged(&device).await;
+        let error = refused_and_unchanged(&device).await;
 
-    assert!(
-        matches!(
-            error,
-            RefillError::Profile(ProfileError::StoredRecordMalformed(
-                StoredRecord::SignedFloor
-            ))
-        ),
-        "{error:?}"
-    );
+        assert!(
+            matches!(
+                error,
+                RefillError::Profile(ProfileError::StoredRecordMalformed(
+                    StoredRecord::SignedFloor
+                ))
+            ),
+            "{record} record, malformed counter: {error:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -205,6 +210,24 @@ async fn a_counter_with_no_successor_recovers_nothing() {
             "{counter}: {error:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_stop_after_the_recovered_number_is_recorded_takes_the_next_one() {
+    let device = damaged_at_two().await;
+    let reserved = sequence::reserve(&device.profile, PEER, Start::Next).unwrap();
+    assert_eq!(reserved.sequence, 3);
+    assert_eq!(device.highest_sent(PEER), Some(3));
+    assert_eq!(device.signed_floor().batch_sequence, 2, "not signed yet");
+    let device = device.reopened_at(START);
+
+    let (outcome, node) = refill(&device.profile, PoolNode::holding(100)).await;
+
+    outcome.unwrap();
+    assert_eq!(node.batches.len(), 1);
+    assert_eq!(node.batches[0].sequence, 4, "3 is skipped, not used");
+    assert_eq!(device.highest_sent(PEER), Some(4));
+    assert_eq!(device.signed_floor().batch_sequence, 4);
 }
 
 // ---- STALE ------------------------------------------------------------------
@@ -243,15 +266,22 @@ async fn a_stale_answer_cannot_lower_or_exhaust_a_recovered_sequence() {
     }
 }
 
-/// A device with a kept batch at 2 and a malformed record: `STALE` to the kept
-/// batch reaches the recovery itself.
-async fn kept_and_damaged() -> (Device, PrekeyBatch) {
+/// A device with a batch at 2 that is kept because no answer came, and that
+/// batch.
+async fn kept_unanswered() -> (Device, PrekeyBatch) {
     let device = Device::published(60);
     let (outcome, mut node) =
         refill(&device.profile, PoolNode::answering(60, Answer::TimedOut)).await;
     assert!(outcome.is_err());
-    damage(&device);
     (device, node.batches.remove(0))
+}
+
+/// As [`kept_unanswered`], with a malformed record: `STALE` to the kept batch
+/// reaches the recovery itself.
+async fn kept_and_damaged() -> (Device, PrekeyBatch) {
+    let (device, kept) = kept_unanswered().await;
+    damage(&device);
+    (device, kept)
 }
 
 #[tokio::test]
@@ -283,7 +313,7 @@ async fn a_stale_answer_to_the_kept_batch_recovers_above_the_counter_and_in_its_
             "floor {current}: {outcome:?}"
         );
         assert_eq!(node.batches.len(), 1, "only the kept bytes, {current}");
-        assert_eq!(record_of(&device.profile, PEER), MALFORMED);
+        assert_eq!(record_of(&device.profile, PEER).as_deref(), Some(MALFORMED));
         assert_eq!(device.signed_floor().batch_sequence, 2);
     }
 }
@@ -299,6 +329,29 @@ async fn a_batch_kept_unconfirmed_is_sent_again_as_the_same_bytes_before_the_rec
     assert_eq!(node.batches[0], kept, "the same bytes, first");
     assert_eq!(node.batches[1].sequence, 3);
     assert_eq!(device.highest_sent(PEER), Some(3));
+}
+
+#[tokio::test]
+async fn a_stale_answer_to_a_kept_batch_without_a_counter_signs_nothing() {
+    let (device, kept) = kept_unanswered().await;
+    lose_counter(&device.profile);
+    let record = record_of(&device.profile, PEER);
+    let held = device.held();
+
+    let node = PoolNode::scripted(60, &[Answer::Stale(5)]);
+    let (outcome, node) = refill(&device.profile, node).await;
+
+    assert!(
+        matches!(
+            outcome,
+            Err(RefillError::Profile(ProfileError::RecordMissing))
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(node.batches, [kept], "only the kept bytes left");
+    assert_eq!(record_of(&device.profile, PEER), record);
+    assert_eq!(device.held(), held);
+    assert_eq!(device.profile.stored_signed_floor_record().unwrap(), None);
 }
 
 // ---- another handle ---------------------------------------------------------
@@ -334,7 +387,7 @@ async fn a_rival_that_signs_in_the_gap_stops_the_batch() {
     let held = device.held();
     let other = device.restarted();
     let _hook = set_between_read_and_record(move || {
-        let read = StoredFloor::read(&other, SignedFloor::NOTHING).unwrap();
+        let read = StoredFloor::read(&other).unwrap();
         let signed = SignedFloor {
             bundle_version: read.floor.bundle_version,
             batch_sequence: 3,
@@ -387,7 +440,7 @@ async fn a_removed_device_recovers_nothing() {
     let mut directory = DirectoryClient::new(PoolNode::holding(60));
     let attempt = device
         .profile
-        .refill_one_time_prekeys(&public(), &mut directory)
+        .refill_for_tests(&public(), &mut directory)
         .await;
 
     assert!(!attempt.reached);
@@ -400,7 +453,7 @@ async fn a_removed_device_recovers_nothing() {
         attempt.result
     );
     assert_eq!(directory.into_node().batches.len(), 0, "no request left");
-    assert_eq!(record_of(&device.profile, PEER), MALFORMED);
+    assert_eq!(record_of(&device.profile, PEER).as_deref(), Some(MALFORMED));
     assert_eq!(device.signed_floor(), counter);
     assert_eq!(device.listed(), Some((2, listed)));
 }

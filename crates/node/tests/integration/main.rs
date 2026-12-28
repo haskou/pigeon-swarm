@@ -19,6 +19,7 @@
 
 mod admission_token_process;
 mod challenge_prefix;
+mod client_networks;
 mod command_lock;
 mod common;
 mod connection_gate;
@@ -55,6 +56,7 @@ mod mailbox_v1_put;
 mod memory_budget;
 mod memory_rss;
 mod negotiation_before_secure;
+mod network_member_process;
 mod node_build_refusal;
 mod node_identity;
 mod node_proof;
@@ -67,6 +69,8 @@ mod notify_streams;
 mod notify_timing;
 mod operator_key;
 mod port_registry;
+mod private_network_gate;
+mod private_network_process;
 mod process_guards;
 mod registration;
 mod registry_lookup_work;
@@ -75,6 +79,7 @@ mod startup;
 mod store_failure;
 mod stream_cap;
 mod surface_guards;
+mod transport_group;
 mod transport_limits;
 mod write_cost;
 

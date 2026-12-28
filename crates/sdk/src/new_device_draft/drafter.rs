@@ -140,7 +140,11 @@ impl MemoryDrafter {
         self.slots.environment()
     }
 
+    /// Makes the secrets of a draft. The cryptographic self-test comes first
+    /// (ADR 0001 section 2.15): the activation writes the profile that these
+    /// keys protect before it opens it, and by then the account lists the device.
     fn make(&self, seed: &Seed) -> Result<Secrets, DraftError> {
+        pigeon_crypto::self_test::run().map_err(|_| DraftError)?;
         let typed = self.slots.typed_password().ok_or(DraftError)?;
         // Argon2id at the spec floor: about a second and 256 MiB (ADR 0002).
         // Password only: a draft holds no item of the credential store; a link

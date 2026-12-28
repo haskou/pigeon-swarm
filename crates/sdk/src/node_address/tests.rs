@@ -20,6 +20,9 @@ use super::{
     known::last_characters, reach_node,
 };
 
+mod canonical_form;
+mod connect_failures;
+
 fn endpoint(text: &str) -> NodeEndpoint {
     NodeEndpoint::parse(text).unwrap()
 }
@@ -38,10 +41,10 @@ fn a_plain_name_and_port_is_accepted() {
 }
 
 #[test]
-fn a_name_of_letters_digits_hyphens_and_dots_is_accepted_in_any_case() {
+fn a_name_of_letters_digits_hyphens_and_dots_is_accepted_in_any_case_and_kept_in_lower_case() {
     assert_eq!(
         endpoint("My-Node-2.Example.ORG:80").host(),
-        "My-Node-2.Example.ORG"
+        "my-node-2.example.org"
     );
 }
 
@@ -211,8 +214,11 @@ fn ip(text: &str) -> IpAddr {
 #[test]
 fn the_unspecified_addresses_are_refused() {
     for text in ["0.0.0.0", "::"] {
-        let error: DestinationRefused = check_destination(ip(text)).unwrap_err();
-        assert_eq!(error.address(), ip(text), "{text}");
+        assert_eq!(
+            check_destination(ip(text)),
+            Err(DestinationRefused),
+            "{text}"
+        );
     }
 }
 
@@ -263,7 +269,7 @@ fn home_and_local_addresses_are_allowed() {
 #[test]
 fn the_stored_form_of_a_name_keeps_the_node_id() {
     let id = fixed_peer_id(1);
-    let known = KnownNode::new(endpoint("mynode.example.org:2049"), id);
+    let known = KnownNode::checked(endpoint("mynode.example.org:2049"), id).unwrap();
     assert_eq!(
         known.address(),
         format!("/dns/mynode.example.org/tcp/2049/p2p/{id}")
@@ -273,7 +279,7 @@ fn the_stored_form_of_a_name_keeps_the_node_id() {
 #[test]
 fn the_stored_form_of_an_ipv4_literal_keeps_the_node_id() {
     let id = fixed_peer_id(2);
-    let known = KnownNode::new(endpoint("10.0.0.7:4001"), id);
+    let known = KnownNode::checked(endpoint("10.0.0.7:4001"), id).unwrap();
     assert_eq!(known.address(), format!("/ip4/10.0.0.7/tcp/4001/p2p/{id}"));
 }
 
@@ -281,7 +287,7 @@ fn the_stored_form_of_an_ipv4_literal_keeps_the_node_id() {
 fn a_stored_address_reads_back_to_the_node_that_wrote_it() {
     let id = fixed_peer_id(3);
     for typed in ["mynode.example.org:2049", "10.0.0.7:4001", "Node-1:1"] {
-        let known = KnownNode::new(endpoint(typed), id);
+        let known = KnownNode::checked(endpoint(typed), id).unwrap();
         assert_eq!(KnownNode::parse(&known.address()), Ok(known), "{typed}");
     }
 }
@@ -320,7 +326,7 @@ fn a_stored_address_of_another_shape_is_refused() {
 fn the_short_id_is_the_last_sixteen_characters_of_the_id() {
     let id = fixed_peer_id(5);
     let text = id.to_string();
-    let known = KnownNode::new(endpoint("node.example:1"), id);
+    let known = KnownNode::checked(endpoint("node.example:1"), id).unwrap();
     assert_eq!(known.short_id().len(), 16);
     assert_eq!(known.short_id(), text[text.len() - 16..]);
 }
@@ -387,7 +393,7 @@ async fn the_first_connection_learns_the_id_the_handshake_proved() {
     let reached = reach_node(&probe, &typed, None).await.unwrap();
 
     assert!(reached.first_use());
-    assert_eq!(reached.known(), &KnownNode::new(typed, id));
+    assert_eq!(reached.known(), &KnownNode::checked(typed, id).unwrap());
     assert_eq!(*probe.asked.lock().unwrap(), ["mynode.example.org:2049"]);
 }
 
@@ -442,11 +448,13 @@ async fn a_different_id_is_refused_and_names_both_ends() {
     };
     assert_eq!(
         different.pinned_short(),
-        KnownNode::new(typed.clone(), pinned).short_id()
+        KnownNode::checked(typed.clone(), pinned)
+            .unwrap()
+            .short_id()
     );
     assert_eq!(
         different.answered_short(),
-        KnownNode::new(typed, answered).short_id()
+        KnownNode::checked(typed, answered).unwrap().short_id()
     );
     assert_ne!(different.pinned_short(), different.answered_short());
 }
@@ -481,7 +489,10 @@ async fn accepting_the_new_id_pins_the_node_that_answered() {
 
     let accepted: KnownNode = different.accept_new_id();
 
-    assert_eq!(accepted, KnownNode::new(typed.clone(), answered));
+    assert_eq!(
+        accepted,
+        KnownNode::checked(typed.clone(), answered).unwrap()
+    );
     let again = reach_node(
         &Probe::answering(answered),
         &typed,

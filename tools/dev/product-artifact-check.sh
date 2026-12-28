@@ -12,8 +12,8 @@
 # `tools/guards` watch the dependency edges; this script watches the build
 # itself, so a wrong recipe is caught even when the manifests are right.
 #
-# Seven subcommands (the seventh, `notices`, is the third-party notices check of the Linux
-# binaries; it shares this file because `just product` runs one checker, and is not
+# Seven subcommands (the seventh, `notices`, is the third-party notices check of the
+# products; it shares this file because `just product` runs one checker, and is not
 # about `test-support`):
 #   check   <cargo-json-file> <package>...   a `cargo build --message-format=json`
 #           log: every `compiler-artifact` line carries a package id and a
@@ -58,9 +58,8 @@
 #   wrap    <command...>                      runs the command (a release test or measurement
 #           build) with the wrapper and flag of `build`, and no log check; any other release
 #           build of a binary crate is a compile error (its main.rs);
-#   notices write|check [root]               the third-party notices of `pigeon-node`
-#           and `pigeon-cli` (PAC_NOTICES_PACKAGES), written by cargo-about
-#           (about.toml, about.hbs) offline and locked. `write` replaces the files
+#   notices write|check [root]               the third-party notices of PAC_NOTICES_PACKAGES,
+#           written by cargo-about (about.toml, about.hbs) offline and locked. `write` replaces the files
 #           (`just notices`). `check` (`just notices-check`, stage `product`)
 #           regenerates them into a temporary folder and fails, naming the file,
 #           when a committed file is missing or differs; when a required text is
@@ -105,12 +104,10 @@ PAC_MARKERS=(
     # The module of the operation counters; every symbol of its hooks
     # and of its thread-local carries `10work_count` in its path.
     work_count
-    # The module of the unlock timing hook; its hook is
-    # `#[inline(never)]`, so its symbol carries `10kdf_timing` in its path.
+    # The module of the unlock timing hook, `#[inline(never)]`, so its symbol carries the name.
     kdf_timing
-    # The module of the test mothers: every public
-    # item is a non-generic `#[inline(never)]` function, so its symbol carries
-    # `7mothers` in its path; the seed bytes are private constants.
+    # The module of the test mothers: every public item is a non-generic `#[inline(never)]`
+    # function, so its symbol carries the name; the seed bytes are private constants.
     mothers
     # The module of the log-secret check: its public
     # functions and methods are non-generic, so their symbols carry `9log_forms`
@@ -119,10 +116,8 @@ PAC_MARKERS=(
     # The runtime holder of the `argon2-heavy` nextest group; its hook is
     # `#[inline(never)]`, so its symbol carries `12argon2_group` in its path.
     argon2_group
-    # The reader of the private bytes of the mailbox, write and received write
-    # keys for the F07 canary scan: every public item is a
-    # non-generic `#[inline(never)]` function, so its symbol carries
-    # `12canary_bytes` in its path.
+    # The reader of the private bytes of the mailbox, write and received write keys for the F07
+    # canary scan: every public item is a non-generic `#[inline(never)]` function, as above.
     canary_bytes
     # The OS-only device authentication key constructor for tests; the
     # product constructors are `generate_hedged` and `open_sealed`.
@@ -135,10 +130,9 @@ PAC_MARKERS=(
     # The writer of a session row with no check of its bytes (`pigeon-store`); the
     # product writes rows only through `SessionRows`.
     plant_row_for_a_test
-    # The raw-bytes writer and remover of contact rows, and the row type of the planter above.
-    plant_bytes_for_a_test
-    remove_row_for_a_test
-    PlantedRow
+    # The raw-bytes writer and remover of contact rows, the row type of the planter above, and the
+    # acceptance of an account that reads no trust record (`pigeon-store`).
+    plant_bytes_for_a_test remove_row_for_a_test add_for_a_test PlantedRow
     # The reader of a test double of the session store; the product makes one per read
     # inside `pigeon-crypto`.
     for_a_store_double
@@ -173,7 +167,7 @@ PAC_MARKERS=(
     # The accessors of the SDK (device key, intro signer, mailboxes, send permit, received grants,
     # own-device rows) and the device key of the device state of `pigeon-store`, for their tests
     # (ADR 0028 section 2.5): the product reaches a key only inside its crate.
-    auth_key_for_tests device_key_for_test intro_signer_for_test mailbox_for_test create_mailbox_for_test rotate_mailbox_for_test registered_version_for_test mark_registered_for_test send_permit_for_test received_grants_for_test rows_for_test
+    auth_key_for_tests device_key_for_test intro_signer_for_test mailbox_for_test create_mailbox_for_test rotate_mailbox_for_test registered_version_for_test due_rotation_round_count mark_registered_for_test send_permit_for_test received_grants_for_test rows_for_test
     # The module of the core-limit denying runner (ADR 0004 decision 1): its two
     # non-generic `#[inline(never)]` functions `core_limit_program` and
     # `target_architecture` keep a symbol, so it carries `7denying` in its path; the
@@ -184,8 +178,8 @@ PAC_MARKERS=(
     call_seam
     # The planting hooks of `pigeon-sqlcipher` for the tests of `pigeon-store` (module `test_hooks`).
     test_hooks
-    # The three feature-gated `test_support` modules (every other one is `cfg(test)`): `pigeon-keys` (key
-    # helpers for the `pigeon-crypto` tests), `pigeon-crypto-base` (the wiped-on-drop probe) and `pigeon-core`
+    # The feature-gated `test_support` modules: `pigeon-sdk` (setters of settings, the in-memory network and the own-device scene of tests), `pigeon-key-protection` (file system and lock
+    # doubles), `pigeon-keys` (key helpers for the `pigeon-crypto` tests), `pigeon-crypto-base` (the wiped-on-drop probe) and `pigeon-core`
     # (the signed prekey batch of tests); `wire_base_key` is the `pigeon-keys` reader of a first message's key.
     test_support
     wire_base_key
@@ -199,9 +193,13 @@ PAC_MARKERS=(
     scratch_database_key_for_tests keep_prekeys_for_tests password_only_for_tests for_a_test
     # The unlocks of the tests of `pigeon-store`, which bans the product functions (`pigeon-crypto`).
     unlock_password_only_for_tests unlock_with_factor_for_tests create_password_only_for_tests
+    seal_network_key_for_tests # the one sealer of a private network key, in both crypto layers
     # The reader of the held admission token of a profile for the CLI and SDK tests (`pigeon-sdk`): a
     # non-generic function, so its symbol carries the name; the product reads it only through the vault.
     admission_held_for_test
+    # Of `pigeon-store`: the smallest sent row of the history tests, which lists a copy no outbox holds,
+    # and the writer of a damaged record of the setting that refuses strangers.
+    to_one_device plant_stranger_setting_for_a_test
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is
@@ -227,28 +225,29 @@ PAC_SYNC_DIRS=(crates/core/src crates/crypto/src crates/crypto-base/src crates/c
 # on a build line.
 PAC_BUILD_FLAGS=(--all-targets --all-features --tests --test --benches --bench --examples --example)
 
-# The Linux binaries that M1 ships, each as `package|manifest|notices file` (paths relative to
-# the root).
+# The products, each as `package|manifest|notices file|options of cargo-about` (paths relative to the root). The
+# client names its Linux and macOS targets (ADR 0020 section 3.2); the other two take those of about.toml.
 PAC_NOTICES_PACKAGES=(
     "pigeon-node|crates/node/Cargo.toml|notices/pigeon-node.txt"
     "pigeon-cli|crates/cli/Cargo.toml|notices/pigeon-cli.txt"
+    "pigeon-client|apps/client/Cargo.toml|notices/pigeon-client.txt|--target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu --target aarch64-apple-darwin --target x86_64-apple-darwin"
 )
 
-# The texts a notices file must hold, each as `file|crate|text`: some section of the file lists the
-# crate and contains the text. The texts are what the licences require to be reproduced; the table is
-# the holder of `about.toml` `clarify` entries, which a dropped entry would otherwise leave on the
-# canonical text without the holder's copyright line.
-# - `ZETETIC LLC`: the BSD-3-Clause text of SQLCipher itself (sqlcipher/LICENSE-sqlcipher of
-#   `sqlcipher-src`), compiled into `pigeon-cli` through the store;
-# - `https://www.apache.org/licenses/`: the first lines of the OpenSSL 3 licence text (openssl/LICENSE.txt
-#   of `openssl-src`, Apache-2.0, vendored by SQLCipher); the Apache text of other crates says `http://`;
-# - `AWS Libcrypto (AWS-LC)`: the composite LICENSE of `aws-lc-sys` (BoringSSL, OpenSSL, Intel, ISC and
-#   BSD-3-Clause notices), linked into both binaries through rustls.
+# The texts a notices file must hold, each as `file|crate|text`: some section of the file lists the crate and
+# contains the text. A dropped `clarify` entry of about.toml would leave the canonical text without its holder.
+# - `ZETETIC LLC`: SQLCipher itself (sqlcipher/LICENSE-sqlcipher of `sqlcipher-src`), in the store;
+# - `https://www.apache.org/licenses/`: OpenSSL 3 (`openssl-src`); the Apache text of other crates says `http://`;
+# - `AWS Libcrypto (AWS-LC)`: the composite LICENSE of `aws-lc-sys`, linked into every product through rustls;
+# - `objc2-app-kit`: a crate of the macOS client only, so the file cannot lose the macOS targets.
 PAC_NOTICES_REQUIRED=(
     "notices/pigeon-cli.txt|sqlcipher-src|ZETETIC LLC"
     "notices/pigeon-cli.txt|openssl-src|https://www.apache.org/licenses/"
     "notices/pigeon-cli.txt|aws-lc-sys|AWS Libcrypto (AWS-LC)"
     "notices/pigeon-node.txt|aws-lc-sys|AWS Libcrypto (AWS-LC)"
+    "notices/pigeon-client.txt|sqlcipher-src|ZETETIC LLC"
+    "notices/pigeon-client.txt|openssl-src|https://www.apache.org/licenses/"
+    "notices/pigeon-client.txt|aws-lc-sys|AWS Libcrypto (AWS-LC)"
+    "notices/pigeon-client.txt|objc2-app-kit|Permission is hereby granted"
 )
 
 # The line that opens each section of a notices file (the template, about.hbs, prints it).
@@ -617,16 +616,15 @@ pac_check_wiring() {
 }
 
 # pac_notices_generate <root> <folder>: writes the notices file of every package of
-# PAC_NOTICES_PACKAGES under <folder>, with cargo-about run inside <root>: configuration about.toml,
-# template about.hbs, `--frozen` (offline and locked: no request to a licence service, and a crate
-# missing from the registry cache fails, as it does for `just deny offline`). The messages of cargo-about
-# stay visible, among them the warning for the tables of crates that `pigeon-node` does not link.
+# PAC_NOTICES_PACKAGES under <folder>, with cargo-about run inside <root>, `--frozen` (offline and locked: a crate
+# missing from the registry cache fails). Its messages stay visible, also the expected warning for `pigeon-node`.
 pac_notices_generate() {
-    local root=$1 folder=$2 entry package manifest file
+    local root=$1 folder=$2 entry package manifest file options
     for entry in "${PAC_NOTICES_PACKAGES[@]}"; do
-        IFS='|' read -r package manifest file <<<"$entry"
+        IFS='|' read -r package manifest file options <<<"$entry"
+        read -ra options <<<"$options"
         mkdir -p "$folder/${file%/*}" || return 1
-        if ! (cd "$root" && cargo about generate --frozen --config about.toml --manifest-path "$manifest" about.hbs) >"$folder/$file"; then
+        if ! (cd "$root" && cargo about generate --frozen --config about.toml --manifest-path "$manifest" "${options[@]}" about.hbs) >"$folder/$file"; then
             pac_say "FAIL: cargo about generate failed for $package (its messages are above)"
             return 1
         fi
@@ -638,7 +636,7 @@ pac_notices_generate() {
 pac_notices_compare() {
     local root=$1 generated=$2 entry package manifest file status=0
     for entry in "${PAC_NOTICES_PACKAGES[@]}"; do
-        IFS='|' read -r package manifest file <<<"$entry"
+        IFS='|' read -r package manifest file _ <<<"$entry"
         if [[ ! -f $root/$file ]]; then
             pac_say "FAIL: $file is missing: run 'just notices' and commit it"
             status=1
@@ -764,7 +762,7 @@ pac_notices_write() {
     folder=$(mktemp -d "${TMPDIR:-/tmp}/product-artifact-notices.XXXXXX") || return 1
     if pac_notices_generate "$root" "$folder"; then
         for entry in "${PAC_NOTICES_PACKAGES[@]}"; do
-            IFS='|' read -r package manifest file <<<"$entry"
+            IFS='|' read -r package manifest file _ <<<"$entry"
             mkdir -p "$root/${file%/*}" && cp "$folder/$file" "$root/$file" || status=1
         done
     else

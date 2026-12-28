@@ -37,7 +37,7 @@ use pigeon_crypto::{
     mailbox_write_key::MailboxWriteKey,
     registration_id::RegistrationId,
     session::{Session, binding::SessionBinding},
-    write_grant::WriteGrant,
+    write_grant::{GrantNode, WriteGrant},
 };
 use pigeon_proto::{
     identity_records::NetworkId, mailbox_id::MailboxId, mailbox_v1::limits::MAX_BLOB_BYTES,
@@ -136,6 +136,52 @@ impl Measured {
             &self.sending(),
         )
     }
+
+    /// A first message to `sibling`, the other device of the account, that carries `grants` and
+    /// nothing else.
+    fn batch_message(&self, sibling: &Peer, grants: &[WriteGrant]) -> Result<Vec<u8>, CoreError> {
+        let account_id = self.account.account_id().unwrap();
+        let key = self.device_key.public_key().unwrap();
+        let entries: Vec<_> = grants
+            .iter()
+            .map(|grant| OutgoingOwnGrant::new(&account_id, &key, grant))
+            .collect();
+        start(&self.account, sibling).seal_from_device(
+            &OutgoingPayload::own_grant_batch(&entries),
+            SizeClass::IntroQueue,
+            &self.sending(),
+        )
+    }
+}
+
+/// The write grants whose own-device batch is an envelope of exactly `length` bytes, one for each
+/// of as many networks as it takes. A text is too short to fill the largest bucket.
+fn grants_filling(length: usize) -> Vec<WriteGrant> {
+    // The envelope version, the entry header, the batch version and the count.
+    const AROUND: usize = 1 + 5 + 3;
+    // An entry without its network id and its node: the 64 bytes that name the sender and the 75
+    // fixed bytes of a record.
+    const FIXED: usize = 64 + 75;
+    const NETWORK: usize = 100;
+    const NODE: usize = 100;
+    let entry = FIXED + NETWORK + NODE;
+    let key = MailboxWriteKey::generate_for_tests().unwrap();
+    let count = (length - AROUND) / entry;
+    let mut rest = (length - AROUND) % entry;
+    (0..count)
+        .map(|number| {
+            // The bytes that make no whole entry make the nodes of the first ones longer.
+            let extra = rest.min(255 - NODE);
+            rest -= extra;
+            WriteGrant::new(
+                NetworkId::new(format!("{number:0NETWORK$}").into_bytes()).unwrap(),
+                MailboxId::new([9; 32]),
+                &key,
+                1,
+                GrantNode::new(&vec![b'a'; NODE + extra]).unwrap(),
+            )
+        })
+        .collect()
 }
 
 /// Which bucket of spec section 4.5 a stored sealed lands in: the index of the
@@ -205,10 +251,10 @@ fn one_byte_more_moves_it_to_the_64_kib_bucket() {
 #[test]
 fn the_largest_session_starting_blob_with_the_67_byte_header_fits_the_largest_blob() {
     let sender = measured_sender();
-    let bob = peer(BOB_SEED, false);
-    let text = payload_room(PADDED_PLAINTEXT_BYTES.len() - 1) - TEXT_ENVELOPE_OVERHEAD;
+    let sibling = peer(ALICE_SEED, false);
+    let grants = grants_filling(payload_room(PADDED_PLAINTEXT_BYTES.len() - 1));
 
-    let sealed = sender.first_message(&bob, text).unwrap();
+    let sealed = sender.batch_message(&sibling, &grants).unwrap();
 
     assert_eq!(ENVELOPE_HEADER_BYTES, 67);
     assert!(sealed.len() <= MAX_BLOB_BYTES, "{} bytes", sealed.len());
@@ -259,8 +305,9 @@ fn a_frame_goes_in_the_smallest_bucket_that_holds_it_at_every_edge() {
     let mut bob = peer(BOB_SEED, false);
     let mut inbox = bob.inbox();
 
-    // 16 KiB bucket (padded 13 KiB), 64 KiB bucket (61 KiB), 256 KiB bucket.
-    for index in 1..PADDED_PLAINTEXT_BYTES.len() {
+    // 16 KiB bucket (padded 13 KiB) and 64 KiB bucket (61 KiB), with a text.
+    let top = PADDED_PLAINTEXT_BYTES.len() - 1;
+    for index in 1..top {
         // The largest frame payload that keeps the frame in the padded size
         // `index`; the payload is an envelope, so its text is a little shorter.
         let largest = payload_room(index) - TEXT_ENVELOPE_OVERHEAD;
@@ -270,16 +317,28 @@ fn a_frame_goes_in_the_smallest_bucket_that_holds_it_at_every_edge() {
         assert_eq!(read.plaintext.len(), largest, "the whole payload arrives");
 
         let one_more = sender.first_message(&bob, largest + 1);
-        if index + 1 < PADDED_PLAINTEXT_BYTES.len() {
-            assert_eq!(bucket_of(&one_more.unwrap()), index + 1, "{largest} + 1");
-        } else {
-            // Past the largest plaintext: a typed error, nothing sent.
-            assert!(matches!(
-                one_more,
-                Err(CoreError::Frame(FrameError::FrameTooLarge))
-            ));
-        }
+        assert_eq!(bucket_of(&one_more.unwrap()), index + 1, "{largest} + 1");
     }
+
+    // 256 KiB bucket, with a batch of write grants: no text is as long as this room.
+    let mut sibling = peer(ALICE_SEED, false);
+    let mut inbox = sibling.inbox();
+    let largest = payload_room(top);
+    let grants = grants_filling(largest);
+    let at_the_edge = sender.batch_message(&sibling, &grants).unwrap();
+    assert_eq!(bucket_of(&at_the_edge), top, "{largest} bytes");
+    let mut read = open_first(&sibling, &mut inbox, &at_the_edge, None).unwrap();
+    let batch = read.take_own_grant_batch().expect("the batch was read");
+    assert_eq!(
+        batch.entries().len(),
+        grants.len(),
+        "the whole payload arrives"
+    );
+    // Past the largest plaintext: a typed error, nothing sent.
+    assert!(matches!(
+        sender.batch_message(&sibling, &grants_filling(largest + 1)),
+        Err(CoreError::Frame(FrameError::FrameTooLarge))
+    ));
     assert_eq!(
         payload_room(3) + FRAME_WITHOUT_PAYLOAD_BYTES,
         MAX_SESSION_START_PAYLOAD_BYTES
@@ -369,6 +428,39 @@ fn every_message_a_session_seals_while_session_starting_carries_the_frame() {
         let outcome = bound.commit(&mut inbox.sessions).unwrap();
         assert_eq!(outcome.plaintext.as_slice(), &[round; 5]);
     }
+}
+
+#[test]
+fn the_current_base_key_of_a_conversation_is_the_one_the_receiver_of_its_first_message_finds() {
+    let alice = peer(ALICE_SEED, false);
+    let mut bob = peer(BOB_SEED, false);
+    let mut conversation = start(&alice.account, &bob);
+    let sealed = alice.seal(&mut conversation, b"first");
+    let inbox = bob.inbox();
+    let identity = bob.account.identity().unwrap();
+    let held = held_sessions(&bob, &identity, &inbox);
+
+    let bound = inbox
+        .begin_first_message(
+            &ReceivingDevice::new(
+                &identity,
+                bob.account.keys().unwrap(),
+                bob.device_key.public_key().unwrap(),
+            ),
+            &sealed,
+            Some(&alice.remote),
+            &held,
+            &inbox.seen,
+        )
+        .unwrap()
+        .bind(&alice.remote_with_keys)
+        .unwrap();
+
+    let fresh_state = bound.fresh_state().unwrap();
+    assert_eq!(
+        fresh_state.base_key(),
+        &conversation.current_base_key().unwrap()
+    );
 }
 
 #[test]
@@ -691,22 +783,23 @@ fn a_prekey_message_from_a_device_of_a_two_device_account_binds_to_the_claimed_d
     assert_eq!(outcome.plaintext.len(), 10);
 }
 
-/// Spec §3.8.11, "Kind": a sibling grant is one batch entry of at most 396
-/// bytes, 402 inside the envelope, so a session start that carries it with the
-/// records of one 8-byte network id and two devices is 12 263 + 402 = 12 665
-/// bytes of frame, at least 642 under the 13 307 bytes the 16 KiB bucket holds
+/// Spec §3.8.11, "Kind": a sibling grant is one batch entry of at most 652
+/// bytes, 658 inside the envelope, so a session start that carries it with the
+/// records of one 8-byte network id and two devices is 12 263 + 658 = 12 921
+/// bytes of frame, at least 386 under the 13 307 bytes the 16 KiB bucket holds
 /// for a frame, and its blob is in the 16 KiB bucket.
 #[test]
 fn a_session_start_with_two_devices_and_one_batch_entry_fits_the_16_kib_bucket() {
     let sender = measured_sender();
     let mut sibling = peer(ALICE_SEED, false);
     let mut inbox = sibling.inbox();
-    // The longest network id of a grant: the entry is then at its 396 bytes.
+    // The longest network id and node of a grant: the entry is then at its 652 bytes.
     let grant = WriteGrant::new(
         NetworkId::new(vec![b'n'; 255]).unwrap(),
         MailboxId::new([9; 32]),
         &MailboxWriteKey::generate_for_tests().unwrap(),
         1,
+        GrantNode::new(&[b'a'; 255]).unwrap(),
     );
     let entries = [OutgoingOwnGrant::new(
         &sender.account.account_id().unwrap(),
@@ -715,13 +808,13 @@ fn a_session_start_with_two_devices_and_one_batch_entry_fits_the_16_kib_bucket()
     )];
     let payload = OutgoingPayload::own_grant_batch(&entries);
     let envelope_length = payload.envelope_length().unwrap();
-    assert_eq!(envelope_length, 402);
+    assert_eq!(envelope_length, 658);
     let frame_length = FRAME_WITHOUT_PAYLOAD_BYTES + envelope_length;
-    assert_eq!(frame_length, 12_665);
+    assert_eq!(frame_length, 12_921);
     let room = PADDED_PLAINTEXT_BYTES[1] - SESSION_START_HEADER_BYTES;
     assert_eq!(room, 13_307);
     assert!(
-        room - frame_length >= 642,
+        room - frame_length >= 386,
         "{} bytes to spare",
         room - frame_length
     );

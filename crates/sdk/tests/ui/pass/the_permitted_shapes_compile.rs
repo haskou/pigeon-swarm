@@ -36,9 +36,9 @@ use pigeon_platform::monotonic::{ManualMonotonicClock, MonotonicClock, SuspendCo
 use pigeon_sdk::{
     ContactCard, DeviceAccount, DeviceAuthPublicKey, DeviceIdentity, Messenger, NetworkId,
     NodeRoles, Profile, Receiver, UserAuthorization,
-    directory::DirectoryClient,
     linking::{ExistingDevice, InboxOutcome, LinkingGuard, OwnLinking},
-    port::{DirectoryConnector, DirectoryNode, IntroNode, NodeConnector, OwnMailboxNode},
+    own_recheck::NetworkNodes,
+    port::{DirectoryConnector, IntroNode, NodeConnector, OwnMailboxNode},
     profile::ProfileInbox,
 };
 
@@ -124,27 +124,29 @@ async fn confirmed_then_sent<N: pigeon_sdk::port::LinkingNode>(
     let _ = profile.send_linking(confirmed, authorization).await;
 }
 
-async fn revokes<N: DirectoryNode>(
+/// The opened profile revokes another device in every network, with the confirmation.
+async fn revokes<C: DirectoryConnector>(
     profile: &Profile,
-    identity: &DeviceIdentity,
-    directory: &mut DirectoryClient<N>,
-    key: &DeviceAuthPublicKey,
-) {
-    let authorization: UserAuthorization = profile.authorize(b"password").unwrap();
-    let _ = identity
-        .publish_device_revocation(authorization, directory, key)
-        .await;
-}
-
-/// The opened profile revokes another device with the same confirmation.
-async fn revokes_from_the_profile<N: DirectoryNode>(
-    profile: &Profile,
-    directory: &mut DirectoryClient<N>,
+    connector: &C,
+    nodes: &[NetworkNodes],
     key: &DeviceAuthPublicKey,
 ) {
     let authorization: UserAuthorization = profile.authorize(b"password").unwrap();
     let _ = profile
-        .publish_device_revocation(authorization, directory, key)
+        .revoke_device_in_networks(authorization, connector, nodes, key)
+        .await;
+}
+
+/// The opened profile revokes its own key with the same confirmation; an identity gives it too.
+async fn revokes_the_own_key<C: DirectoryConnector>(
+    profile: &Profile,
+    identity: &DeviceIdentity,
+    connector: &C,
+    nodes: &[NetworkNodes],
+) {
+    let authorization: UserAuthorization = identity.authorize(b"password").unwrap();
+    let _ = profile
+        .revoke_own_key_in_networks(authorization, connector, nodes)
         .await;
 }
 
@@ -180,7 +182,7 @@ async fn messages<C: NodeConnector + DirectoryConnector>(
         return;
     };
     if let Ok(mut inbox) = messenger.publish_inbox(network, &roles).await {
-        let _ = messenger.contact_card(&roles).await;
+        let _ = messenger.contact_card(network, &roles).await;
         let _ = messenger.send(&mut inbox, card, network, b"hello").await;
         let _ = messenger.accept(&mut inbox, card, network).await;
     }

@@ -8,10 +8,9 @@ use std::{io, time::Duration};
 use libp2p::{
     StreamProtocol, Swarm, SwarmBuilder,
     futures::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, StreamExt as _},
-    noise,
     request_response::{self, Message, ProtocolSupport},
     swarm::SwarmEvent,
-    tcp, yamux,
+    tcp, tls, yamux,
 };
 use tokio::sync::oneshot;
 
@@ -69,7 +68,7 @@ fn peer() -> Peer {
         .with_tokio()
         .with_tcp(
             tcp::Config::default(),
-            noise::Config::new,
+            tls::Config::new,
             yamux::Config::default,
         )
         .unwrap()

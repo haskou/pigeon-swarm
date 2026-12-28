@@ -88,7 +88,7 @@ fn copy_directory(from: &Path, to: &Path) {
 }
 
 /// The members of the fixture workspace.
-const MEMBERS: [&str; 10] = [
+const MEMBERS: [&str; 11] = [
     "bans",
     "build-script",
     "never-spelled",
@@ -99,6 +99,7 @@ const MEMBERS: [&str; 10] = [
     "store-file-bans",
     "sqlcipher-file-bans",
     "rand-spellings",
+    "client-log-sinks",
 ];
 
 /// Writes the repository lock, lets cargo add the fixture packages to it (the

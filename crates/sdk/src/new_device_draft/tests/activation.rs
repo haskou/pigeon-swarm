@@ -11,7 +11,7 @@ use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
 use crate::profile::environment::ProfileEnvironment;
 use crate::profile::environment::kdf_cost_of_this_build;
 use crate::test_files;
-pub(super) use crate::test_seed::device_id as device;
+pub(super) use crate::test_support::seed::device_id as device;
 use pigeon_test_support::files;
 use std::{
     fs, io,
@@ -34,7 +34,11 @@ use pigeon_platform::{
     key_files::{KeyFileTarget, StagingPromotion},
     profile_lock::ProfileLock,
 };
-use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles};
+use pigeon_proto::mailbox_id::MailboxId;
+use pigeon_store::{
+    key_files::{FileSystem, KeyFiles, PlatformFiles},
+    own_mailboxes::AcceptedVersion,
+};
 
 use super::{Drafted, drafted, seed};
 use crate::new_device_draft::stage::ProfileContent;
@@ -42,18 +46,19 @@ use crate::profile::devices::own_observation::ActivationLists;
 use crate::test_file_system::FileOverrides;
 use crate::test_network::network;
 use crate::{
-    mailbox_vault::MailboxVault,
+    mailbox_vault::{MailboxVault, ProvenNode, RegisteredAt as _},
     new_device_draft::{
         ActivationError,
         activate::{LinkedFacts, Ports},
         kept_records,
-        secrets::locked,
+        secrets::{Registration, locked},
     },
     profile::{Profile, ProfileError, activation_records::ActivationRecords},
+    test_profile_net::{ADDRESS_ONE, address},
 };
 
 pub(super) use crate::test_files::sibling;
-use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
+use crate::test_support::seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
 /// A profile of the account of [`seed`], on a device that is not the first.
 pub(super) const DEVICE: u8 = 3;
@@ -123,7 +128,7 @@ pub(super) fn leaked_list(
     devices: &DeviceSet,
 ) -> (&'static VerifiedDeviceList, &'static [u8]) {
     let bytes: &'static [u8] = Box::leak(
-        crate::test_signing::device_list(signer, version, devices)
+        crate::test_support::signing::device_list(signer, version, devices)
             .unwrap()
             .into(),
     );
@@ -275,7 +280,7 @@ pub(super) fn with_mailboxes() -> Drafted {
     vault
         .create(&SdkNetworkId::from_proto(network(b"private")), &SystemClock)
         .unwrap();
-    vault.mark_registered(&public, "node-a").unwrap();
+    vault.mark_at(&public, ADDRESS_ONE).unwrap();
     drafted
 }
 
@@ -464,14 +469,45 @@ fn activation_keeps_the_registration_of_a_mailbox() {
         .load(&SdkNetworkId::from_proto(network(b"private")))
         .unwrap()
         .unwrap();
-    assert_eq!(
-        profile.registered_version(&public, "node-a").unwrap(),
-        Some(1)
-    );
-    assert_eq!(
-        profile.registered_version(&private, "node-a").unwrap(),
-        None
-    );
+    assert_eq!(profile.version_at(&public, ADDRESS_ONE).unwrap(), Some(1));
+    assert_eq!(profile.version_at(&private, ADDRESS_ONE).unwrap(), None);
+}
+
+/// The profile would take such a record for the acceptance of the version it holds
+/// and never register that version there.
+#[test]
+fn activation_keeps_no_registration_of_another_mailbox_or_version() {
+    let directory = tempfile::tempdir().unwrap();
+    let drafted = with_mailboxes();
+    let public_network = SdkNetworkId::from_proto(network(b"public"));
+    let held = drafted
+        .draft
+        .mailboxes()
+        .vault()
+        .load(&public_network)
+        .unwrap()
+        .unwrap();
+    let (other_mailbox, other_version) = (address(7), address(8));
+    for (node, mailbox_id, version) in [
+        (&other_mailbox, MailboxId::new([7; 32]), 1),
+        (&other_version, held.mailbox_id(), 2),
+    ] {
+        let node = ProvenNode::for_tests(node).unwrap();
+        let accepted = AcceptedVersion::new(version, node.address().clone());
+        let record = Registration {
+            mailbox_id,
+            accepted,
+        };
+        let key = (network(b"public"), node.peer_id().to_owned());
+        locked(&drafted.items).registrations.insert(key, record);
+    }
+
+    let profile = activate(&drafted, &database_path(&directory)).unwrap();
+
+    let public = profile.load(&public_network).unwrap().unwrap();
+    assert_eq!(profile.version_at(&public, ADDRESS_ONE).unwrap(), Some(1));
+    assert_eq!(profile.version_at(&public, &other_mailbox).unwrap(), None);
+    assert_eq!(profile.version_at(&public, &other_version).unwrap(), None);
 }
 
 /// Activation writes the record under
@@ -584,7 +620,7 @@ fn a_seed_of_another_account_is_refused_and_nothing_is_written() {
     let directory = tempfile::tempdir().unwrap();
     let drafted = drafted();
     let other_text = format!("{}abcd", "0123456789".repeat(6));
-    let other = crate::test_seed::from_provisioning(other_text.as_bytes()).unwrap();
+    let other = crate::test_support::seed::from_provisioning(other_text.as_bytes()).unwrap();
 
     let result = drafted.drafter.activate_in(
         &listed(&drafted, &other, device(DEVICE)),

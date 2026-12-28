@@ -14,7 +14,7 @@ use crate::{
     identifiers::DeviceAuthPublicKey as SdkKey,
     own_devices::OwnDeviceState,
     profile::own_observation::tests::{Scene, device, new_key},
-    test_signing::live,
+    test_support::signing::live,
 };
 
 /// A profile that kept version 2, which lists this device and a sibling under

@@ -5,14 +5,15 @@
 //! A served list reaches the observed set, which only denies; it reaches the
 //! held list only here, and only on a learning exit (`observe_to_learn`: the
 //! re-check, the fetch of a send to a sibling, the fetch a refused sibling
-//! message triggers). The rule is row D17 (spec section 3.2.1): this module
-//! loads the store facts, runs the cheap checks first and replaces the records
+//! message triggers, the fetch of a join to a network). The rule is row D17
+//! (spec section 3.2.1): this module loads the store facts, runs the cheap checks first and replaces the records
 //! by a compare-and-swap; the facts of the two lists are the one function
 //! [`pigeon_core::own_list::adoption::decide`]. The bytes are verified once,
 //! outside the retry loop. At most [`SWAP_ROUNDS`] attempts, retried
 //! only on a lost local swap: a node chooses the content of an answer, never
 //! how often this runs. Held records that no longer verify fail with
-//! [`SdkError::OwnRecordInvalid`]. The `IdentityDoc` is never replaced.
+//! [`SdkError::OwnRecordInvalid`]. The `IdentityDoc` is never replaced here
+//! (`own_records::newer_doc` does it).
 
 use pigeon_core::own_list::{
     VerifiedOwnList,
@@ -49,39 +50,41 @@ const fn lost_swap(error: &SdkError) -> bool {
 }
 
 impl Profile {
-    /// Observes the raw bytes of an own `DeviceList` a node served on a
-    /// learning exit, as [`Profile::observe_received_own_list`], and adopts it
-    /// into the held list when the module rule allows. Sets the served flag of
-    /// this open when the list verified. Errors: those of the observe call,
-    /// `Store`, `OwnRecordInvalid`.
+    /// Observes an own `DeviceList` a node served on a learning exit and adopts
+    /// it into the held list when the module rule allows. The bytes are verified
+    /// first and once: a list that does not verify teaches nothing, is no error
+    /// and costs no read of the store, and one that does is observed as it
+    /// verified. Sets the served flag of this open when the list verified.
+    /// Errors: those of the observation step, `Store`, `OwnRecordInvalid`.
     pub(crate) fn observe_served_own_list(
         &self,
         account_id: &AccountId,
         keys: &AccountKeys,
         bytes: &[u8],
     ) -> Result<(), SdkError> {
-        let served = VerifiedOwnList::verify(bytes.to_vec(), keys).ok();
-        self.observe_attempts(account_id, keys, bytes, served.as_ref())?;
-        if served.is_some() {
-            self.lists_fetched.mark_served();
-        }
+        let Ok(served) = VerifiedOwnList::verify(bytes.to_vec(), keys) else {
+            return Ok(());
+        };
+        self.observe_attempts(|transaction| {
+            let observed = self.observe_served_list_in(transaction, account_id, &served)?;
+            if let Some(transition) = observed.transition.as_ref() {
+                self.adopt_in(transaction, account_id, &served, transition)?;
+            }
+            Ok(observed.change)
+        })?;
+        self.lists_fetched.mark_served();
         Ok(())
     }
 
-    /// The observation of `bytes`, and the adoption of `served` when given,
-    /// in up to [`SWAP_ROUNDS`] transactions; the change of the
-    /// notices is reported after the commit.
+    /// Runs `observe`, the observation of one list, in up to [`SWAP_ROUNDS`]
+    /// transactions; the change of the notices it returns is reported after the
+    /// commit.
     pub(super) fn observe_attempts(
         &self,
-        account_id: &AccountId,
-        keys: &AccountKeys,
-        bytes: &[u8],
-        served: Option<&VerifiedOwnList>,
+        observe: impl Fn(&Transaction<'_>) -> Result<Option<ChangeId>, SdkError>,
     ) -> Result<(), SdkError> {
         for _ in 0..SWAP_ROUNDS {
-            match self.transact(|transaction| {
-                self.observe_and_adopt_in(transaction, account_id, keys, bytes, served)
-            }) {
+            match self.transact(&observe) {
                 Ok(change) => {
                     self.report(change);
                     return Ok(());
@@ -93,22 +96,6 @@ impl Profile {
         Err(SdkError::Store(StoreCause(
             OwnDeviceError::ObservedSetChanged.into(),
         )))
-    }
-
-    /// One transaction: the observation, then the adoption on its transition.
-    fn observe_and_adopt_in(
-        &self,
-        transaction: &Transaction<'_>,
-        account_id: &AccountId,
-        keys: &AccountKeys,
-        bytes: &[u8],
-        served: Option<&VerifiedOwnList>,
-    ) -> Result<Option<ChangeId>, SdkError> {
-        let observed = self.observe_received_own_list_in(transaction, account_id, keys, bytes)?;
-        if let (Some(served), Some(transition)) = (served, observed.transition.as_ref()) {
-            self.adopt_in(transaction, account_id, served, transition)?;
-        }
-        Ok(observed.change)
     }
 
     /// The state checks and the replacement of the rule; `Ok(())` without a

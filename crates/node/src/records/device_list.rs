@@ -38,7 +38,11 @@ mod stale_tests;
 #[cfg(test)]
 mod test_support;
 
+pub(in crate::records) use decision::{Header as ListHeader, StoredList, peek as peek_list};
 pub use ports::{AccountKeyLookup, DeviceListStore, DevicePurge, PublishOutcome, PurgeScope};
+pub(in crate::records) use publication::{DeviceListPublication, Pending as PendingList};
 pub use sqlite::SqliteDeviceListStore;
-pub(in crate::records) use sqlite::{active_device_in, create_table, delete_row};
+pub(in crate::records) use sqlite::{
+    active_device_in, active_devices_in, create_table, delete_row, read_row,
+};
 pub(in crate::records) use stand_in::StandInListRecord;

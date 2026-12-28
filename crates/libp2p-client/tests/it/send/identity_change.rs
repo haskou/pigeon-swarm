@@ -9,11 +9,12 @@
 //! and a card that names it is refused before the contact rules. A
 //! hostile node serves it all the same: here it is a double of the directory
 //! port that answers the two records of Bob from the conflict bytes and passes
-//! every other request to the real node. Alice's profile reads them on its
-//! send path (or hands what that node served to the contact rules) and marks
-//! Bob as changed: a verified Bob is then blocked on every outbound path, also
+//! every other request to the real node. The test hands what that node served
+//! to the contact rules of Alice's profile, which mark Bob as changed: a verified Bob is then blocked on every outbound path, also
 //! after the profile is opened again, and an unverified one is sent to with a
-//! warning (T-H2). No verifier is relaxed.
+//! warning (T-H2), but only when it was accepted before: the writer of an open
+//! message request is refused until its safety number is reconfirmed. No
+//! verifier is relaxed.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions.
@@ -197,7 +198,7 @@ impl Person {
         let rules = hostile_rules(*self.account_id.as_bytes(), identity_doc, device_list);
         DirectoryClient::new(Faulty::new(
             crate::support::connector()
-                .connect_directory(address)
+                .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
                 .await
                 .unwrap(),
             FaultPlan::new(rules),
@@ -258,6 +259,7 @@ fn hostile_rules(account_id: [u8; 32], identity_doc: Vec<u8>, device_list: Vec<u
 
 /// A person's messenger, the one receiver of its mailbox and its card.
 struct Device<'profile> {
+    profile: &'profile Profile,
     messenger: Messenger<'profile, Libp2pConnector>,
     inbox: Receiver<
         'profile,
@@ -276,8 +278,12 @@ impl<'profile> Device<'profile> {
         )
         .unwrap();
         let inbox = messenger.publish_inbox(&network(), roles).await.unwrap();
-        let card = messenger.contact_card(roles).await.unwrap();
+        let card = messenger
+            .contact_card(&pigeon_sdk::NetworkId::public(), roles)
+            .await
+            .unwrap();
         Self {
+            profile: &person.profile,
             messenger,
             inbox,
             card,
@@ -305,7 +311,8 @@ impl<'profile> Device<'profile> {
     }
 
     async fn next_message(&mut self) -> Vec<u8> {
-        message(self.next_within(WAIT).await.unwrap()).to_vec()
+        let outcome = self.next_within(WAIT).await.unwrap();
+        message(self.profile, outcome).to_vec()
     }
 
     /// Waits until a control message (a grant-only message) was read.
@@ -346,7 +353,7 @@ async fn a_real_node_refuses_to_publish_a_conflict_doc() {
     for at in [&address, &other_address] {
         let mut directory = DirectoryClient::new(
             crate::support::connector()
-                .connect_directory(at)
+                .connect_directory(pigeon_sdk::port::NetworkEntry::public(), at)
                 .await
                 .unwrap(),
         );
@@ -370,7 +377,7 @@ async fn a_real_node_refuses_to_publish_a_conflict_doc() {
     }
     let mut other = DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(&other_address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), &other_address)
             .await
             .unwrap(),
     );
@@ -406,7 +413,7 @@ async fn a_conflict_served_by_a_hostile_node_marks_and_blocks_after_reopen() {
         let mut alice_device = Device::start(&alice, &roles).await;
         alice_device
             .messenger
-            .add_contact(&bob_device.card)
+            .add_contact(&pigeon_sdk::NetworkId::public(), &bob_device.card)
             .await
             .unwrap();
         alice.verifies(&bob);
@@ -451,8 +458,10 @@ async fn every_outbound_path_refuses_a_verified_changed_contact() {
         .messenger
         .accept(&mut bob_device.inbox, &alice_device.card, &network())
         .await
+        .unwrap()
+        .into_reply()
         .unwrap();
-    assert!(accepted.delivered_to_all());
+    assert!(accepted.taken_for_every_device());
     alice_device.next_control().await;
     alice.verifies(&bob);
     // Alice holds a session with Bob, so a send asks no node for his records:
@@ -503,7 +512,7 @@ async fn an_unverified_changed_contact_is_sent_to_with_the_warning() {
     let mut bob_device = Device::start(&bob, &roles).await;
     alice_device
         .messenger
-        .add_contact(&bob_device.card)
+        .add_contact(&pigeon_sdk::NetworkId::public(), &bob_device.card)
         .await
         .unwrap();
     let mut hostile = bob.changed_at(&address).await;
@@ -529,4 +538,63 @@ async fn an_unverified_changed_contact_is_sent_to_with_the_warning() {
         Delivery::Put | Delivery::Intro
     ));
     assert_eq!(bob_device.next_message().await, b"after");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_of_a_changed_account_is_accepted_only_after_its_number_was_reconfirmed() {
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let alice = Person::published_at(&address).await;
+    let bob = Person::published_at(&address).await;
+    let roles = roles_of(&address);
+    let mut alice_device = Device::start(&alice, &roles).await;
+    let mut bob_device = Device::start(&bob, &roles).await;
+    bob_device
+        .send(&alice_device.card, b"may I?")
+        .await
+        .unwrap();
+    assert_eq!(alice_device.next_message().await, b"may I?");
+    let mut hostile = bob.changed_at(&address).await;
+    let marking = alice.accepts_what_is_served(&mut hostile, &bob).await;
+    assert!(
+        matches!(marking, Err(SdkError::PeerRecord(_))),
+        "{marking:?}"
+    );
+
+    let accept = alice_device
+        .messenger
+        .accept(&mut alice_device.inbox, &bob_device.card, &network())
+        .await;
+    let sent = alice_device.send(&bob_device.card, b"never sent").await;
+    let added = alice_device
+        .messenger
+        .add_contact(&pigeon_sdk::NetworkId::public(), &bob_device.card)
+        .await;
+
+    let refusal = Some(SdkError::ChangedIdentityNotAccepted);
+    assert_eq!(accept.err(), refusal);
+    assert_eq!(sent.err(), refusal);
+    assert_eq!(added.err(), refusal);
+    assert!(!alice.profile.is_correspondent(&bob.account_id).unwrap());
+    bob_device.receives_nothing().await;
+
+    let number = alice
+        .profile
+        .contact_safety_number(&alice.handle, &bob.account_id)
+        .unwrap();
+    alice
+        .profile
+        .reconfirm_contact(&alice.handle, &bob.account_id, number.digits())
+        .unwrap();
+    let accepted = alice_device
+        .messenger
+        .accept(&mut alice_device.inbox, &bob_device.card, &network())
+        .await
+        .unwrap()
+        .into_reply()
+        .unwrap();
+
+    assert!(accepted.taken_for_every_device() && !accepted.identity_changed());
+    assert!(alice.profile.is_correspondent(&bob.account_id).unwrap());
+    alice_device.send(&bob_device.card, b"yes").await.unwrap();
+    assert_eq!(bob_device.next_message().await, b"yes");
 }

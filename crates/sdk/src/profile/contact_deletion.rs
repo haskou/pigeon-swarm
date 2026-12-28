@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The delete of a contact by the user: one store transaction removes the contact record, its
-//! sessions, notices, cached profile, correspondent and trust records, received grants, fan-out
-//! record, queued copies and local history, and writes the tombstone (ADR 0011 section 2.6.7,
-//! "The tombstone"; ADR 0021 section 2.6.1).
+//! The delete of a contact by the user: one store transaction removes every record of the account,
+//! as `pigeon_store::contact_removal` lists them, and writes the tombstone (ADR 0011 section 2.6.7,
+//! "The tombstone").
 //!
 //! The rows and their order are `pigeon_store::contact_removal`; this module joins them to the
 //! profile: the transaction helper, the outbox settings and the wall clock. A failure in any
@@ -33,9 +32,8 @@ impl Profile {
             fault_hook::fail_when_armed()?;
             Ok(())
         })?;
-        self.lists_fetched.forget_account(account);
-        self.intro_answers
-            .forget_senders(|sender| sender.account_part().0 == *account.as_bytes());
+        self.forget_deleted(std::slice::from_ref(account));
+        self.name_changes.tell(account);
         Ok(())
     }
 }
@@ -53,8 +51,8 @@ impl Profile {
 
 #[cfg(test)]
 pub(crate) mod fault_hook {
-    //! The test hook of a contact delete: a test arms the failure the next delete of its thread
-    //! meets inside its transaction, after every family was removed.
+    //! The test hook of a delete of a contact or of message requests: a test arms the failure the
+    //! next delete of its thread meets inside its transaction, after every family was removed.
 
     use super::StoreError;
     use crate::hook_slot::{self, Armed, HookSlot};
@@ -65,14 +63,14 @@ pub(crate) mod fault_hook {
         static AFTER_FAMILIES: HookSlot<Fault> = const { hook_slot::empty() };
     }
 
-    /// Makes every contact delete of this test thread meet `fault` at the end of its transaction
-    /// until the guard drops; an error it returns rolls the delete back.
+    /// Makes every delete of this test thread meet `fault` at the end of its transaction until
+    /// the guard drops; an error it returns rolls the delete back.
     pub(crate) fn set(fault: impl FnMut() -> Result<(), StoreError> + 'static) -> Armed<Fault> {
         hook_slot::arm(&AFTER_FAMILIES, Box::new(fault))
     }
 
     /// The failure the armed hook returns, if one is armed.
-    pub(super) fn fail_when_armed() -> Result<(), StoreError> {
+    pub(in crate::profile) fn fail_when_armed() -> Result<(), StoreError> {
         hook_slot::run(&AFTER_FAMILIES, |fault| fault()).unwrap_or(Ok(()))
     }
 }

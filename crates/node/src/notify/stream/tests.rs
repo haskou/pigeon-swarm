@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The order of rule 3 item 3 inside one stream: a registration that is
 //! rotated after the proof was verified and before the place was taken ends in
-//! the denied status, as at the verify.
+//! the denied status, as at the verify. And the moment of a refused status on a
+//! connection that named a network (ADR 0038 section 2.3).
 
 use std::{
     pin::Pin,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex},
     task::{Context, Poll},
     time::{Duration, Instant},
 };
@@ -16,7 +14,7 @@ use std::{
 use libp2p::{
     PeerId,
     futures::{
-        AsyncRead,
+        AsyncRead, AsyncReadExt as _, AsyncWrite,
         io::{Cursor, sink},
     },
 };
@@ -32,6 +30,7 @@ use pigeon_proto::{
 };
 
 use super::Exchange;
+use crate::networks::{Floor, STEPS};
 use crate::{
     config::NotifyLimits,
     connection_gate::{SourceKeys, SourcePrefix},
@@ -59,15 +58,13 @@ impl AsyncRead for Silent {
     }
 }
 
-/// A registry that stores `rotated` right after the first read of the
-/// registration, the one of the verify.
-struct RotatingRegistry {
+/// A registry with an event of the test after each read of a registration.
+struct EventfulRegistry<E> {
     inner: MemoryMailboxRegistry,
-    rotated: MailboxRegistration,
-    reads: AtomicUsize,
+    after_read: E,
 }
 
-impl MailboxRegistry for RotatingRegistry {
+impl<E: Fn(&MemoryMailboxRegistry) + Send + Sync> MailboxRegistry for EventfulRegistry<E> {
     fn register(
         &self,
         record: &MailboxRegistration,
@@ -81,9 +78,7 @@ impl MailboxRegistry for RotatingRegistry {
         mailbox_id: &MailboxId,
     ) -> Result<Option<MailboxRegistration>, StoreError> {
         let read = self.inner.registration(mailbox_id)?;
-        if self.reads.fetch_add(1, Ordering::SeqCst) == 0 {
-            self.inner.register(&self.rotated, open(4))?;
-        }
+        (self.after_read)(&self.inner);
         Ok(read)
     }
 
@@ -111,10 +106,13 @@ async fn status_of(rotate: bool) -> (SubscribeStatus, bool) {
     let first = MailboxRegistration::sign(&key, 1, &write_key).unwrap();
     let second = MailboxRegistration::sign(&key, 2, &write_key).unwrap();
     let node = PeerId::random();
-    let registry = RotatingRegistry {
+    let after_verify = if rotate { second } else { first };
+    let registry = EventfulRegistry {
         inner: MemoryMailboxRegistry::new(),
-        rotated: if rotate { second } else { first },
-        reads: AtomicUsize::new(0),
+        // From the second read on it is a repeat and changes nothing.
+        after_read: move |inner: &MemoryMailboxRegistry| {
+            inner.register(&after_verify, open(4)).unwrap();
+        },
     };
     registry.inner.register(&first, open(4)).unwrap();
     let auth = SubscribeAuth::new(&node, Arc::new(registry), None).unwrap();
@@ -125,6 +123,7 @@ async fn status_of(rotate: bool) -> (SubscribeStatus, bool) {
         serving,
         kind: NotifyKind::Mailbox,
         source: SourceKeys::single_level(SourcePrefix::V4(1)),
+        floor: None,
         reader: Silent,
         writer: sink(),
     };
@@ -184,6 +183,7 @@ async fn a_failing_nonce_source_ends_the_stream_before_any_byte_and_takes_no_pla
         serving,
         kind: NotifyKind::Mailbox,
         source: SourceKeys::single_level(SourcePrefix::V4(1)),
+        floor: None,
         reader: Cursor::new(signed.to_wire().encode().to_vec()),
         writer: &mut written,
     }
@@ -196,4 +196,128 @@ async fn a_failing_nonce_source_ends_the_stream_before_any_byte_and_takes_no_pla
         written.len()
     );
     assert_eq!(hub.held(), 0);
+}
+
+/// The node half of a stream: every byte with the moment it was written.
+#[derive(Default)]
+struct Timed(Vec<(tokio::time::Instant, u8)>);
+
+impl AsyncWrite for Timed {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let now = tokio::time::Instant::now();
+        self.0.extend(bytes.iter().map(|byte| (now, *byte)));
+        Poll::Ready(Ok(bytes.len()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+/// The status byte that a node with `floor` writes for a mailbox it does not know, and
+/// how long after the subscribe, when the check of the proof takes `work`; `None` when it
+/// writes none. The client half goes on with `rest` after the subscribe.
+async fn refused_status(
+    floor: Option<Floor>,
+    work: Duration,
+    rest: impl AsyncRead + Unpin,
+) -> Option<(Duration, u8)> {
+    let key = MailboxKey::generate_for_tests().unwrap();
+    let node = PeerId::random();
+    let (entered, checking) = std::sync::mpsc::channel();
+    let (go_on, stopped) = std::sync::mpsc::channel();
+    let stopped = Mutex::new(stopped);
+    let registry = EventfulRegistry {
+        inner: MemoryMailboxRegistry::new(),
+        after_read: move |_: &MemoryMailboxRegistry| {
+            entered.send(()).unwrap();
+            stopped.lock().unwrap().recv().unwrap();
+        },
+    };
+    let auth = SubscribeAuth::new(&node, Arc::new(registry), None).unwrap();
+    let signed = MailboxNotifySubscribe::sign(&key, &node.to_bytes(), &NONCE).unwrap();
+    let mut written = Timed::default();
+    let start = tokio::time::Instant::now();
+    let exchange = Exchange {
+        serving: NotifyServing::new(
+            NotifyHub::new(NotifyLimits::new(Some(4), 8, 8).unwrap()),
+            Arc::new(auth),
+            test_source(),
+            Duration::from_secs(5),
+        ),
+        kind: NotifyKind::Mailbox,
+        source: SourceKeys::single_level(SourcePrefix::V4(1)),
+        floor,
+        reader: Cursor::new(signed.to_wire().encode().to_vec()).chain(rest),
+        writer: &mut written,
+    };
+    let clock = async {
+        while checking.try_recv().is_err() {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::advance(work).await;
+        go_on.send(()).unwrap();
+        std::future::pending::<()>().await;
+    };
+    // A stream that ends before its proof is checked ends the wait for the check too.
+    tokio::select! {
+        biased;
+        _ = exchange.run() => {}
+        () = clock => {}
+    }
+    let (nonce, status) = written.0.split_at(NONCE.as_bytes().len());
+    assert!(nonce.iter().all(|(at, _)| *at == start));
+    match status {
+        [] => None,
+        [(at, status)] => Some((*at - start, *status)),
+        more => panic!("{} bytes after the nonce", more.len()),
+    }
+}
+
+/// [`refused_status`] on a clock of its own, which starts at a whole step.
+fn refused_after(floor: Option<Floor>, work: Duration) -> (Duration, u8) {
+    let clock = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap();
+    clock
+        .block_on(refused_status(floor, work, Silent))
+        .expect("a status")
+}
+
+/// The step of the stepped clock when it moves by itself, because every task waits.
+const TICK: Duration = Duration::from_millis(1);
+
+#[test]
+fn a_refused_status_leaves_at_a_whole_multiple_in_a_named_network_and_else_at_once() {
+    let denied = SubscribeStatus::Denied.to_byte();
+    for (work, leaves_after) in STEPS {
+        for floor in [Floor::UnlessSuccess, Floor::Always] {
+            let (took, status) = refused_after(Some(floor), work);
+            assert_eq!(status, denied);
+            assert!(
+                (leaves_after..leaves_after + TICK).contains(&took),
+                "{floor:?}, {work:?} of work: {took:?}"
+            );
+        }
+        assert_eq!(refused_after(None, work), (work, denied));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_that_sends_before_its_status_gets_none() {
+    let early = Cursor::new(vec![1]).chain(Silent);
+    assert_eq!(
+        refused_status(Some(Floor::Always), Duration::ZERO, early).await,
+        None
+    );
 }

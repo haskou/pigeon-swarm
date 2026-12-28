@@ -3,7 +3,7 @@
 //! port double: the custodian lookup over the real directory records,
 //! the queue key and the read proof of `pigeon-crypto`, the combined purge, the
 //! expiry, and the linking queue. The node is wired by the function `main`
-//! calls (`pigeon_node::mailbox_v1::wiring::build`); records are real, signed
+//! calls (`pigeon_node::mailbox_v1::wiring::build_public`); records are real, signed
 //! with keys from the operating system; the clock is moved by hand.
 //!
 //! The wire itself (a real libp2p connection) is `tests/integration/intro_wire.rs`.
@@ -51,12 +51,13 @@ use pigeon_node::{
         bundle::SqliteBundleStore,
         device_list::{DevicePurge, PurgeScope, SqliteDeviceListStore},
         handle_entry::{HandleStoreSetup, SqliteHandleStore},
-        identity_doc::SqliteIdentityDocStore,
+        identity_doc::{NetworkAdmission, SqliteIdentityDocStore},
         profile::SqliteProfileStore,
     },
 };
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
+use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
@@ -363,16 +364,16 @@ impl DevicePurge for RacingPurge {
         Ok(())
     }
 
-    fn purged(&self, account_id: &AccountId, device_id: DeviceId, key: &DeviceAuthPublicKey) {
+    fn purged(&self, account_id: &[u8; ACCOUNT_ID_BYTES], device_id: u8) {
         if self.repurge {
-            self.inner.purged(account_id, device_id, key);
+            self.inner.purged(account_id, device_id);
         }
     }
 }
 
 /// The directory stores and the intro service assembled from their public
 /// parts, with a [`RacingPurge`] between the device list store and the real
-/// combined hook. Same adapters as `wiring::build`.
+/// combined hook. Same adapters as `wiring::build_public`.
 struct RacingNode {
     _dir: tempfile::TempDir,
     peer: PeerId,
@@ -407,8 +408,6 @@ impl RacingNode {
             "--allow-new-identities",
             "--max-identities",
             "10",
-            "--served-network",
-            common::records::SERVED_NETWORK_HEX,
         ])
         .unwrap();
         let path = dir.path().join("directory.db");
@@ -419,7 +418,7 @@ impl RacingNode {
         let docs = Arc::new(
             SqliteIdentityDocStore::open_with_admission(
                 &path,
-                config.identity_admission.policy().unwrap(),
+                NetworkAdmission::public(config.identity_admission.policy().unwrap()),
                 gate.clone(),
             )
             .unwrap(),
@@ -475,7 +474,7 @@ impl RacingNode {
         let shares = DirectoryStores::open(
             &shares_dir.join("directory.db"),
             &peer,
-            config.identity_admission.policy().unwrap(),
+            NetworkAdmission::public(config.identity_admission.policy().unwrap()),
             config.prekey_limits().unwrap(),
             handle_setup(&config),
             &gate,
@@ -994,7 +993,7 @@ fn handle_store(
     Arc::new(
         SqliteHandleStore::open(
             path,
-            config.identity_admission.policy().unwrap(),
+            NetworkAdmission::public(config.identity_admission.policy().unwrap()),
             handle_setup(config),
             gate.clone(),
         )

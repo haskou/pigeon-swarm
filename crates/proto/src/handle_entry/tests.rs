@@ -4,11 +4,26 @@
 
 use super::*;
 
+/// The closed list of the `kind` byte (ADR 0011 section 2.2): what a record says and the index
+/// it is for, each value written out.
+const KINDS: [(u8, HandleKind, HandleIndexKind); 4] = [
+    (0x03, HandleKind::Entry, HandleIndexKind::FullHandle),
+    (0x04, HandleKind::Withdrawal, HandleIndexKind::FullHandle),
+    (0x05, HandleKind::Entry, HandleIndexKind::Name),
+    (0x06, HandleKind::Withdrawal, HandleIndexKind::Name),
+];
+
 /// An entry with the given name and network id and recognisable filler bytes.
-fn entry_with(kind: HandleKind, name: &[u8], network_id: &[u8]) -> SignedHandleEntry {
+fn entry_with(
+    kind: HandleKind,
+    index: HandleIndexKind,
+    name: &[u8],
+    network_id: &[u8],
+) -> SignedHandleEntry {
     SignedHandleEntry {
         fields: HandleEntry {
             kind,
+            index,
             name: HandleNameField::new(name.to_vec()).expect("short name"),
             account_id: [0xa1; ACCOUNT_ID_BYTES],
             identity_public_key: [0x05; IDENTITY_PUBLIC_KEY_BYTES],
@@ -25,13 +40,23 @@ fn entry_with(kind: HandleKind, name: &[u8], network_id: &[u8]) -> SignedHandleE
 }
 
 fn sample() -> SignedHandleEntry {
-    entry_with(HandleKind::Entry, b"alice", b"net")
+    entry_with(
+        HandleKind::Entry,
+        HandleIndexKind::FullHandle,
+        b"alice",
+        b"net",
+    )
 }
 
 /// The fields of [`sample`] in layout order, written out by hand.
 fn sample_fields_by_hand() -> Vec<u8> {
+    fields_by_hand(0x03)
+}
+
+/// The fields of the sample record whose `kind` byte is `kind_byte`, written out by hand.
+fn fields_by_hand(kind_byte: u8) -> Vec<u8> {
     [
-        &[0x01, 5][..],
+        &[kind_byte, 5][..],
         b"alice",
         &[0xa1; 32],
         &[0x05; 33],
@@ -45,13 +70,25 @@ fn sample_fields_by_hand() -> Vec<u8> {
 }
 
 #[test]
-fn the_signed_message_is_the_domain_then_the_fields_in_spec_order() {
-    let expected = [
-        b"pigeon.handle-entry.v1".as_slice(),
-        &sample_fields_by_hand(),
-    ]
-    .concat();
-    assert_eq!(sample().fields.signed_message(), expected);
+fn the_signed_message_of_each_kind_and_index_is_the_domain_then_the_fields_in_spec_order() {
+    for (kind_byte, kind, index) in KINDS {
+        let expected = [
+            b"pigeon.handle-entry.v1".as_slice(),
+            &fields_by_hand(kind_byte),
+        ]
+        .concat();
+        let entry = entry_with(kind, index, b"alice", b"net");
+        // The first bytes alone first, so a failure is one line and not two records.
+        assert_eq!(
+            entry.fields.signed_message()[..24],
+            expected[..24],
+            "{kind:?} for {index:?}"
+        );
+        assert!(
+            entry.fields.signed_message() == expected,
+            "{kind:?} for {index:?}: a field after the name"
+        );
+    }
 }
 
 #[test]
@@ -70,35 +107,33 @@ fn the_encoding_is_the_fields_then_the_classical_then_the_pq_signature() {
     assert_eq!(sample().encode(), expected);
 }
 
+/// One layout for the four kinds, so the length does not say which one a record is.
 #[test]
-fn the_kind_bytes_are_one_for_an_entry_and_two_for_a_withdrawal() {
-    assert_eq!(HandleKind::Entry.byte(), 0x01);
-    assert_eq!(HandleKind::Withdrawal.byte(), 0x02);
-    assert_eq!(HandleKind::from_byte(0x01), Some(HandleKind::Entry));
-    assert_eq!(HandleKind::from_byte(0x02), Some(HandleKind::Withdrawal));
-    for byte in [0x00, 0x03, 0xff] {
-        assert_eq!(HandleKind::from_byte(byte), None);
-    }
-}
-
-#[test]
-fn an_entry_and_a_withdrawal_decode_to_their_own_values() {
-    for kind in [HandleKind::Entry, HandleKind::Withdrawal] {
-        let entry = entry_with(kind, b"bob", b"n");
-        assert_eq!(SignedHandleEntry::decode(&entry.encode()), Ok(entry));
+fn each_kind_byte_reads_back_as_its_own_kind_and_index() {
+    for (kind_byte, kind, index) in KINDS {
+        let entry = entry_with(kind, index, b"bob", b"n");
+        let bytes = entry.encode();
+        assert_eq!(bytes[0], kind_byte, "{kind:?} for {index:?}");
+        let decoded = SignedHandleEntry::decode(&bytes).expect("decodes");
+        assert_eq!((decoded.fields.kind, decoded.fields.index), (kind, index));
+        assert_eq!(decoded, entry);
+        assert_eq!(bytes.len(), 7371, "{kind:?} for {index:?}");
     }
 }
 
 #[test]
 fn the_cap_is_the_exact_size_of_an_entry_with_every_field_at_its_maximum() {
-    let largest = entry_with(HandleKind::Entry, &[b'a'; 24], &[b'n'; 255]);
-    let bytes = largest.encode();
-    assert_eq!(bytes.len(), MAX_HANDLE_ENTRY_ENCODED);
-    assert_eq!(
-        largest.fields.signed_message().len(),
-        MAX_HANDLE_ENTRY_SIGNED_BYTES
-    );
-    assert_eq!(SignedHandleEntry::decode(&bytes), Ok(largest));
+    for (_, kind, index) in KINDS {
+        let largest = entry_with(kind, index, &[b'a'; 24], &[b'n'; 255]);
+        let bytes = largest.encode();
+        assert_eq!(bytes.len(), MAX_HANDLE_ENTRY_ENCODED);
+        assert_eq!(
+            largest.fields.signed_message().len(),
+            MAX_HANDLE_ENTRY_SIGNED_BYTES
+        );
+        let decoded = SignedHandleEntry::decode(&bytes).expect("decodes");
+        assert!(decoded == largest, "{kind:?} for {index:?}");
+    }
 }
 
 #[test]
@@ -123,9 +158,15 @@ fn one_byte_over_the_cap_is_refused_before_the_kind_is_read() {
 
 #[test]
 fn a_kind_outside_the_closed_list_is_refused_before_the_rest_is_read() {
-    for kind in [0x00, 0x03] {
+    // `0x01` and `0x02` named no index; they are retired and stay unknown.
+    for kind in [0x00, 0x01, 0x02, 0x07, 0xff] {
         assert_eq!(
             SignedHandleEntry::decode(&[kind]),
+            Err(HandleEntryEncodingError::UnknownKind(kind))
+        );
+        // A name length over the cap behind it is not reported.
+        assert_eq!(
+            SignedHandleEntry::decode(&[kind, 25]),
             Err(HandleEntryEncodingError::UnknownKind(kind))
         );
         let mut bytes = sample().encode();
@@ -139,7 +180,7 @@ fn a_kind_outside_the_closed_list_is_refused_before_the_rest_is_read() {
 
 #[test]
 fn a_name_longer_than_twenty_four_bytes_is_refused() {
-    let mut bytes = vec![0x01, 25];
+    let mut bytes = vec![0x03, 25];
     bytes.extend_from_slice(&[b'a'; 25]);
     bytes.extend_from_slice(&sample_fields_by_hand()[7..]);
     assert_eq!(
@@ -191,5 +232,6 @@ fn the_debug_form_shows_no_key_or_name_bytes() {
     let text = format!("{:?}", sample());
     assert!(text.contains("a1a1a1a1.."), "{text}");
     assert!(!text.contains("alice"), "{text}");
+    assert!(text.contains("index: FullHandle"), "{text}");
     assert!(!text.contains("178, 178"), "{text}");
 }

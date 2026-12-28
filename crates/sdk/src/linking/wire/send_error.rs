@@ -88,6 +88,12 @@ pub enum SendError {
     /// valid record of the device's own account.
     #[error("an own record does not fit the provisioning frame")]
     OwnRecordUnusable,
+    /// This open reads no mailbox node for one of the mailboxes of this device (it did not
+    /// open its inbox, or the node it registered at did not accept the current mailbox
+    /// version), so the grants the new device would hold name no node a contact could write
+    /// at. Nothing is put; open the inbox first, then link.
+    #[error("this open reads no mailbox node: open the inbox before linking a device")]
+    NoMailboxNode,
     /// The grants cannot be put in a provisioning.
     #[error(transparent)]
     Grants(#[from] GrantError),

@@ -50,7 +50,7 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             // and a blob kept for it would pin the read window.
             | SessionError::BaseKeyListMalformed,
         )
-        // The same for the head of the request of that one sender.
+        // The same for the head and the texts of the request of that one sender.
         | StoreError::MessageRequest(MessageRequestError::RequestMalformed) => Refusal::Permanent,
         StoreError::Session(
             SessionError::SessionRecordChanged
@@ -97,6 +97,7 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
         | StoreError::Contact(
             ContactError::ContactChanged
             | ContactError::CorrespondentMalformed
+            | ContactError::HeardFromMalformed
             | ContactError::TrustMalformed
             | ContactError::TrustChanged
             | ContactError::FanoutRecordMalformed
@@ -107,7 +108,11 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             // Held profile rows are written and read by the profile calls, never by a blob.
             | ContactError::ContactProfileMalformed
             | ContactError::ContactProfileNotNewer
-            | ContactError::ContactProfileChanged,
+            | ContactError::ContactProfileChanged
+            // Local names are written and read by the profile calls, never by a blob.
+            | ContactError::LocalNameMalformed
+            // Kept nodes are written by an add and read for a target, never by a blob.
+            | ContactError::KeptNodesMalformed,
         )
         | StoreError::OwnRecord(
             OwnRecordError::OwnRecordsMalformed
@@ -127,6 +132,7 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             | MailboxError::OwnMailboxAlreadyExists
             | MailboxError::OwnMailboxChanged
             | MailboxError::OwnMailboxNotStored
+            | MailboxError::NetworkNotInUse
             | MailboxError::OwnMailboxWriteKeyNotNew
             | MailboxError::OwnMailboxVersionExhausted
             | MailboxError::MailboxKeyDoesNotOpen
@@ -150,7 +156,8 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             // Unreachable on a receive: a history write never fails the open (a text at a bound
             // is handed out and its blob confirmed). Classed local for the exhaustive match.
             | HistoryError::HistoryFull(Scope::Conversation | Scope::Profile)
-            | HistoryError::PageSizeOutOfRange,
+            | HistoryError::PageSizeOutOfRange
+            | HistoryError::MessageUnknown,
         )
         | StoreError::Outbox(
             OutboxError::OutboxFull(_)
@@ -160,7 +167,10 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             | OutboxError::Transition(_)
             | OutboxError::NotAnEnding
             | OutboxError::TooManyIds
-            | OutboxError::SequenceExhausted,
+            | OutboxError::SequenceExhausted
+            | OutboxError::UnsentNotThere
+            | OutboxError::UnsentOfAnotherAccount
+            | OutboxError::UnsentAlreadySent,
         )
         // A stored seen id that does not read back is local state, never a blob byte: the blob
         // stays and opens again once the row is repaired. `SeenMessageNotOwed` is local state too:
@@ -170,11 +180,17 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             SeenMessageError::SeenMessageMalformed | SeenMessageError::SeenMessageNotOwed,
         )
         // The compare-and-swap of an eviction and the victims it skips are local state that the
-        // commit handles itself, never a blob byte; they are classed for the exhaustive match.
+        // commit handles itself, never a blob byte; so is the refusal of a delete the user asks
+        // for or of an acceptance that left a text and that of a page size, which no open meets, and
+        // the damaged setting, which an open reads as on. They are classed for the exhaustive match.
         | StoreError::MessageRequest(
             MessageRequestError::RequestChanged
             | MessageRequestError::RequestAccepted
-            | MessageRequestError::RequestUnreadable,
+            | MessageRequestError::RequestUnreadable
+            | MessageRequestError::NotARequest
+            | MessageRequestError::RequestTextsLeft
+            | MessageRequestError::StrangerSettingMalformed
+            | MessageRequestError::PageSizeOutOfRange,
         )
         | StoreError::Protection(_)
         | StoreError::Crypto(_)

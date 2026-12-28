@@ -38,6 +38,7 @@ use std::{
     time::Duration,
 };
 
+use libp2p_identity::PeerId;
 use pigeon_crypto::clock::Timer as _;
 use pigeon_crypto::{
     admission_token::AdmissionToken,
@@ -60,20 +61,19 @@ use crate::{
     Profile,
     error::{SdkError, TransportError},
     identifiers::NetworkId,
-    mailbox_vault::{MailboxVault, SendPermit},
+    mailbox_vault::{MailboxVault, RegisteredAt as _, SendPermit},
+    node_address::ConnectFailure,
     port::OwnMailboxNode,
     profile::tests::log_capture::Capture,
     registration::{
-        Ensured, RegisterKind, Resend, RotationRegisterOutcome, RotationRegisterRetry,
-        ensure_registered_with, is_no_answer, sign_record,
+        PendingRotation, RegisterKind, Resend, RotationRegisterOutcome, RotationRegisterRetry,
+        RotationRetryCause, ensure_registered_with, is_no_answer, sign_record,
     },
 };
 
 const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 const PASSWORD: &[u8] = b"admission register test password";
 const TOKEN: &str = "00112233445566778899aabbccddeeff0123456789abcdef0f1e2d3c4b5a6978";
-/// The address the device registers at; the token rule never reads it.
-const NODE: &str = "/ip4/127.0.0.1/tcp/4001";
 const NOW_SECS: u64 = 1_800_000_000;
 const NOW_MS: u64 = NOW_SECS * 1_000;
 const DAY_MS: u64 = 86_400_000;
@@ -87,6 +87,12 @@ fn peer_id(key: u8) -> Vec<u8> {
     let mut id = PEER_ID_HEADER.to_vec();
     id.extend([key; 32]);
     id
+}
+
+/// The address of the node of `key` that the device registers at.
+fn address_of(key: u8) -> String {
+    let peer_id = PeerId::from_bytes(&peer_id(key)).unwrap();
+    format!("/ip4/192.0.2.1/tcp/4001/p2p/{peer_id}")
 }
 
 fn tcp4(last: u8, key: u8) -> Vec<u8> {
@@ -228,6 +234,10 @@ impl OwnMailboxNode for NamelessNode {
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         record_into(&self.log, None, record, None);
         std::future::ready(Ok(()))
+    }
+
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        None
     }
 
     fn fetch(
@@ -399,10 +409,24 @@ impl Bench {
         }
     }
 
-    /// One registration on the inbox path.
+    /// One registration on the inbox path, at the address of the node `node`
+    /// names, or of `ISSUER` when it names none.
     async fn register<N: OwnMailboxNode>(&self, node: &mut N) -> Result<u64, SdkError> {
+        let named = node.node_peer_id();
+        let key = named.map_or(ISSUER, |peer_id| peer_id[PEER_ID_HEADER.len()]);
+        self.register_at(node, &address_of(key)).await
+    }
+
+    /// One registration on the inbox path, on a connection opened to `address`.
+    async fn register_at<N: OwnMailboxNode>(
+        &self,
+        node: &mut N,
+        address: &str,
+    ) -> Result<u64, SdkError> {
+        let used = self.profile.use_for_tests(b"public");
+        let vault = self.profile.mailboxes_in(&used);
         self.retry
-            .ensure_registered(node, NODE, &self.profile, &self.clock, self.mailbox())
+            .ensure_registered(node, address, &vault, &self.clock, self.mailbox())
             .await
             .map(|mailbox| mailbox.registration_version())
     }
@@ -411,11 +435,11 @@ impl Bench {
         self.log.lock().unwrap().clone()
     }
 
-    /// Records version 1 as accepted at `NODE`, then rotates to version 2:
-    /// the next `Register` at `NODE` is a write-key rotation.
-    fn accepted_then_rotated(&self) {
+    /// Records version 1 as accepted by the node of `key`, then rotates to
+    /// version 2: the next `Register` there is a write-key rotation.
+    fn accepted_then_rotated(&self, key: u8) {
         let first = self.mailbox();
-        MailboxVault::mark_registered(&self.profile, &first, NODE).unwrap();
+        self.profile.mark_at(&first, &address_of(key)).unwrap();
         MailboxVault::rotate(&self.profile, &first, &self.clock).unwrap();
     }
 }
@@ -487,7 +511,10 @@ async fn the_first_register_at_the_issuer_carries_the_token_and_its_acceptance_s
     assert_eq!(bench.sent(), vec![with_token(ISSUER, 1)]);
     assert!(!bench.held(), "accepted: the token is spent");
     assert_eq!(
-        MailboxVault::registered_version(&bench.profile, &bench.mailbox(), NODE).unwrap(),
+        bench
+            .profile
+            .version_at(&bench.mailbox(), &address_of(ISSUER))
+            .unwrap(),
         Some(1)
     );
 }
@@ -499,10 +526,7 @@ async fn registration_closed_to_the_token_deletes_it_and_is_reported() {
 
     let outcome = bench.register(&mut issuer).await;
 
-    assert_eq!(
-        outcome,
-        Err(SdkError::Transport(rejected(ErrorCode::RegistrationClosed)))
-    );
+    assert_eq!(outcome, Err(SdkError::RegistrationClosed));
     assert_eq!(bench.sent(), vec![with_token(ISSUER, 1)]);
     assert!(!bench.held(), "spent, revoked or expired at the node");
 }
@@ -553,12 +577,79 @@ async fn a_denied_first_register_rotates_once_and_the_rotated_one_still_carries_
 // Which node and which `Register` get the token.
 
 #[tokio::test]
+async fn registration_closed_after_the_rotation_of_a_first_registration_is_still_a_closed_join() {
+    let bench = Bench::new();
+    let mut node = bench.node(
+        OTHER,
+        vec![
+            Err(rejected(ErrorCode::Denied)),
+            Err(rejected(ErrorCode::RegistrationClosed)),
+        ],
+    );
+
+    assert_eq!(
+        bench.register(&mut node).await,
+        Err(SdkError::RegistrationClosed)
+    );
+    assert_eq!(bench.sent().len(), 2, "the record, then its rotation");
+}
+
+#[tokio::test]
+async fn registration_closed_to_the_register_of_a_rotation_run_is_not_a_closed_join() {
+    let bench = Bench::new();
+    bench.accepted_then_rotated(OTHER);
+    let mut node = bench.node(OTHER, vec![Err(rejected(ErrorCode::RegistrationClosed))]);
+
+    let used = bench.profile.use_for_tests(b"public");
+    let outcome = bench
+        .retry
+        .register(
+            &mut node,
+            &address_of(OTHER),
+            &bench.profile.mailboxes_in(&used),
+            &bench.clock,
+            public().as_proto(),
+            RegisterKind::Replace,
+        )
+        .await;
+
+    assert!(
+        matches!(outcome, Ok(RotationRegisterOutcome::Retrying)),
+        "a node the mailbox is already at is not joined: the rotation waits"
+    );
+    let causes: Vec<_> = bench
+        .retry
+        .status()
+        .iter()
+        .map(PendingRotation::cause)
+        .collect();
+    assert_eq!(causes, [RotationRetryCause::Refused]);
+}
+
+#[tokio::test]
+async fn every_other_answer_to_a_first_registration_keeps_its_transport_error() {
+    for code in [
+        ErrorCode::QuotaExceeded,
+        ErrorCode::Invalid,
+        ErrorCode::Internal,
+    ] {
+        let bench = Bench::new();
+        let mut node = bench.node(OTHER, vec![Err(rejected(code))]);
+        assert_eq!(
+            bench.register(&mut node).await,
+            Err(SdkError::Transport(rejected(code))),
+            "{code:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_node_that_is_not_the_issuer_gets_no_token_and_its_answers_never_touch_it() {
     let bench = Bench::holding();
     let mut other = bench.node(OTHER, vec![Err(rejected(ErrorCode::RegistrationClosed))]);
     assert_eq!(
         bench.register(&mut other).await,
-        Err(SdkError::Transport(rejected(ErrorCode::RegistrationClosed)))
+        Err(SdkError::RegistrationClosed)
     );
     assert!(bench.held(), "closed to a Register without the token");
 
@@ -572,17 +663,38 @@ async fn a_node_that_is_not_the_issuer_gets_no_token_and_its_answers_never_touch
     assert!(bench.held(), "accepted without the token: still unspent");
 }
 
+/// The state of the connect failure `error` is, if it is one.
+fn connect_state(error: Option<SdkError>) -> Option<ConnectFailure> {
+    match error {
+        Some(SdkError::Transport(error)) => ConnectFailure::of(&error),
+        Some(_) | None => None,
+    }
+}
+
 #[tokio::test]
-async fn a_connection_that_names_no_peer_id_sends_no_token() {
+async fn a_connection_that_names_no_node_registers_nothing() {
     let bench = Bench::holding();
     let mut nameless = NamelessNode {
         log: Arc::clone(&bench.log),
     };
 
-    assert_eq!(bench.register(&mut nameless).await, Ok(1));
+    let refused = bench.register(&mut nameless).await;
 
-    assert_eq!(bench.sent(), vec![without_token(None, 1)]);
+    assert_eq!(
+        connect_state(refused.err()),
+        Some(ConnectFailure::NodeIdChanged)
+    );
+    assert_eq!(
+        bench.sent(),
+        vec![],
+        "neither a record nor the token went out"
+    );
     assert!(bench.held());
+    let recorded = bench
+        .profile
+        .version_at(&bench.mailbox(), &address_of(ISSUER));
+    assert_eq!(recorded, Ok(None));
+    assert_eq!(bench.mailbox().registration_version(), 1);
 }
 
 #[tokio::test]
@@ -611,7 +723,10 @@ async fn the_provided_register_admitted_refuses_and_never_falls_back_to_a_plain_
 #[tokio::test]
 async fn a_mailbox_the_node_holds_at_its_version_sends_nothing() {
     let bench = Bench::holding();
-    MailboxVault::mark_registered(&bench.profile, &bench.mailbox(), NODE).unwrap();
+    bench
+        .profile
+        .mark_at(&bench.mailbox(), &address_of(ISSUER))
+        .unwrap();
     let mut issuer = bench.node(ISSUER, vec![]);
 
     assert_eq!(bench.register(&mut issuer).await, Ok(1));
@@ -635,15 +750,16 @@ async fn a_rotated_mailbox_no_node_accepted_carries_the_token_to_the_issuer() {
 #[tokio::test]
 async fn the_register_of_a_rotation_run_carries_no_token() {
     let bench = Bench::holding();
-    bench.accepted_then_rotated();
+    bench.accepted_then_rotated(ISSUER);
     let mut issuer = bench.node(ISSUER, vec![]);
 
+    let used = bench.profile.use_for_tests(b"public");
     let outcome = bench
         .retry
         .register(
             &mut issuer,
-            NODE,
-            &bench.profile,
+            &address_of(ISSUER),
+            &bench.profile.mailboxes_in(&used),
             &bench.clock,
             public().as_proto(),
             RegisterKind::Replace,
@@ -667,17 +783,27 @@ async fn the_peer_id_is_read_again_for_every_send_after_the_connection_changes()
             next: Some(bench.node(second, vec![])),
         };
 
+        let used = bench.profile.use_for_tests(b"public");
         let ensured = ensure_registered_with(
             &mut resend,
             &mut node,
-            NODE,
-            &bench.profile,
+            &address_of(first),
+            &bench.profile.mailboxes_in(&used),
             &bench.clock,
             bench.mailbox(),
         )
         .await;
 
-        assert!(matches!(ensured, Ok(Ensured::Registered(_))));
+        // The dial refuses another node at the address; were one to answer, nothing is
+        // recorded for the node the address names.
+        assert_eq!(
+            connect_state(ensured.err()),
+            Some(ConnectFailure::NodeIdChanged)
+        );
+        let recorded = bench
+            .profile
+            .version_at(&bench.mailbox(), &address_of(first));
+        assert_eq!(recorded, Ok(None));
         let carried: Vec<(Option<u8>, bool)> = bench
             .sent()
             .iter()

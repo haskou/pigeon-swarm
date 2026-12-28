@@ -27,7 +27,8 @@ companion client is described in [the command line client](cli.md).
   (`directory.db`, protocol `/pigeon/directory/0`), the first messages of
   strangers waiting for their recipients (`intro.db`, see [Intro
   queues](#intro-queues)), its sealed key files (see [The node key](#the-node-key)) and its health status file
-  (`node-status.txt`) there.
+  (`node-status.txt`) there. When you store large objects, they are there too (`objects.db` and the folder
+  `objects`, see [Large objects](#large-objects)).
 - An operator key file: 32 random bytes in an owner-only file outside the data directory, made once with
   `pigeon-node operator-key create` (see [The node key](#the-node-key)). The node refuses to serve without it.
 - Inbound reachability on the addresses it listens on.
@@ -47,7 +48,7 @@ naming the flag when a value cannot work.
 2. Every ancestor of the resolved path, from `/` to the parent, is owned by root or by the node's user, and is not writable by group or others (`mode & 0o022 == 0`) unless it has the sticky bit (`0o1000`, as `/tmp`). Every store reopens its file by path, so an ancestor that another user can write would let that user swap the directory after the check. The parent is resolved once (its links are followed) and the node uses the resolved path from then on; the directory itself must not be a symbolic link.
 3. Every entry directly in the directory (one level) is owned by root or by the node's user, so a file planted while the directory was loose, such as a write-ahead log, a hot journal or a status file, does not survive a later `chmod 700`. A file (not a directory) with more than one hard link is refused too, because another user could have linked it while the directory was loose (on a host without `fs.protected_hardlinks`) and keep reading it, or write a node-owned file through its own name.
 
-**The node's own secrets in it.** The node keeps its identity across restarts (see [The node key](#the-node-key)); the files are sealed under the operator key, so a copy of the data directory alone does not hold the key. One process works on a data directory at a time: the node takes an exclusive lock on it before it reads a key file or opens a database, and so does every command that reads a key file or opens a node database. Such a command takes the lock with a try that never waits and refuses with an "in use" error while a node serves or another command runs; only `health` (it reads the status file) and `operator-key create` (it writes a file outside the data directory) take no lock and run beside a serving node.
+**The node's own secrets in it.** The node keeps its identity across restarts (see [The node key](#the-node-key)); the files are sealed under the operator key, so a copy of the data directory alone does not hold the key. One process works on a data directory at a time: the node takes an exclusive lock on it before it reads a key file or opens a database, and so does every command that reads a key file or opens a node database. Such a command takes the lock with a try that never waits and refuses with an "in use" error while a node serves or another command runs; only `health` (it reads the status file), `operator-key create` (it writes a file outside the data directory), `network-member` and `object` (they read no key file) take no lock of the data directory and run beside a serving node.
 
 The data-directory check runs on Linux and macOS (one unix body); on macOS it also refuses the directory, an ancestor or an entry whose access list (extended ACL) may give access to others, since macOS checks such a list before the mode bits, or whose access list cannot be read; deny entries, such as the `everyone deny delete` of a home folder, pass. The message names the refused object, which can be a folder above the directory, and which of the two it is: use a private folder of your own, or ask the administrator of the computer. The node ships as one Linux image and opens its key files on Linux only; every other target, macOS included, refuses (the DACLs of Windows are not in `st_mode`) instead of checking nothing. The macOS check above has been proven on a real Mac, but the node has not been built and run natively on a Mac, and no macOS build is supported. Out of scope, as in the threat model (sections 2.3, 2.4 and 2.8): root and `CAP_DAC_OVERRIDE`, code running as the node's own user, and file systems whose mode comes from mount options (`vfat`, CIFS), which are trusted as the kernel reports them.
 
@@ -388,17 +389,39 @@ stop your own members. On a host that has only pf, leave QUIC off.
 
 ## Nodes behind a router, and the circuit relay
 
-A node behind a home router usually cannot be reached from outside. Another node can pass signalling to it for a moment, so that two nodes agree on a direct connection. Such a node is called a relay, and the node behind the router is its guest. No files, messages or directory requests go through a relay.
+A node behind a home router usually cannot be reached from outside. It then asks up to 3 nodes that it dialed itself for a place as their guest. Such a node is called a relay. Other nodes reach yours through the relay for a moment, to agree on a direct connection. No files, messages or directory requests go through a relay.
 
-This node can be a relay for others with `--relay-server true`. It does not ask another relay for a place itself yet. The settings are `--relay-server`, `--max-relay-reservations` and `--max-relay-circuits` (see [Settings](#settings)). Only the public network has a relay, never a private one.
+Your node decides by itself whether it needs a relay. It does not when it listens on a public IPv4 address, when you name an address with `--public-address`, or when it is a relay itself. If you forwarded a port on your router, name the outer address, for example `--public-address /ip4/<your public address>/tcp/4001`. A firewall that blocks a public address is not noticed: open the port, or the node stays unreachable. An IPv6 address alone does not count as reachable, because a router often blocks it; name it if others can reach it.
 
-**Being a relay.** Each guest holds one incoming connection of your node for as long as it stays, so 32 guests leave 86 of the 118 for everybody else. A circuit, which is one signalling connection through the relay, lasts at most 30 seconds and 64 KiB. The memory it needs is below 20 MiB in the worst case (computed, not measured). You learn which nodes talk to your guests and when, never what they say. It is off by default because nobody has measured yet what a distributed attack costs a node that offers it.
+The node asks the peers of your `--peer` list first, never two relays in one address group (an IPv4 `/16` or an IPv6 `/32`), and a relay that refused only after 5 minutes. `--relays` sets how many it asks, and 0 asks none. A relay that you list at an address of your home network is asked too. Others cannot use that place, and your node tells them the address, so list a relay at its public address. With `--max-streams-per-connection` below 3 it uses no relay, and the log says so once at the start.
 
-The relay needs an address that others can reach: a listen address of the node that is not a loopback or an internal one. With `--allow-internal-addresses` an internal one counts too, a loopback one never. Without one it stays off, the node runs on, and the log says so once. It needs `--max-streams-per-connection` of 3 or more, and the node refuses to start below that.
+The settings are `--public-address`, `--relays`, `--relay-server`, `--max-relay-reservations` and `--max-relay-circuits` (see [Settings](#settings)). Only the public network has a relay, never a private one.
+
+**Being a relay.** Your node is a relay for others with `--relay-server true`. Each guest holds one incoming connection of your node for as long as it stays, so 32 guests leave 86 of the 118 for everybody else. A circuit, which is one signalling connection through the relay, lasts at most 30 seconds and 64 KiB. The memory it needs is below 20 MiB in the worst case (computed, not measured). You learn which nodes talk to your guests and when, never what they say. It is off by default because nobody has measured yet what a distributed attack costs a node that offers it.
+
+The relay needs an address that others can reach: one that you name with `--public-address`, or else a listen address of the node that is not a loopback or an internal one. With `--allow-internal-addresses` an internal one counts too, a loopback one never. Without one it stays off, the node runs on, and the log says so once. It needs `--max-streams-per-connection` of 3 or more, and the node refuses to start below that.
 
 Only a node that connected directly and proved its proof of work gets a place or a circuit. One node gets one place. One source prefix gets an eighth of the places and an eighth of the circuits, at the defaults 4 places and 2 circuits; one guest takes 2 circuits at a time, and one source prefix 1 circuit to one guest.
 
-The status file has `relay_bytes`, the bytes that went through the relay of this node since it started, both directions together.
+**A connection through a relay.** When another node reaches yours through a relay, the two prove their keys and their proofs of work to each other and exchange their addresses, and nothing else. Your node ends such a connection after 30 seconds or 128 KiB, or at the deadline of the proof, 5 seconds by default, when the other side has not proved itself by then. It refuses every other request. It holds at most 2 of them for each relay and 6 in all, beside the 118 connections of the node, and opens at most 4 of its own.
+
+**A peer behind a relay.** `--peer /ip4/<address of the relay>/tcp/4001/p2p/<relay>/p2p-circuit/p2p/<peer>` dials a node through a relay. Such a connection carries only signalling, so list a direct address as well if there is one. Your node dials the relay first and then the peer. After a connection that led to nothing it waits 10 minutes before the next one.
+
+The status file has `relay_bytes`, the bytes that went through a relay at this node since it started, as the relay or as one of the two ends, both directions together.
+
+## Passing data on between two nodes
+
+Two nodes of one network that cannot reach each other can move bulk data through a third node of that network. Your node is such a third node, a forwarder, with `--member-forwarding true`. It copies encrypted bytes between the two and cannot read them. The settings are `--member-forwarding`, `--max-forwarded-paths` and `--forwarded-gib-per-day` (see [Settings](#settings)). It is off by default, and a node with it off answers each request with a refusal.
+
+Your node does not use forwarders for itself yet: nothing in it downloads files, so it asks no forwarder and refuses what a forwarder brings.
+
+**Where it forwards.** In every private network of the node, between members that hold a connection to it. On the public network it needs `--relay-server true` too, because there it forwards only to the guests of its relay. Two members of different networks never reach each other through your node. It opens no connection for anybody: it uses the connection that the other node made to it, and without one the answer is that the other node is unavailable. In a private network the node keeps up to 8 of these connections open while nothing runs on them, those of your `--private-peer` list first. It also keeps the connections that it opened to that list, with the option on or off, so that a forwarder on that list can reach it.
+
+**What it costs you.** At the defaults, on the public network at most 16 transfers at once, 2 from one source prefix; in a private network 4, and 1 from one source prefix. A transfer ends after 64 MiB, after 10 minutes, or after 30 seconds without a byte. In 24 hours each network passes on 10 GiB on average, which your line carries twice, in and out. After an idle day it can be up to 20 GiB. Each network has these bytes for itself: a node that forwards on the public network and on 3 private ones passes on up to 40 GiB a day on average, and up to 80 GiB after an idle day. One source prefix has an eighth of the bytes. At the defaults the buffers take at most 2 MiB on the public network and 512 KiB in each private one; with `--max-forwarded-paths 128` they take 16 MiB on the public network (computed, not measured).
+
+**What you learn.** Which two nodes exchange data, from which addresses, when and how much, never what it is. Above the level `debug` the log does not say which two nodes exchange data; that a node connected is in the log, as for every node.
+
+The status file has two numbers for it, both since the node started and over all its networks: `forwarded_bytes`, the bytes that the node passed on, each counted once, and `forwarding_refused`, the requests that it refused because the option is off, or because on the public network the node is no relay.
 
 ## Invitations
 
@@ -435,6 +458,64 @@ A node that has no connection to a node of its network takes its first peers fro
 The node writes a cache entry only after a dial that this node made: the handshake proved the peer id the address named, the node proof of the peer verified, and its Identify record, signed by the same key, verified. The entry is a hint to dial: the next start still checks everything again. A connection the peer opened, a `--peer` dial and an invitation token never write the file, and no byte of a token reaches it. The file is written at the first success and then at most every 10 seconds, and again when the node stops.
 
 The status file counts the peers that meet the same test in `authenticated_peers`: the number of distinct peers with at least one connection that proved a node and sent a verified Identify record.
+
+## Large objects
+
+A node can keep large files for its owner. Such a file is called an object. Its name is its root, 64 hexadecimal
+digits that follow from its bytes and its block size. The node stores objects only after you give it a cap, in bytes,
+for all its networks together:
+
+```sh
+export PIGEON_DATA_PLANE_STORE_CAP=107374182400   # 100 GiB
+pigeon-node --data-dir /data object import <file>
+pigeon-node --data-dir /data object list
+pigeon-node --data-dir /data object remove <root>
+```
+
+**Encrypt the file first.** The node stores the bytes as they are, and the root is all that somebody needs to ask for
+them.
+
+**Who gets them.** While the cap is set, the node gives a stored object to every other node that asks for its root on a
+direct connection. An object of a private network goes only to nodes that connect with the key of that network, so also to
+a member that you removed and that still has the key. A client
+gets none, and nothing goes through a circuit relay. The commands of the clients cannot fetch an object yet. An object
+that you import while the node runs is served at once; one that you remove, or with a file that is missing or has another
+length, looks like one that the node never had. The node does not see other damage to a file; the node that asks refuses
+such a block.
+
+**How much it gives.** `--data-plane-serve-gib-per-day` is the most that each network of the node gives in 24 hours, 64
+GiB by default. One node, one source prefix and all forwarded paths together may use an eighth of it each. An eighth is
+kept for the nodes that you list in `--peer`, or in `--private-peer` for a private network, and a listed node has no
+share of its own to run out of. Every request uses up at least 64 KiB of the shares. All of it is full when the node starts
+and comes back evenly, so in the worst 24 hours a network gives twice the number. One node gets at most 8 answers at a time,
+and the node reads at most 16 pieces of 64 KiB from the disk at once. Who is over a limit is told that the node is busy
+and asks another one. Each network of the node writes at most one line a minute with the count of these refusals
+(`over_limit`), without a name, an address or a root.
+
+- `import` copies the file and prints `uploaded object=<root> bytes=<length>`. It takes a regular file: no link, no
+  pipe and no device. Nothing may write to the file meanwhile; when its length changes, the import is refused and
+  nothing stays. One import runs at a time.
+- `list` prints one line for each object: `object=<root> bytes=<length> stored=<bytes on the disk>`.
+- `remove` deletes an object and frees its bytes. It unlinks the files and does not overwrite them.
+- `list` and `remove` need no cap, so you can free the disk after you took the cap away.
+
+With `--network <network id>` a command works on that private network, which must be in `--private-network`. Without it,
+it works on the public one. The objects of a private network that you took out of `--private-network` still count under
+the cap; name the network there again to list or remove them. The commands run beside a serving node or without one.
+
+**What counts under the cap** is the length of the file and a proof for each block: 1.5 MiB for a file of 1 GiB with the
+default block size. An import that does not fit is refused before the file is read, and the refusal says what is needed
+and what is free. A cap below what is stored deletes nothing, and nothing new fits until you remove enough. The cap does
+not look at the free space of the disk: a disk that fills up ends the import, and nothing of it stays. On a disk
+that is full for another reason `remove` can fail, because the database needs a few KB to delete the row: free a little
+space first.
+
+**Memory.** An import needs 64 bytes for each block, in its own process and not in the node: 268 MB for a file of 1 TiB
+with the default block size (computed). `--data-plane-block-kib 1024` needs a quarter of it.
+
+**An import that was killed** leaves its part of the file, and its bytes count until the next import, which clears them
+first. When the node starts, it deletes the files in `objects` that are named like an object and are not in
+`objects.db`. Do not delete `objects.db`: every object in the folder is lost with it.
 
 ## Settings
 
@@ -480,9 +561,9 @@ meaning and what validation refuses.
 | `--max-challenges <n>` | `PIGEON_MAX_CHALLENGES` | 65536 | Most read challenges open at once over all peers. 1 to 262144. |
 | `--max-challenges-per-peer <n>` | `PIGEON_MAX_CHALLENGES_PER_PEER` | 16 | Most read challenges open for one peer: a backstop next to the per-prefix limit. At least 1, at most `--max-challenges`. |
 | `--max-challenges-per-prefix <n>` | `PIGEON_MAX_CHALLENGES_PER_PREFIX` | 16 | Most read challenges open for one source prefix; beyond it the oldest challenge of that prefix is dropped, whatever peer ids hold them. At least 1, at most `--max-challenges`. |
-| `--max-incoming-connections <n>` | `PIGEON_MAX_INCOMING_CONNECTIONS` | 118 | Most established incoming connections of the node over all sources (see [Memory a node needs](#memory-a-node-needs)). The private networks take their share of it. Greater than zero, and at most 262144: above that no `--max-parked-request-buckets` is valid (it must be at least this value and at most 262144), so the node refuses to start. |
+| `--max-incoming-connections <n>` | `PIGEON_MAX_INCOMING_CONNECTIONS` | 118 | Most established incoming connections of the node over all sources (see [Memory a node needs](#memory-a-node-needs)). The private networks take their share of it. Greater than zero, and at most 16374 with 4 or more streams per connection (`--max-streams-per-connection`), 21835 with 3, 32758 with 2 and 65526 with 1; above that the node refuses to start, also with forwarding off. |
 | `--max-notify-streams <n>` | `PIGEON_MAX_NOTIFY_STREAMS` | none | Most accepted new-message notice streams the node holds over all connections (see [New-message notice streams](#new-message-notice-streams)). 1 to `--max-incoming-connections` less the share of the private networks; unset, half of it (59 at the default). A client that gets no place polls as before. |
-| `--max-parked-request-buckets <n>` | `PIGEON_MAX_PARKED_REQUEST_BUCKETS` | 65536 | Most request buckets of closed connections kept over all source prefixes (see the paragraph after this table). At least `--max-incoming-connections`, at most 262144: raise it when you raise that one past 65536. |
+| `--max-parked-request-buckets <n>` | `PIGEON_MAX_PARKED_REQUEST_BUCKETS` | 65536 | Most request buckets of closed connections kept over all source prefixes (see the paragraph after this table). At least `--max-incoming-connections`, at most 262144. |
 | `--max-pending-incoming <n>` | `PIGEON_MAX_PENDING_INCOMING` | 128 | Most incoming TCP connections still in their handshake. Greater than zero, and above 8 (see `--max-pending-per-prefix`). With `--private-peer`, also above 8 times `--max-pending-per-ipv6-48` plus 2 for each address in the longest list. |
 | `--max-pending-quic-incoming <n>` | `PIGEON_MAX_PENDING_QUIC_INCOMING` | 256 | Most incoming QUIC connections still in their handshake: slots of their own, so a flood of QUIC Initials takes none of the TCP slots. Above 8 times `--max-pending-per-ipv6-48` (which is never below `--max-pending-per-prefix`), not below `--max-pending-per-ipv6-32`, and at most 4096. Checked with no QUIC address too. |
 | `--max-waiting-quic-incoming <n>` | `PIGEON_MAX_WAITING_QUIC_INCOMING` | 256 | Most QUIC connection attempts that wait for the node to take them up; it drops the ones above that with no answer, before any key exchange. 1 to 4096. |
@@ -499,6 +580,14 @@ meaning and what validation refuses.
 | `--relay-server <bool>` | `PIGEON_RELAY_SERVER` | false | Be a relay for nodes of the public network that nobody can reach: `true` or `false` (see [Nodes behind a router, and the circuit relay](#nodes-behind-a-router-and-the-circuit-relay)). |
 | `--max-relay-reservations <n>` | `PIGEON_MAX_RELAY_RESERVATIONS` | 32 | Guests of the relay at once. 1 to 64, and with the relay on at most half of the incoming connections of the public network. |
 | `--max-relay-circuits <n>` | `PIGEON_MAX_RELAY_CIRCUITS` | 16 | Circuits of the relay at once, over all guests. 1 to 64. |
+| `--public-address <address>` | `PIGEON_PUBLIC_ADDRESS` | none | An address at which others reach this node, like `/ip4/<ip>/tcp/<port>` or `/ip4/<ip>/udp/<port>/quic-v1`. Repeatable, up to 8. The node tells it to other nodes and asks no relay. |
+| `--relays <n>` | `PIGEON_RELAYS` | 3 | Relays to ask for a place when nobody can reach this node. 0 to 8, and 0 asks none. |
+| `--data-plane-store-cap <bytes>` | `PIGEON_DATA_PLANE_STORE_CAP` | none | The most bytes that the objects of all networks take on the disk, with the proofs of their blocks. Without it the node stores no objects. With it the node also gives its objects to other nodes. 1048576 (1 MiB) to 1152921504606846976 (2^60) (see [Large objects](#large-objects)). |
+| `--data-plane-block-kib <KiB>` | `PIGEON_DATA_PLANE_BLOCK_KIB` | 256 | The size of the blocks of an object that this node makes. 64, 128, 256, 512 or 1024. |
+| `--data-plane-serve-gib-per-day <GiB>` | `PIGEON_DATA_PLANE_SERVE_GIB_PER_DAY` | 64 | The most GiB of blocks that each network of this node gives to other nodes in 24 hours (see [Large objects](#large-objects)). It has an effect only with `--data-plane-store-cap`. 1 to 131072. |
+| `--member-forwarding <bool>` | `PIGEON_MEMBER_FORWARDING` | false | Pass encrypted data on between two nodes of one network that cannot reach each other: `true` or `false` (see [Passing data on between two nodes](#passing-data-on-between-two-nodes)). On the public network it needs `--relay-server true` too. |
+| `--max-forwarded-paths <n>` | `PIGEON_MAX_FORWARDED_PATHS` | 16 | Transfers that the node passes on at once on the public network, over all sources. 1 to 128. A private network has 4 of its own, or this number when it is lower. |
+| `--forwarded-gib-per-day <n>` | `PIGEON_FORWARDED_GIB_PER_DAY` | 10 | GiB that the node passes on in 24 hours, for each of its networks. 1 to 1024. |
 | `--ipv4-prefix-bits <n>` | `PIGEON_IPV4_PREFIX_BITS` | 32 | Bits of an IPv4 address that form its source prefix. 1 to 32. |
 | `--ipv6-prefix-bits <n>` | `PIGEON_IPV6_PREFIX_BITS` | 56 | Bits of an IPv6 address that form its source prefix. 1 to 128. |
 | `--requests-per-second <n>` | `PIGEON_REQUESTS_PER_SECOND` | 10 | Requests per second, mailbox and directory together, that one connection may sustain (one bucket for both protocols, [ADR 0014 section 2.1.1](../adr/0014-identity-record-transport.md#211-values-and-rules)); over it, a request is dropped unanswered. Greater than zero. |
@@ -715,7 +804,8 @@ the answer. At the defaults the requests held by the three classes are at most
 hundred bytes), at the ceilings about 1 GiB. The node allows one blocking thread
 for each job of every class, the two directory classes included, and one more for
 the intro sweep of each network: 593 at the defaults, and two more for each private
-network (its sweep and the look for changed members), so no job ever waits in an unbounded queue of the runtime.
+network (its sweep and the look for changed members), so no job ever waits in an unbounded queue of the runtime. A node
+with a store cap for large objects has 18 more, however many networks it has: 611 at the defaults.
 
 **The Register rate.** Before a `Register` takes a place, the node counts it
 against its source prefix (the same unit as `--max-incoming-per-prefix`):
@@ -885,15 +975,22 @@ At the defaults the limits of the node bound 1.74 GiB, 1.81 GiB with about 64 Mi
 code (computed from the terms of ADR 0021 section 2.14: the four byte budgets
 480 MiB, the decode copies 16 MiB, the receive windows 1.14 GiB, the frame bodies 118 MiB, one of up to 1 MiB per connection), 1.86 GiB with a
 QUIC listener on. The 480 MiB counts each read budget twice, because its read buffer grows by doubling: 2 x 128 + 128 MiB for the mailbox pair and 2 x 32 + 32 MiB for the directory pair. The bound leaves out the system itself, the connections still in their handshake, the connections the node dials to its
-`--peer` nodes, the node's bounded tables (read challenges, kept request buckets, caches) and, with QUIC on, up to 100 MiB of packets of attempts that wait, which the QUIC library holds: a host with **2 GiB of memory** and QUIC
+`--peer` nodes, the node's bounded tables (read challenges, kept request buckets, caches), the buffers of forwarding when it is on ([Passing data on between two nodes](#passing-data-on-between-two-nodes)) and, with QUIC on, up to 100 MiB of packets of attempts that wait, which the QUIC library holds: a host with **2 GiB of memory** and QUIC
 off leaves about 198 MiB for them and is what the defaults are sized for; with QUIC on, 2 GiB leaves about 145 MiB, which is too
 little. Each private network adds 25 MiB, and the first one 25 MiB more, for the page caches of its stores, and up to
 11.66 MiB for its members, which the node keeps in memory: with 3 private
 networks the bound is 1.87 GiB, 1.94 GiB with the runtime, and a 2 GiB host with QUIC off leaves about 64 MiB, which is too
-little. A private network holds at most 28 672 accounts.
+little. A private network holds at most 28 672 accounts. Connections through a relay add at most 5 MiB (computed).
+
+**A node that stores large objects** (`--data-plane-store-cap`) needs up to 33.75 MiB more to serve them: 32.75 MiB for the
+512 streams that it answers at once, a piece of 64 KiB and a proof of 1.5 KiB for each, and 1 MiB for the 16 reads of
+the disk. Each private network adds 2.56 MiB for 40 more streams. The bound is then 1.78 GiB, 1.84 GiB with the runtime, and
+a 2 GiB host with QUIC off leaves about 164 MiB, about 112 MiB with QUIC on. With 3 private networks it is 1.92 GiB,
+1.98 GiB with the runtime, and leaves about 23 MiB. To get the 198 MiB back, lower `--max-incoming-connections` by 4 more
+than the next paragraph says (computed, for up to 3 private networks).
 
 **With private networks 2 GiB is not enough at the defaults.** Give the node 2.25 GiB for up to 3 networks and 37 MiB more
-for each further one, or lower `--max-incoming-connections` by 6 for the first network and by 4 for each further one (118 to
+for each further one (40 MiB on a node that stores large objects), or lower `--max-incoming-connections` by 6 for the first network and by 4 for each further one (118 to
 104 with 3), and by 17 in all with QUIC on and 3 networks (118 to 101): that keeps about 198 MiB for what the bound leaves
 out (computed). Fewer connections leave fewer slots for strangers: 41 and not 55 with 3 networks at 104.
 
@@ -1428,8 +1525,9 @@ answer.
 - No configuration file. The node makes and stores its own proof of work and checks the proof of every peer that opens node protocols; the DHT-only class of connection is not built yet.
 - Bootstrap has only two sources: the peer cache and the invitation. There is
   no mDNS, no public DHT and no peer exchange yet.
-- No hole punching, no automatic check whether the node can be reached from outside, and the node asks no relay for a place.
-- No replication: the node forwards nothing to its peers, and nothing sends it
+- No hole punching and no automatic check whether the node can be reached from outside. The node passes data on between two others
+  ([Passing data on between two nodes](#passing-data-on-between-two-nodes)), and is no end of such a transfer yet.
+- No replication: the node hands no stored record or blob on to its peers, and nothing sends it
   a replica yet. There is no discovery beyond the two sources above and no swarm storage.
 - In a private network, no replication; the desktop client names only the public network (see
   [The stores of a private network](#the-stores-of-a-private-network)). No governance or administration

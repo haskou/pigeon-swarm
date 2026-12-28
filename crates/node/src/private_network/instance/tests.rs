@@ -2,6 +2,10 @@
 //! Private instances over real sockets: who connects, what a host without the
 //! key sees, and the connection counts of two networks of one node.
 
+mod forwarding;
+mod serving;
+mod summary;
+
 use std::{
     io::{Read as _, Write as _},
     net::{Shutdown, SocketAddr, TcpListener, TcpStream},
@@ -123,7 +127,7 @@ fn handshake_failed(event: &SwarmEvent<PrivateBehaviourEvent>) -> Option<()> {
 }
 
 #[tokio::test]
-async fn two_nodes_with_one_key_connect_and_serve_nothing_but_identify() {
+async fn two_nodes_with_one_key_connect_and_serve_identify_and_the_forwarding() {
     let (mut there, mut here) = (Place::new(), Place::new());
     let mut listener = member(&mut there, 7, &[]);
     let address = listening(&mut listener).await;
@@ -137,7 +141,12 @@ async fn two_nodes_with_one_key_connect_and_serve_nothing_but_identify() {
     for (agent, mut protocols) in [of_dialer, of_listener] {
         assert_eq!(agent, concat!("pigeon-node/", env!("CARGO_PKG_VERSION")));
         protocols.sort();
-        assert_eq!(protocols, ["/ipfs/id/1.0.0", "/ipfs/id/push/1.0.0"]);
+        let served = [
+            "/ipfs/id/1.0.0",
+            "/ipfs/id/push/1.0.0",
+            "/pigeon/member-forwarding/1",
+        ];
+        assert_eq!(protocols, served);
     }
     assert!(dialer.connected.contains(&listener.local_peer_id()));
     assert!(listener.connected.contains(&dialer.local_peer_id()));
@@ -557,4 +566,30 @@ async fn a_node_without_a_private_network_never_ends_for_one() {
     let mut running = RunningNetworks::start(Vec::new());
     let waited = tokio::time::timeout(Duration::from_millis(50), running.ended()).await;
     assert!(waited.is_err(), "ended with no instance");
+}
+
+/// The public instance of the same node may be a relay and ask relays.
+#[tokio::test]
+async fn a_private_instance_has_no_relay_transport_and_dials_and_listens_through_none() {
+    let mut place = Place::new();
+    let options = ["--relay-server", "true", "--relays", "8"];
+    let mut instance = member(&mut place, 1, &options);
+    let relay = PeerId::random();
+    let at: Multiaddr = format!("/ip4/127.0.0.1/tcp/4001/p2p/{relay}/p2p-circuit")
+        .parse()
+        .unwrap();
+
+    let listens = instance.swarm.listen_on(at.clone());
+    let dials = instance
+        .swarm
+        .dial(at.with(Protocol::P2p(PeerId::random())));
+
+    assert!(matches!(
+        listens,
+        Err(libp2p::TransportError::MultiaddrNotSupported(_))
+    ));
+    assert!(matches!(
+        dials,
+        Err(libp2p::swarm::DialError::Denied { .. })
+    ));
 }

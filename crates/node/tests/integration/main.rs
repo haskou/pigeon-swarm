@@ -19,6 +19,7 @@
 
 mod admission_token_process;
 mod block_download;
+mod block_serving;
 mod challenge_prefix;
 mod client_networks;
 mod command_lock;
@@ -68,6 +69,8 @@ mod node_proof_streams;
 mod node_surface;
 mod notify_streams;
 mod notify_timing;
+mod object_process;
+mod object_start;
 mod operator_key;
 mod port_registry;
 mod private_network_gate;
@@ -75,7 +78,9 @@ mod private_network_process;
 mod process_guards;
 mod registration;
 mod registry_lookup_work;
+mod relay_bulk_places;
 mod relay_server;
+mod relayed_connection;
 mod request_log;
 mod startup;
 mod store_failure;

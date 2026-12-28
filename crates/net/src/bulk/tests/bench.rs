@@ -19,7 +19,7 @@ use libp2p::{
 };
 
 use super::{
-    super::{BulkBehaviour, BulkEvent, BulkHandler, BulkLimits, OpenFailure},
+    super::{BulkBehaviour, BulkEvent, BulkHandler, BulkLimits, OpenFailure, RelayPlaces},
     OTHER_PROTOCOL, PROTOCOL,
 };
 
@@ -95,6 +95,21 @@ impl Bench {
         self.behaviour
             .open_stream(self.peer, self.connection, PROTOCOL);
         self.run()
+    }
+
+    /// The owner says whether the connection stays open.
+    pub(super) fn keep_open(&mut self, keep: bool) {
+        self.behaviour.keep_open(self.peer, self.connection, keep);
+        assert_eq!(self.run(), []);
+    }
+
+    pub(super) const fn handler(&self) -> &BulkHandler {
+        &self.handler
+    }
+
+    /// Takes places of this connection for a relay.
+    pub(super) fn take_for_relay(&self, places: usize) -> Option<RelayPlaces> {
+        self.behaviour.take_for_relay(self.connection, places)
     }
 
     /// The oldest negotiation that is under way fails.

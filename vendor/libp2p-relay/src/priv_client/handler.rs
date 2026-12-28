@@ -248,7 +248,10 @@ impl ConnectionHandler for Handler {
     fn on_behaviour_event(&mut self, event: Self::FromBehaviour) {
         match event {
             In::Reserve { to_listener } => {
-                self.make_new_reservation(to_listener);
+                // pigeon: R-W, the listener can close while the relay is dialed for it.
+                if !to_listener.is_closed() {
+                    self.make_new_reservation(to_listener);
+                }
             }
             In::ResetReservation => {
                 self.reservation = Reservation::None;

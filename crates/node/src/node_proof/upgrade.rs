@@ -27,31 +27,20 @@ use super::{
 /// Which kinds of inbound protocol are offered to a new stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Listen {
-    proof: bool,
-    client: bool,
-    other: bool,
+    state: ClassState,
 }
 
 impl Listen {
     /// What `state` offers now.
     #[must_use]
     pub const fn of(state: &ClassState) -> Self {
-        Self {
-            proof: state.listens_for(StreamKind::Proof),
-            client: state.listens_for(StreamKind::Client),
-            other: state.listens_for(StreamKind::Other),
-        }
+        Self { state: *state }
     }
 
     /// Whether protocols of `kind` are offered.
     #[must_use]
-    #[deny(clippy::wildcard_enum_match_arm)]
     pub const fn offers(self, kind: StreamKind) -> bool {
-        match kind {
-            StreamKind::Proof => self.proof,
-            StreamKind::Client => self.client,
-            StreamKind::Other => self.other,
-        }
+        self.state.listens_for(kind)
     }
 }
 

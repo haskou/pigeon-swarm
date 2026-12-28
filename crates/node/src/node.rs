@@ -6,16 +6,18 @@
 //! unsupported protocol.
 //!
 //! This is the public instance; each private network has an instance of its own
-//! ([`crate::private_network`]). The node forwards nothing to
-//! its peers: a write reaches a mailbox only through the verified `Put` of `/pigeon/mailbox/1`,
-//! and replication of blobs with their proofs is the swarm card's (ADR 0021 section 2.11).
+//! ([`crate::private_network`]). The node forwards no request to
+//! its peers: a write reaches a mailbox only through the verified `Put` of `/pigeon/mailbox/1`.
+//! With `--member-forwarding` it passes encrypted bytes on between two nodes, and it cannot read
+//! them ([`crate::forwarding`]). Replication of blobs with their proofs is not built (ADR 0021
+//! section 2.11).
 //!
 //! The default listen address is TCP only: the QUIC transport stays built in, but it listens
 //! only on an address the owner passes to `--listen`, and the node then warns once at start
 //! (spec section 4.5, "Residual, QUIC listener turned on by its owner").
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
     sync::{Arc, atomic::AtomicU64},
     time::{Duration, Instant},
@@ -28,13 +30,18 @@ use libp2p::{
     swarm::{ConnectionId, SwarmEvent},
 };
 use pigeon_crypto::node_pow::{OWN_DIFFICULTY, verify_node_proof};
-use pigeon_net::budget::ByteBudget;
+use pigeon_net::{
+    blocks::protocol as blocks_protocol, budget::ByteBudget, forwarding::PathNetwork,
+};
+use pigeon_platform::key_files::NodeInstanceName;
 use tokio::sync::mpsc;
 
 use crate::{
     bootstrap::Bootstrap,
     config::{Config, PeerAddr},
+    connection_gate::ConnectionPath,
     directory::DirectoryService,
+    forwarding::{Forwarder, LinkSource},
     identity::{
         NodeKeypair,
         proof::{OwnProof, grind_target},
@@ -44,17 +51,24 @@ use crate::{
     networks::{AccountProofs, ClientNetworks, ConnectionProofs, ConnectionScopes},
     node_proof::{ConnectionClass, GateEvent},
     notify::{ConnectionClasses, NotifyServing},
+    objects::{ListedPeers, ObjectServing, ObjectStreams},
     peer_cache::PeerCache,
     port_registry::{PortLease, PortRegistry},
     registry::rate::RegisterLimiter,
-    relay::server::{RelayAddresses, RelayServer},
+    relay::{
+        admission::Reservations,
+        server::{RelayAddresses, RelayServer},
+    },
 };
 
 mod bootstrap_events;
+mod bulk_events;
+mod connected_peers;
 mod directory_budget;
 mod directory_events;
 mod directory_jobs;
 mod drop_summary;
+mod forwarding_events;
 mod listen_port;
 mod mailbox_budget;
 mod mailbox_jobs;
@@ -62,18 +76,22 @@ mod mailbox_v1_events;
 mod network_events;
 mod notify_events;
 mod relay_events;
+mod relay_guest;
 mod request_policy;
 mod response_budget;
 mod swarm;
 
+use connected_peers::ConnectedPeers;
 use directory_jobs::DirectoryJobs;
-use drop_summary::{Protocol, SUMMARY_INTERVAL};
+use drop_summary::Protocol;
+pub(crate) use drop_summary::SUMMARY_INTERVAL;
 pub(crate) use listen_port::reserve as reserve_listen_port;
 use mailbox_jobs::MailboxJobs;
+use relay_guest::{RelayGuest, is_behind_a_relay};
 use request_policy::RequestPolicy;
 pub use swarm::{
-    Behaviour, BehaviourEvent, NodeError, NodeSwarm, ReadBudgets, SwarmProof, SwarmTimeouts,
-    build_swarm_with_identity,
+    Behaviour, BehaviourEvent, NodeError, NodeSwarm, ReadBudgets, SwarmProof, SwarmRelay,
+    SwarmTimeouts, build_swarm_with_identity,
 };
 pub(crate) use swarm::{IDENTIFY_PROTOCOL_VERSION, agent_version};
 
@@ -84,9 +102,9 @@ pub enum NodeEvent {
     Listening(Multiaddr),
     /// A listen address is no longer active (same form as `Listening`).
     StoppedListening(Multiaddr),
-    /// A connection to a peer is up.
+    /// The first direct connection to a peer is up.
     PeerConnected(PeerId),
-    /// The last connection to a peer is gone.
+    /// The last direct connection to a peer is gone.
     PeerDisconnected(PeerId),
     /// The number of distinct peers that hold an authenticated connection (a
     /// verified node proof and a verified signed peer record) changed.
@@ -124,14 +142,23 @@ pub struct Node {
     /// The sets of stores beside the public one. Without them a connection that
     /// named a network gets no answer, never one of the public network.
     networks: Option<Arc<ClientNetworks>>,
-    connected: HashSet<PeerId>,
+    connected: ConnectedPeers,
     /// The peer cache, the addresses of the invitation the node was started
     /// with, and the rounds of dials that join them (ADR 0010).
     bootstrap: Bootstrap,
     /// The addresses of the circuit relay, on a node that runs one.
     relay: Option<RelayAddresses>,
-    /// The bytes that the circuit relay passed on; stays 0 on a node that runs none.
+    /// The other side of it: the relays that this node asks and the peers behind one.
+    guest: RelayGuest,
+    /// The bytes that went through a circuit at this node, as the relay or as one end.
     relayed_bytes: Arc<AtomicU64>,
+    /// Passes data on between two nodes that cannot reach each other (ADR 0040).
+    forwarder: Forwarder,
+    /// The connections to close, because their guest has its place at the relay on a newer
+    /// one.
+    replaced: mpsc::UnboundedReceiver<ConnectionId>,
+    /// What serves the objects of the public network, on a node that stores some.
+    objects: ObjectStreams,
     /// The port of each listener, held in the registry for as long as the
     /// listener lives.
     port_leases: HashMap<ListenerId, PortLease>,
@@ -170,6 +197,12 @@ fn warn_about_udp_listeners(addresses: &[Multiaddr]) {
              QUIC listener, on the host"
         );
     }
+}
+
+/// Whether this node listens at `address` itself. The address of a reservation is one at a
+/// relay: a node that has only such ones listens nowhere.
+fn is_direct(address: &Multiaddr) -> bool {
+    ConnectionPath::inbound(address) == ConnectionPath::Direct
 }
 
 impl Node {
@@ -220,6 +253,17 @@ impl Node {
         );
         let proof = swarm_proof(config, identity, own)?;
         let relayed_bytes = Arc::default();
+        let reserved = Reservations::default();
+        let forwarder = Forwarder::new(
+            config
+                .member_forwarding(PathNetwork::Public)
+                .map_err(NodeError::build)?,
+            identity.peer_id(),
+            gate.limits.prefixes,
+            LinkSource::Reservations(reserved.clone()),
+        );
+        let relay_client = config.relay_client().map_err(NodeError::build)?;
+        let (replaced_sender, replaced) = mpsc::unbounded_channel();
         let relay = config
             .relay_limits()
             .map_err(NodeError::build)?
@@ -227,10 +271,12 @@ impl Node {
                 limits,
                 prefixes: gate.limits.prefixes,
                 relayed_bytes: Arc::clone(&relayed_bytes),
+                reserved,
+                replaced: replaced_sender,
             });
         let relay_addresses = relay
             .is_some()
-            .then(|| RelayAddresses::new(config.dial_policy()));
+            .then(|| RelayAddresses::new(config.dial_policy(), &relay_client.public_addresses));
         let mut swarm = build_swarm_with_identity(
             identity,
             SwarmTimeouts {
@@ -244,8 +290,15 @@ impl Node {
                 directory: ByteBudget::new(directory_budgets.read_bytes()),
             },
             proof,
-            relay,
+            SwarmRelay {
+                server: relay,
+                relayed_bytes: Arc::clone(&relayed_bytes),
+                ..SwarmRelay::default()
+            },
         )?;
+        for named in &relay_client.public_addresses {
+            swarm.add_external_address(named.clone());
+        }
         warn_about_udp_listeners(&config.listen);
         let mut port_leases = HashMap::new();
         for addr in &config.listen {
@@ -273,10 +326,14 @@ impl Node {
             proofs: ConnectionProofs::default(),
             account_proofs: None,
             networks: None,
-            connected: HashSet::new(),
+            connected: ConnectedPeers::default(),
             bootstrap: Bootstrap::idle(gate.limits.handshake_timeout + proof.policy.deadline),
             relay: relay_addresses,
+            guest: RelayGuest::new(config, &relay_client),
             relayed_bytes,
+            forwarder,
+            replaced,
+            objects: ObjectStreams::none(gate.limits.prefixes),
             port_leases,
         })
     }
@@ -330,6 +387,21 @@ impl Node {
         self
     }
 
+    /// Serves the objects of the public network to other nodes. Without `objects` the node
+    /// does not offer the block protocol.
+    #[must_use]
+    pub fn serving_objects(mut self, objects: Option<&ObjectServing>) -> Self {
+        let Some(objects) = objects else {
+            return self;
+        };
+        let listed = ListedPeers::Public(self.replica_peers.clone());
+        let server = objects.server(NodeInstanceName::public(), listed);
+        let bulk = &mut self.swarm.behaviour_mut().inner_mut().bulk;
+        bulk.offer(blocks_protocol());
+        self.objects.serve_from(server);
+        self
+    }
+
     /// This node's identity.
     #[must_use]
     pub fn local_peer_id(&self) -> PeerId {
@@ -353,17 +425,20 @@ impl Node {
         loop {
             tokio::select! {
                 () = &mut shutdown => break,
-                _ = redial.tick() => {
-                    self.dial_missing_peers();
-                    self.dial_bootstrap();
-                    self.say_if_the_relay_stays_off();
-                }
+                _ = redial.tick() => self.dial_what_is_missing(),
                 _ = summary.tick() => self.flush_summaries(),
                 event = self.swarm.select_next_some() => self.on_swarm_event(event, &events),
+                Some(hop) = self.forwarder.next_second_hop() => self.open_second_hop(hop),
                 Some(finished) = self.directory.next_finished() => self.send_directory_answer(finished),
                 Some(finished) = self.mailbox_jobs.next_finished() => self.send_mailbox_answer(finished),
+                Some(connection) = self.replaced.recv() => self.guest_moved_from(connection),
             }
         }
+        self.stopped();
+    }
+
+    /// What is still to be written when the node stops.
+    fn stopped(&mut self) {
         self.flush_summaries();
         self.bootstrap.flush();
         tracing::info!("node stopped");
@@ -376,6 +451,7 @@ impl Node {
         self.request_policy.flush_summary();
         self.mailbox_jobs.flush_summary();
         self.directory.flush_summary();
+        self.objects.flush_summary();
         self.mailbox_jobs.sweep(Instant::now());
     }
 
@@ -384,9 +460,19 @@ impl Node {
         self.swarm.behaviour().class_of(connection)
     }
 
+    /// What each redial tick does: the peers of the operator, directly and through a relay,
+    /// a place at a relay, and the bootstrap.
+    fn dial_what_is_missing(&mut self) {
+        self.dial_missing_peers();
+        self.dial_circuits();
+        self.ask_a_relay();
+        self.dial_bootstrap();
+        self.say_if_the_relay_stays_off();
+    }
+
     fn dial_missing_peers(&mut self) {
         for peer in &self.peers {
-            if self.connected.contains(&peer.peer_id) {
+            if self.connected.contains(&peer.peer_id) || is_behind_a_relay(&peer.addr) {
                 continue;
             }
             if let Err(err) = self.swarm.dial(peer.addr.clone()) {
@@ -403,13 +489,13 @@ impl Node {
         events: &mpsc::UnboundedSender<NodeEvent>,
     ) {
         match event {
-            SwarmEvent::NewListenAddr { address, .. } => {
+            SwarmEvent::NewListenAddr { address, .. } if is_direct(&address) => {
                 self.relay_listens(&address);
                 let full = with_local_peer_id(address, self.local_peer_id());
                 tracing::info!(addr = %full, "listening");
                 let _ = events.send(NodeEvent::Listening(full));
             }
-            SwarmEvent::ExpiredListenAddr { address, .. } => {
+            SwarmEvent::ExpiredListenAddr { address, .. } if is_direct(&address) => {
                 self.relay_stops_listening(&address);
                 let full = with_local_peer_id(address, self.local_peer_id());
                 tracing::warn!(addr = %full, "listen address expired");
@@ -418,12 +504,13 @@ impl Node {
             SwarmEvent::ListenerClosed {
                 listener_id,
                 addresses,
-                ..
+                reason,
             } => {
+                self.guest.listener_closed(listener_id, reason.is_err());
                 // The pair goes back to the registry, so the port can be taken again
                 // (a QUIC listener turned off, networks design section 4.2.3 rule 9).
                 self.port_leases.remove(&listener_id);
-                for address in addresses {
+                for address in addresses.into_iter().filter(is_direct) {
                     self.relay_stops_listening(&address);
                     let full = with_local_peer_id(address, self.local_peer_id());
                     tracing::warn!(addr = %full, "listener closed");
@@ -435,32 +522,39 @@ impl Node {
                 connection_id,
                 endpoint,
                 ..
-            } => {
+            } if ConnectionPath::at(&endpoint) == ConnectionPath::Direct => {
                 tracing::info!(%peer_id, "connected");
                 self.request_policy
                     .connection_opened(connection_id, &endpoint);
                 self.bootstrap.opened(connection_id, peer_id, &endpoint);
-                if self.connected.insert(peer_id) {
+                self.guest.opened(connection_id, peer_id, &endpoint);
+                self.objects.connected(connection_id, &endpoint);
+                let bulk = &mut self.swarm.behaviour_mut().inner_mut().bulk;
+                self.forwarder
+                    .connected(connection_id, peer_id, &endpoint, bulk);
+                if self.connected.opened(peer_id, connection_id) {
                     let _ = events.send(NodeEvent::PeerConnected(peer_id));
                 }
             }
             SwarmEvent::ConnectionClosed {
                 peer_id,
                 connection_id,
-                num_established,
                 ..
             } => {
                 self.request_policy.connection_closed(connection_id);
                 self.classes.forget(connection_id);
                 self.scopes.forget(connection_id);
                 self.proofs.forget(connection_id);
+                self.objects.closed(connection_id);
+                let bulk = &mut self.swarm.behaviour_mut().inner_mut().bulk;
+                self.forwarder.closed(connection_id, bulk);
                 let changed = self.bootstrap.closed(connection_id);
                 Self::report_authenticated(changed, events);
-                if num_established == 0 {
+                if self.connected.closed(&peer_id, connection_id) {
                     tracing::info!(%peer_id, "disconnected");
-                    self.connected.remove(&peer_id);
                     let _ = events.send(NodeEvent::PeerDisconnected(peer_id));
                 }
+                self.guest_connection_ended(connection_id, peer_id);
             }
             SwarmEvent::OutgoingConnectionError {
                 connection_id,
@@ -469,6 +563,7 @@ impl Node {
             } => {
                 tracing::debug!(?peer_id, %error, "outgoing connection failed");
                 self.bootstrap.dial_failed(connection_id);
+                self.guest_dial_failed(connection_id, peer_id);
             }
             SwarmEvent::Behaviour(event) => self.on_gated_event(event, events),
             _ => {}

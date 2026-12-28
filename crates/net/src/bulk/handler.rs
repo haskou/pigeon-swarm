@@ -56,11 +56,21 @@ impl InboundUpgrade<Stream> for InboundBulk {
     }
 }
 
+/// What a handler offers to the other end.
+pub(super) struct Offered {
+    /// Every bulk protocol.
+    pub(super) protocols: Vec<StreamProtocol>,
+    /// Those whose streams never wait for a place.
+    pub(super) prompt: Vec<StreamProtocol>,
+}
+
 /// What the behaviour asks of the handler of one connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BulkCommand {
     /// Open a stream of this protocol.
     Open(StreamProtocol),
+    /// Whether the connection stays open while nothing runs on it.
+    KeepOpen(bool),
 }
 
 /// What a stream that is being negotiated carries: its protocol and its place.
@@ -74,7 +84,9 @@ pub struct BulkHandler {
     connection_id: ConnectionId,
     /// The protocols to offer; none on a relayed connection.
     protocols: Vec<StreamProtocol>,
+    prompt: Vec<StreamProtocol>,
     relayed: bool,
+    keep_open: bool,
     inbound: InboundStreams,
     outbound: Arc<OutboundPlaces>,
     events: VecDeque<HandlerEvent>,
@@ -86,17 +98,23 @@ impl BulkHandler {
         peer: PeerId,
         connection_id: ConnectionId,
         relayed: bool,
-        protocols: Vec<StreamProtocol>,
+        offered: Offered,
         inbound: InboundStreams,
-        outbound: OutboundPlaces,
+        outbound: Arc<OutboundPlaces>,
     ) -> Self {
         Self {
             peer,
             connection_id,
-            protocols: if relayed { Vec::new() } else { protocols },
+            protocols: if relayed {
+                Vec::new()
+            } else {
+                offered.protocols
+            },
+            prompt: offered.prompt,
             relayed,
+            keep_open: false,
             inbound,
-            outbound: Arc::new(outbound),
+            outbound,
             events: VecDeque::new(),
         }
     }
@@ -116,6 +134,17 @@ impl BulkHandler {
             connection_id: self.connection_id,
             protocol,
             failure,
+        });
+    }
+
+    /// An inbound stream that never waits.
+    fn arrived_promptly(&mut self, stream: Stream, protocol: StreamProtocol) {
+        let (accepted, has_places) = self.inbound.accept_at_once(stream);
+        let stream = self.stream(protocol, Side::Inbound(accepted));
+        self.notify(if has_places {
+            BulkEvent::Inbound(stream)
+        } else {
+            BulkEvent::Full(stream)
         });
     }
 
@@ -186,8 +215,14 @@ impl ConnectionHandler for BulkHandler {
     }
 
     fn on_behaviour_event(&mut self, command: BulkCommand) {
-        let BulkCommand::Open(protocol) = command;
-        self.open(protocol);
+        match command {
+            BulkCommand::Open(protocol) => self.open(protocol),
+            BulkCommand::KeepOpen(keep) => self.keep_open = keep,
+        }
+    }
+
+    fn connection_keep_alive(&self) -> bool {
+        self.keep_open
     }
 
     fn on_connection_event(
@@ -206,7 +241,12 @@ impl ConnectionHandler for BulkHandler {
             }) => {
                 // A relayed connection offers nothing, so no stream comes here
                 // from one; if one ever does, it is dropped unread.
-                if !self.relayed {
+                if self.relayed {
+                    return;
+                }
+                if self.prompt.contains(&protocol) {
+                    self.arrived_promptly(stream, protocol);
+                } else {
                     self.inbound.arrived(stream, protocol);
                 }
             }

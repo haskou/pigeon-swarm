@@ -325,7 +325,9 @@ impl Config {
     /// The blocking threads the runtime must allow: one for each job of every
     /// class (two directory classes and three mailbox classes), one for the
     /// intro expiry sweep of each network and one for the look for changed members of
-    /// each private one: they are due at the same time. With
+    /// each private one: they are due at the same time. A node that stores objects has one for
+    /// each read of the disk, one for the write of an object that it fetches and one for the
+    /// look for orders of its owner. With
     /// fewer, a job past its bound would wait in the pending queue of tokio,
     /// which is unbounded; with this many no job waits there. This is the one
     /// sum, and `main` builds the runtime from it.
@@ -346,8 +348,16 @@ impl Config {
             .private_networks()
             .map_err(|error| error.to_string())?
             .len();
+        let data_plane = self.data_plane().map_err(|error| error.to_string())?;
+        let objects = if data_plane.store_cap.is_some() {
+            let limits = self.serve_limits().map_err(|error| error.to_string())?;
+            limits.settings().reads_at_once.saturating_add(2)
+        } else {
+            0
+        };
         Ok(directory
             .saturating_add(mailbox)
-            .saturating_add(private_networks.saturating_mul(2)))
+            .saturating_add(private_networks.saturating_mul(2))
+            .saturating_add(objects))
     }
 }

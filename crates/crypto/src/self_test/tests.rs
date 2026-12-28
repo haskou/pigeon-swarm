@@ -23,7 +23,7 @@ fn the_self_test_passes_at_every_call() {
 }
 
 #[test]
-fn the_table_holds_the_six_checks_of_the_closed_list() {
+fn the_table_holds_the_seven_checks_of_the_closed_list() {
     assert_eq!(
         CHECKS.map(|(name, _)| name),
         [
@@ -33,6 +33,7 @@ fn the_table_holds_the_six_checks_of_the_closed_list() {
             "post-quantum decapsulation",
             "post-quantum signature",
             "password key",
+            "block tree",
         ]
     );
 }
@@ -47,7 +48,7 @@ fn every_row_of_the_table_holds() {
 #[test]
 fn one_failing_row_at_any_position_fails_the_self_test() {
     for failing in 0..CHECKS.len() {
-        let mut checks: [Check; 6] = [("passes", || true); 6];
+        let mut checks: [Check; 7] = [("passes", || true); 7];
         assert_eq!(verdict(&checks), Ok(()));
         checks[failing] = ("fails", || false);
         assert_eq!(verdict(&checks), Err(SelfTestFailed), "row {failing}");
@@ -115,6 +116,38 @@ fn a_wrong_output_fails_the_password_key_check() {
     assert!(!password_key(&with_a_wrong_byte(&ARGON2ID_OUTPUT, 31)));
 }
 
+/// Each of the three answers counts alone: the whole input, the block at its offset, the join.
+#[test]
+fn a_wrong_blake3_answer_fails_the_start() {
+    assert!(block_tree(&BLOCK_TREE_HASHES));
+    for at in 0..BLOCK_TREE_HASHES.len() {
+        let mut wrong = BLOCK_TREE_HASHES;
+        wrong[at] = with_a_wrong_byte(&wrong[at], 17);
+        assert!(!block_tree(&wrong), "answer {at}");
+    }
+}
+
+/// The answers come from the official vectors and from the oracle of the block proofs, which
+/// are outside this program.
+#[test]
+fn the_block_tree_answers_are_rows_of_the_vector_files() {
+    let [whole, block, joined] = BLOCK_TREE_HASHES.map(|hash| crate::hex::encode(&hash));
+    let official = include_str!("../../tests/vectors/blake3_official.txt");
+    assert!(official.contains(&format!("\n102400 {whole}\n")));
+    let frozen = include_str!("../../tests/vectors/object_manifest_v1.txt");
+    let (_, object) = frozen
+        .split_once("\nobject 16 327697 ")
+        .expect("the object");
+    let proof = |index: usize| object.lines().nth(index + 1).expect("a proof");
+    assert!(proof(0).starts_with(&format!("proof 0 {block}")));
+    assert_eq!(
+        proof(2)
+            .get("proof 2 ".len() + 64..)
+            .and_then(|rest| rest.get(..64)),
+        Some(&joined[..])
+    );
+}
+
 /// A verifier that accepts everything, or nothing, is a fault.
 #[test]
 fn a_verifier_must_accept_the_signature_and_refuse_the_changed_one() {
@@ -170,7 +203,7 @@ fn a_fault_in_the_real_code_fails_the_self_test_at_every_call() {
     assert!(
         stdout.contains(
             "CHILD Err(SelfTestFailed) Err(SelfTestFailed) \
-             [true, true, true, true, true, false]"
+             [true, true, true, true, true, false, true]"
         ),
         "{stdout}"
     );
@@ -182,7 +215,7 @@ fn the_same_child_without_the_fault_passes() {
     let output = run_child_test(CHILD_TEST, &[(CHILD_MARKER, "1")], &["LD_PRELOAD"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.contains("CHILD Ok(()) Ok(()) [true, true, true, true, true, true]"),
+        stdout.contains("CHILD Ok(()) Ok(()) [true, true, true, true, true, true, true]"),
         "{stdout}"
     );
 }

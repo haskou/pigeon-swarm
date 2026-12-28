@@ -20,6 +20,8 @@
 //! object (ADR 0009 section 2.1); [`block_protocol`], the requests and answers of
 //! `/pigeon/blocks/1` (ADR 0009 section 2.9); [`member_file`], the records of an
 //! account that joins a private network (ADR 0038 section 2.2);
+//! [`member_forwarding`], the frames of `/pigeon/member-forwarding/1` (ADR 0040
+//! section 2.4);
 //! [`payload_envelope`] (ADR 0012 section 10.2 row V21);
 //! [`signing_domain`], a domain typed with the kind of the key that signs it; and
 //! `signing_domains` (tests only), the registry check that no two signing
@@ -42,6 +44,7 @@ mod limits;
 pub mod mailbox_id;
 pub mod mailbox_v1;
 pub mod member_file;
+pub mod member_forwarding;
 pub mod network_access;
 pub mod object_manifest;
 pub mod one_body;

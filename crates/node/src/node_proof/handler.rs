@@ -7,7 +7,8 @@
 //!   stream arrives, and judges every negotiated stream again before the inner
 //!   handler sees it;
 //! - it holds the outbound requests of the inner handler until the class is
-//!   decided, and refuses them on a class that may not open them;
+//!   decided, and refuses each one whose protocol the class or the path of the
+//!   connection may not open;
 //! - on a connection this node dialed, it takes the streams of the peer that
 //!   verified this node first and holds them unread until this node's own
 //!   exchange verifies (forwarded) or fails (dropped);
@@ -39,7 +40,7 @@ use pigeon_crypto::node_pow::{NodeProof, PowDifficulty};
 use tokio::time::{Instant, Sleep};
 
 use super::{
-    class::{ClassState, ConnectionClass, Inbound, Outbound, ProofRole, StreamKind},
+    class::{ClassState, ConnectionClass, Inbound, Outbound, ProofRole, StreamKind, stream_kind},
     exchange::{self, Outcome},
     upgrade::{Admitted, Dialed, GateInbound, GateOutbound, Listen},
 };
@@ -213,13 +214,11 @@ impl<H: ConnectionHandler> ProofHandler<H> {
             ConnectionClass::Undecided | ConnectionClass::NodePending | ConnectionClass::Client => {
             }
         }
-        match self.state.on_outbound() {
-            Outbound::Drop => {
-                while let Some(request) = self.held.pop_front() {
-                    self.refuse(request);
-                }
+        for request in std::mem::take(&mut self.held) {
+            match self.state.on_outbound(request_kind::<H>(&request)) {
+                Outbound::Drop => self.refuse(request),
+                Outbound::Open | Outbound::Hold => self.held.push_back(request),
             }
-            Outbound::Open | Outbound::Hold => {}
         }
     }
 
@@ -376,7 +375,7 @@ impl<H: ConnectionHandler> ProofHandler<H> {
         match self.inner.poll(cx) {
             Poll::Pending => Poll::Pending,
             Poll::Ready(ConnectionHandlerEvent::OutboundSubstreamRequest { protocol }) => {
-                match self.state.on_outbound() {
+                match self.state.on_outbound(request_kind::<H>(&protocol)) {
                     Outbound::Open => Poll::Ready(Some(open::<H>(protocol))),
                     Outbound::Hold => {
                         self.held.push_back(protocol);
@@ -400,10 +399,22 @@ impl<H: ConnectionHandler> ProofHandler<H> {
     /// The oldest held request, once the class lets it open.
     #[deny(clippy::wildcard_enum_match_arm)]
     fn release_held(&mut self) -> Option<HandlerEvent<H>> {
-        match self.state.on_outbound() {
+        let kind = request_kind::<H>(self.held.front()?);
+        match self.state.on_outbound(kind) {
             Outbound::Open => self.held.pop_front().map(open::<H>),
             Outbound::Hold | Outbound::Drop => None,
         }
+    }
+}
+
+/// The kind of the protocols that `request` offers. One that mixes kinds, or names no
+/// protocol, is [`StreamKind::Other`], which a relayed connection never opens.
+fn request_kind<H: ConnectionHandler>(request: &Request<H>) -> StreamKind {
+    let mut kinds = libp2p::swarm::handler::UpgradeInfoSend::protocol_info(request.upgrade())
+        .map(|protocol| stream_kind(protocol.as_ref()));
+    match kinds.next() {
+        Some(first) if kinds.all(|kind| kind == first) => first,
+        _ => StreamKind::Other,
     }
 }
 
@@ -532,5 +543,7 @@ impl<H: ConnectionHandler> ConnectionHandler for ProofHandler<H> {
     }
 }
 
+#[cfg(test)]
+mod kind_tests;
 #[cfg(test)]
 mod tests;

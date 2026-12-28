@@ -94,8 +94,8 @@ WIN32_EXTRA_LINTS = [("clippy", "undocumented_unsafe_blocks"), ("clippy", "multi
 VENDORED_PACKAGES = [
     {"name": "dioxus-desktop", "version": "0.7.10", "directory": "vendor/dioxus-desktop", "sums": "ac25aa6d3dc5748bbe37c17f71da0dda0742b192592025ac5ab63e3322d907af"},
     {"name": "dioxus-interpreter-js", "version": "0.7.10", "directory": "vendor/dioxus-interpreter-js", "sums": "c3fd92ab98c8ec86da5ad381b0342d6e9d830dbee127e291f812f2678aeb7c2e"},
-    {"name": "libp2p-quic", "version": "0.14.0", "directory": "vendor/libp2p-quic", "sums": "2503f463694b0c492b34d521984f02584cfe462b46cad831015dd9132cc50654"},
-    {"name": "libp2p-relay", "version": "0.22.0", "directory": "vendor/libp2p-relay", "sums": "eff4b12ae150f4d327878c1ab64bb967636edd0227031b010dede3ef1659ff0d"},
+    {"name": "libp2p-quic", "version": "0.14.0", "directory": "vendor/libp2p-quic", "sums": "81d6df06d9dc65715322c135fb4022386735b97cfec23d0d4144c571ad8ac0a9"},
+    {"name": "libp2p-relay", "version": "0.22.0", "directory": "vendor/libp2p-relay", "sums": "2643edda04540eee7c4dfc419090dadd92a0b128ff875889ed67a3f4d332c0f2"},
     {"name": "libp2p-tls", "version": "0.7.0", "directory": "vendor/libp2p-tls", "sums": "fed86e6fb9d3cfbc9c7fa6a99f517a3cbb2240f6f62cf9b5cb19684dc2fe0078"},
     {"name": "muda", "version": "0.17.2", "directory": "vendor/muda", "sums": "d8c1a29796d19492bf6039ec0e4334fb7c8f2630d8f8a874a935ba79e9087a5b"},
     {"name": "yamux", "version": "0.14.1", "directory": "vendor/yamux", "sums": "1e9a906c565b4943b26b3ee5fbcb7e79681550ac581eb6de175c195ec6d3375a"},

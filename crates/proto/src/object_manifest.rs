@@ -69,9 +69,6 @@ pub enum ManifestError {
     /// The object length is zero.
     #[error("an object has at least one byte")]
     EmptyObject,
-    /// The object length differs from the length the reader was told.
-    #[error("the manifest names another object length than the descriptor")]
-    DescribedLength,
 }
 
 /// A block size: a power of two from 64 KiB to 1 MiB, so every block but the

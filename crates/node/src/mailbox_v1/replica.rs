@@ -36,6 +36,12 @@ impl ReplicaPeers {
         }
     }
 
+    /// Whether no peer is configured.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.configured.is_empty()
+    }
+
     /// Whether the connection authenticated as `peer`, of class `class`, gets
     /// replica treatment: only a configured peer on a connection where a proof
     /// of work verified (ADR 0034 section 2.5: a peer without one is never in the

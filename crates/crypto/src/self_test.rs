@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The cryptographic self-test of a starting program (ADR 0001 section 2.15):
-//! six fixed answers, computed through the paths the product uses and compared
+//! seven fixed answers, computed through the paths the product uses and compared
 //! with published or independently computed values.
 //!
 //! It finds faults of the processor, the compiler or a library, never
@@ -15,16 +15,20 @@ use std::sync::OnceLock;
 use pigeon_crypto_primitives::{password, seed as derive};
 use pigeon_keys::{aead, curve, error::KeysError};
 use pigeon_platform::SelfTestFailed;
-use pigeon_proto::identity_records::IDENTITY_DOC_DOMAIN;
+use pigeon_proto::{
+    identity_records::IDENTITY_DOC_DOMAIN,
+    object_manifest::{BlockSize, OBJECT_HASH_BYTES},
+};
 
 use crate::identity_pq::{self, IdentityPqKey, PQ_SIGNATURE_LEN};
+use crate::object_blocks::build::ObjectBuilder;
 use crate::seed::SEED_LEN;
 
 /// One row of the table: the name of the check and whether its answer is right.
 type Check = (&'static str, fn() -> bool);
 
 /// The closed list of ADR 0001 section 2.15, in the order it runs.
-const CHECKS: [Check; 6] = [
+const CHECKS: [Check; 7] = [
     ("history object", || history_object(&HISTORY_TAG)),
     ("classical signature", || {
         classical_signature(&XEDDSA_SIGNATURE)
@@ -37,6 +41,7 @@ const CHECKS: [Check; 6] = [
         post_quantum_signature(ML_DSA_SIGNATURE)
     }),
     ("password key", || password_key(&ARGON2ID_OUTPUT)),
+    ("block tree", || block_tree(&BLOCK_TREE_HASHES)),
 ];
 
 /// The tag of vector C of ADR 0019 (`docs/adr/vectors/0019-history-v1.json`).
@@ -85,7 +90,29 @@ const ARGON2ID_OUTPUT: [u8; 32] = [
     0x37, 0x67, 0x54, 0x44, 0x9f, 0x71, 0x18, 0x2d, 0x45, 0x08, 0x4a, 0x02, 0x0f, 0x3b, 0x5e, 0x19,
 ];
 
-/// Runs the six checks at the first call of the process; every later call
+/// Over the input with byte `i` equal to `i mod 251`: the official BLAKE3 vector of 102400
+/// bytes, the hash of the 64 KiB at byte 65536 as a part of a tree, and the join of it with the
+/// hash of the 64 KiB before (`tests/vectors/blake3_official.txt` and
+/// `tests/vectors/object_manifest_v1.txt`, the proofs of blocks 0 and 2 of 327697 bytes).
+const BLOCK_TREE_HASHES: [[u8; OBJECT_HASH_BYTES]; 3] = [
+    [
+        0xbc, 0x3e, 0x3d, 0x41, 0xa1, 0x14, 0x6b, 0x06, 0x9a, 0xbf, 0xfa, 0xd3, 0xc0, 0xd4, 0x48,
+        0x60, 0xcf, 0x66, 0x43, 0x90, 0xaf, 0xce, 0x4d, 0x96, 0x61, 0xf7, 0x90, 0x2e, 0x79, 0x43,
+        0xe0, 0x85,
+    ],
+    [
+        0xb9, 0x5e, 0x6f, 0x9f, 0x78, 0xdc, 0x8d, 0x0f, 0xc3, 0xb4, 0xca, 0xd5, 0x24, 0xc9, 0xd9,
+        0x21, 0xe8, 0x46, 0x26, 0xeb, 0x2d, 0x72, 0x70, 0x2d, 0x00, 0x80, 0x93, 0x41, 0xb0, 0xf0,
+        0x87, 0x71,
+    ],
+    [
+        0x97, 0x76, 0xca, 0x1d, 0x77, 0x5b, 0xf3, 0x1f, 0xe4, 0x8f, 0x4a, 0x16, 0xb5, 0x96, 0x64,
+        0xde, 0xe3, 0xfc, 0x44, 0x93, 0x0d, 0xe3, 0x32, 0xba, 0x40, 0x1d, 0xb7, 0x85, 0x58, 0x0d,
+        0x3a, 0x8f,
+    ],
+];
+
+/// Runs the seven checks at the first call of the process; every later call
 /// returns the same verdict.
 ///
 /// # Errors
@@ -192,6 +219,34 @@ fn post_quantum_signature(signature: &[u8; PQ_SIGNATURE_LEN]) -> bool {
 /// Argon2id at 1 MiB, the one cost of the self-test (ADR 0002 section 2.4.1).
 fn password_key(expected: &[u8; 32]) -> bool {
     password::known_answer().as_ref() == Some(expected)
+}
+
+/// BLAKE3 through the block tree of the data plane: a whole input, one block at its offset and
+/// one join give `expected`.
+fn block_tree(expected: &[[u8; OBJECT_HASH_BYTES]; 3]) -> bool {
+    const OFFICIAL_LEN: usize = 102_400;
+    /// Two whole blocks and one of a single byte, so the join of the first two is
+    /// not the root.
+    const THREE_BLOCKS_LEN: usize = 2 * BLOCK_LEN + 1;
+    const BLOCK_LEN: usize = 65_536;
+
+    let input: Vec<u8> = (0..=250).cycle().take(THREE_BLOCKS_LEN).collect();
+    let build = |object: &[u8]| {
+        let mut builder = ObjectBuilder::new(BlockSize::MIN);
+        for block in object.chunks(BLOCK_LEN) {
+            builder.push(block).ok()?;
+        }
+        builder.finish().ok()
+    };
+    let (Some((whole, _)), Some((_, tree))) = (build(&input[..OFFICIAL_LEN]), build(&input)) else {
+        return false;
+    };
+    let [official, second_block, joined] = expected;
+    whole.manifest().tree_root().as_bytes() == official
+        && tree
+            .proof(0)
+            .is_some_and(|proof| proof.starts_with(second_block))
+        && tree.proof(2).as_deref() == Some(joined.as_slice())
 }
 
 /// Whether `verify` accepts `signature` and refuses it with one bit changed.

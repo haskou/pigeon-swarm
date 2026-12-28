@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The storage policy of the node's `SQLite` files that hold ciphertext of other
-//! people: `mailboxes.db` and `intro.db`. It is the policy of `crates/store` (spec
+//! The storage policy of three `SQLite` files of the node: `mailboxes.db` and `intro.db`,
+//! which hold ciphertext of other people, and `objects.db`, which holds the roots of the
+//! stored objects. It is the policy of `crates/store` (spec
 //! section 3.3): a deleted or expired blob must not stay readable on the disk.
 //!
 //! `secure_delete` ON (freed pages are zeroed), `journal_mode` DELETE (no WAL, whose

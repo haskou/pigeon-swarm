@@ -37,5 +37,5 @@ pub use ports::{
 };
 pub use reader::{RangeReader, ReceivedBlock, read_answer_code, read_manifest, read_request};
 pub use schedule::WantedError;
-pub use serve::serve;
+pub use serve::{COPY_BYTES, protocol, serve};
 pub use timeouts::{AnswerTimeouts, AnswerTimeoutsError};

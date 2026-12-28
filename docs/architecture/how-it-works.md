@@ -1599,19 +1599,24 @@ a flood of QUIC handshakes from real addresses costs ([node guide](../guide/node
 forged address gets no handshake: the node first asks a source to show that it receives there (a Retry
 packet). QUIC handshakes have slots of their own, so a flood takes none of the TCP slots. The
 behaviours are the connection gate, `identify` (protocol version string `/pigeon/0`), the two
-request-response protocols (mailbox and directory) and the notify streams. A client must dial an address that ends in `/p2p/<peer-id>`, so the TLS
+request-response protocols (mailbox and directory), the notify streams, the circuit relay and, between nodes only,
+the bulk streams of the forwarding and of stored objects. The relay and both kinds of bulk streams run only when the
+operator turns them on. A client must dial an address that ends in `/p2p/<peer-id>`, so the TLS
 handshake proves it reached the right node.
 
 For each private network that its owner lists, the node runs one more swarm, with an identity, a port and
 connections of its own: TCP with the key of the network (`pnet`), TLS and Yamux, for other nodes only. It
-serves `identify` and nothing else; clients of every network use the swarm above
+serves `identify`, the forwarding described below and the stored objects of that network; clients of every network use the swarm above
 ([ADR 0003](../adr/0003-private-network-transport.md) section 4,
 [ADR 0038](../adr/0038-client-access-to-the-networks-of-a-node.md)).
 
 The node identity is an Ed25519 key built at every start from the identity seed that the node keeps
 sealed in its data directory ([ADR 0031](../adr/0031-node-key-at-rest.md)): the peer id and
 therefore the address stay the same across restarts. Peers come only from `--peer`; there is no discovery, no DHT and no
-replication. The node forwards nothing.
+replication. With `--member-forwarding true`, which is off by default, the node passes encrypted bulk bytes on between two
+other nodes of one network that cannot reach each other, inside limits and only over connections that are already there
+([ADR 0040](../adr/0040-member-node-forwarding.md)). The two ends of such a path are built (`pigeon-net` `forwarding`,
+`pigeon-node` `forwarding`) and no node runs them yet, because no node downloads blocks.
 
 Source: `pigeon-node` `node`, `node::swarm`, `private_network`, `networks`, `main`; `pigeon-libp2p-client` `transport`.
 
@@ -1714,7 +1719,8 @@ flowchart TD
     E2 --> F["Create the data directory, take its lock, remove a stale status file"]
     F --> G["Open the sealed node secret and identity seed, or make them at the first start; build the Ed25519 key once, so the peer id is the same after a restart"]
     G --> H["Open mailboxes.db (refuse a schema it does not know), compute the mailbox share"]
-    H --> I["Open directory.db, bound to the peer id"]
+    H --> H2["If there is an objects.db, delete the files of objects that have no row in it"]
+    H2 --> I["Open directory.db, bound to the peer id"]
     I --> J["Open intro.db and the mailbox service"]
     J --> K["Build the swarm: TCP with TLS and Yamux, QUIC if listed"]
     K --> L["Start the intro expiry sweep"]
@@ -1797,12 +1803,17 @@ protection at rest is the host's disk encryption):
 | `intro.db` | Intro queue blobs, with their expiry. |
 | `node-status.txt` | The health status that `pigeon-node health` reads. |
 
-The two blob databases use `secure_delete`, a rollback journal and `synchronous = FULL`, and the
+A node whose owner stores large objects also has `objects.db`, with one row for each object, and the folder `objects/`,
+with the ciphertext and the block proofs of each object as plain files
+([ADR 0009](../adr/0009-data-plane.md#210-objects-of-a-node) section 2.10). The node serves them to the other nodes of
+the same network, inside the limits of that section; no node asks for one by itself yet.
+
+The two blob databases and `objects.db` use `secure_delete`, a rollback journal and `synchronous = FULL`, and the
 node refuses to start if a setting does not take hold. Linking bundles, rate buckets and
 challenges are kept in memory only, and a restart forgets them. Logs never contain blobs,
 proofs, keys, account or device ids, or the source prefix of a requester.
 
-Source: `pigeon-node` `store`, `storage_policy`, `records`, `intro`, `status_file`, `logging`.
+Source: `pigeon-node` `store`, `storage_policy`, `records`, `intro`, `objects`, `status_file`, `logging`.
 
 ### 6.5 Usernames
 

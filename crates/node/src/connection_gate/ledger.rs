@@ -145,6 +145,29 @@ pub enum Refusal {
     /// counted as pending (fail closed).
     #[error("the connection was never admitted as pending")]
     NotPending,
+    /// The connection comes through a relay at which this node holds no reservation, or
+    /// its address names no relay (fail closed).
+    #[error("this node holds no reservation at the relay")]
+    UnknownRelay,
+    /// The relay opened more connections to this node than it may in this time.
+    #[error("the relay opens connections too fast")]
+    RelayRate,
+    /// The most connections through one relay are open or being set up.
+    #[error("too many connections run through the relay")]
+    PerRelay,
+    /// The most incoming connections through relays are open or being set up.
+    #[error("too many incoming connections run through relays")]
+    RelayedIncoming,
+    /// The most connections that this node opens through relays are open or being set up.
+    #[error("too many outgoing connections run through relays")]
+    RelayedOutgoing,
+    /// The peer already holds a connection through a relay.
+    #[error("the peer already holds a connection through a relay")]
+    RelayedPerPeer,
+    /// The dial names an address behind a relay beside others, so it could open more than
+    /// the one circuit that is counted.
+    #[error("a dial through a relay names one address")]
+    RelayedBesideOthers,
 }
 
 /// How an incoming connection reached the node.
@@ -347,10 +370,7 @@ impl ConnectionLedger {
         peer: PeerId,
         dialed: &Multiaddr,
     ) -> Result<(), Refusal> {
-        // The IP address in a circuit address is the one of the relay.
-        if ConnectionPath::outbound(dialed) == ConnectionPath::Relayed {
-            return Err(Refusal::NoSourceAddress);
-        }
+        Self::check_address_of_peer(dialed)?;
         let keys = self
             .limits
             .prefixes
@@ -358,6 +378,30 @@ impl ConnectionLedger {
             .ok_or(Refusal::NoSourceAddress)?;
         self.prefixes.check_combined(keys)?;
         self.establish_incoming(connection, peer, keys)
+    }
+
+    /// Whether a dial that a peer asked for, to `addresses`, may start: one more incoming
+    /// connection fits, and every address is one of the peer itself. `peer` is `None` when
+    /// the dial names nobody.
+    ///
+    /// # Errors
+    /// [`Refusal::EstablishedIncoming`] or [`Refusal::NoSourceAddress`].
+    pub fn check_dial_for_peer(
+        &self,
+        peer: Option<&PeerId>,
+        addresses: &[Multiaddr],
+    ) -> Result<(), Refusal> {
+        self.check_incoming_total(peer)?;
+        addresses.iter().try_for_each(Self::check_address_of_peer)
+    }
+
+    /// Whether `dialed` leads to the peer itself: the IP address in a circuit address is the
+    /// one of the relay, so there is nothing to count such a connection against.
+    fn check_address_of_peer(dialed: &Multiaddr) -> Result<(), Refusal> {
+        match ConnectionPath::outbound(dialed) {
+            ConnectionPath::Direct => Ok(()),
+            ConnectionPath::Relayed => Err(Refusal::NoSourceAddress),
+        }
     }
 
     /// Records an incoming connection whose shares of `keys` have room, when the total
@@ -410,6 +454,9 @@ impl ConnectionLedger {
     /// Admits a connection that this node chose to open, once its handshake with
     /// `peer` is done. Only the per-peer rule applies: such a dial is no way in for
     /// strangers ([`ConnectionLedger::admit_dialed_for_peer`] takes the other kind).
+    /// A connection through a relay counts here in the same way, in either direction,
+    /// because its address is the one of the relay
+    /// ([`RelayedLedger`](super::RelayedLedger) has its other rules).
     ///
     /// # Errors
     /// [`Refusal::PerPeer`] when `peer` already holds the most allowed.

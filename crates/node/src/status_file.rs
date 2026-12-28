@@ -93,6 +93,8 @@ mod tests {
         max_mailboxes: 0,
         authenticated_peers: 0,
         relay_bytes: 0,
+        forwarded_bytes: 0,
+        forwarding_refused: 0,
     };
 
     #[test]

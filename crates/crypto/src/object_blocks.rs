@@ -72,25 +72,6 @@ impl VerifiedManifest {
         })
     }
 
-    /// [`Self::open`] for a reader that was also told the length of the
-    /// ciphertext, `object_len`.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::open`], then [`ManifestError::DescribedLength`] when the
-    /// manifest has another length.
-    pub fn open_described(
-        object_root: &ObjectRoot,
-        object_len: u64,
-        bytes: &[u8],
-    ) -> Result<Self, ManifestError> {
-        let opened = Self::open(object_root, bytes)?;
-        if opened.manifest.object_len() != object_len {
-            return Err(ManifestError::DescribedLength);
-        }
-        Ok(opened)
-    }
-
     /// The manifest of an object whose tree root this crate computed.
     fn of_built(manifest: ObjectManifest) -> Self {
         Self {

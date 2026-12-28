@@ -22,9 +22,10 @@ const STALE_FAILED_DIALS: u8 = 10;
 /// How far ahead of the clock a success may lie before it is not believed.
 const FUTURE_SLACK_MS: u64 = 10 * 60 * 1_000;
 
-/// The prefix lengths of the group of an address: an IPv4 `/16` and an IPv6
-/// `/32` (ADR 0033 NV 17), with the translation forms folded to IPv4.
-const GROUP_LENGTHS: PrefixLengths = match PrefixLengths::new(16, 32) {
+/// The prefix lengths of an address group: an IPv4 `/16` and an IPv6 `/32` (ADR 0033 NV 17),
+/// with the translation forms folded to IPv4. The peer cache and the choice of relays count
+/// by it.
+pub(crate) const GROUP_LENGTHS: PrefixLengths = match PrefixLengths::new(16, 32) {
     Ok(lengths) => lengths,
     Err(_) => panic!("16 and 32 are valid prefix lengths"),
 };

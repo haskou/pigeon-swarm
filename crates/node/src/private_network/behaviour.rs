@@ -8,12 +8,17 @@
 )]
 
 use libp2p::{identify, identity::PublicKey, swarm::NetworkBehaviour};
+use pigeon_net::{
+    bulk::{BulkBehaviour, BulkLimits},
+    forwarding::protocol,
+};
 
 use super::DenyGate;
 use crate::connection_gate::{ConnectionGate, GateConfig};
 
-/// The behaviours of the instance of one private network. It serves no protocol
-/// but `identify`.
+/// The behaviours of the instance of one private network. Beside `identify` it
+/// carries the bulk streams: the forwarding between members (ADR 0040), and its
+/// objects when the node stores some (ADR 0009 section 2.10).
 ///
 /// No field adds an address to a dial, so the deny gate sees every address that
 /// the instance dials.
@@ -27,13 +32,15 @@ pub struct PrivateBehaviour {
     pub limits: ConnectionGate,
     /// Address and protocol exchange.
     pub identify: identify::Behaviour,
+    /// The bulk streams.
+    pub bulk: BulkBehaviour,
 }
 
 impl PrivateBehaviour {
     /// The behaviours of an instance with the public key `public_key` under the
-    /// connection limits of `gate`.
+    /// connection limits of `gate`, with the bulk streams of `bulk`.
     #[must_use]
-    pub fn new(public_key: PublicKey, gate: GateConfig) -> Self {
+    pub fn new(public_key: PublicKey, gate: GateConfig, bulk: BulkLimits) -> Self {
         Self {
             deny: DenyGate::new(),
             limits: ConnectionGate::from_config(gate),
@@ -49,6 +56,7 @@ impl PrivateBehaviour {
                 // announced to the dials of that peer.
                 .with_cache_size(0),
             ),
+            bulk: BulkBehaviour::new(vec![protocol()], bulk).telling_when_full(protocol()),
         }
     }
 }

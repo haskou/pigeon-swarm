@@ -12,14 +12,14 @@ use libp2p::{
 use crate::peer_cache::test_builders::tcp_address;
 
 /// A signed peer record of `signer` that lists one address.
-pub(super) fn envelope_of(signer: &Keypair) -> SignedEnvelope {
+pub(crate) fn envelope_of(signer: &Keypair) -> SignedEnvelope {
     PeerRecord::new(signer, vec![tcp_address([203, 0, 114, 7])])
         .unwrap()
         .into_signed_envelope()
 }
 
 /// The Identify message of `sender` that carries `envelope`.
-pub(super) fn info_of(sender: &Keypair, envelope: Option<SignedEnvelope>) -> Info {
+pub(crate) fn info_of(sender: &Keypair, envelope: Option<SignedEnvelope>) -> Info {
     Info {
         public_key: sender.public(),
         protocol_version: "/pigeon/0".to_owned(),

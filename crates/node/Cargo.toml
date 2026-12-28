@@ -32,7 +32,7 @@ path = "src/main.rs"
 clap = { workspace = true }
 # `pnet` is on here only: no other crate holds the key of a private network
 # (ADR 0003 section 3.1). `relay` is on here only too, so the client programs keep
-# their package set; no code of the node uses it yet, its tests do.
+# their package set.
 libp2p = { workspace = true, features = ["pnet", "relay"] }
 pigeon-crypto = { workspace = true }
 pigeon-net = { workspace = true }

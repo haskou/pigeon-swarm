@@ -14,6 +14,7 @@ use libp2p::Multiaddr;
 use super::{
     Command, Config, PeerAddr, admission_token_command,
     builder::{ExtractError, optional, repeated, required},
+    data_plane::DataPlaneArgs,
     dial_policy::DialArgs,
     directory_budgets::DirectoryBudgetArgs,
     handle_limits::HandleArgs,
@@ -24,9 +25,11 @@ use super::{
     mailbox_admission::MailboxAdmissionArgs,
     mailbox_budgets::MailboxBudgetArgs,
     mailbox_jobs::MailboxJobArgs,
+    member_forwarding::MemberForwardingArgs,
     network_member_command,
     node_proof::NodeProofArgs,
     notify_limits::NotifyArgs,
+    object_command,
     peer_cache::PeerCacheArgs,
     port_range::PortRangeArgs,
     private_networks::PrivateNetworkArgs,
@@ -46,6 +49,7 @@ fn command(matches: &mut ArgMatches) -> Result<Option<Command>, ExtractError> {
         "network-member" => Ok(Some(Command::NetworkMember(
             network_member_command::command(inner)?,
         ))),
+        "object" => Ok(Some(Command::Object(object_command::command(inner)?))),
         "invitation" => Ok(Some(Command::InvitationCreate(
             invitation_command::command(inner)?,
         ))),
@@ -120,6 +124,8 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         peer_cache: PeerCacheArgs::from_matches(matches)?,
         dial: DialArgs::from_matches(matches)?,
         relay: RelayArgs::from_matches(matches)?,
+        data_plane: DataPlaneArgs::from_matches(matches)?,
+        forwarding: MemberForwardingArgs::from_matches(matches)?,
         status_interval_secs: required::<u64>(matches, id::STATUS_INTERVAL_SECS)?,
         status_max_age_secs: required::<u64>(matches, id::STATUS_MAX_AGE_SECS)?,
     })

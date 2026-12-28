@@ -8,8 +8,10 @@
 //! - [`BulkStream`] is one accepted or opened stream with its places.
 //!
 //! An inbound stream takes a place of its connection, then one of the
-//! behaviour. Without both it waits unread, at most the stall timeout. A
-//! connection through a relay neither offers nor opens a bulk stream.
+//! behaviour. Without both it waits unread, at most the stall timeout, unless its
+//! protocol never waits: then the owner gets it at once, to refuse it. A
+//! connection through a relay neither offers nor opens a bulk stream, and the
+//! streams that a relay needs on a direct one are paid with [`RelayPlaces`].
 
 mod behaviour;
 mod event;
@@ -17,6 +19,7 @@ mod handler;
 mod inbound;
 mod limits;
 mod outbound;
+mod relay_places;
 mod stream;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -25,4 +28,5 @@ pub use behaviour::BulkBehaviour;
 pub use event::{BulkEvent, OpenFailure};
 pub use handler::{BulkCommand, BulkHandler, InboundBulk};
 pub use limits::{BulkLimits, BulkLimitsError};
+pub use relay_places::RelayPlaces;
 pub use stream::BulkStream;

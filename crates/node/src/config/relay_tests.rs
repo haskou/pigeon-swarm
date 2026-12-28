@@ -17,7 +17,10 @@ fn relay(reservations: u32) -> Config {
 fn the_relay_has_three_options_and_is_off_by_default() {
     let options: Vec<(String, String, String)> = Config::command()
         .get_arguments()
-        .filter(|option| option.get_long().is_some_and(|name| name.contains("relay")))
+        .filter(|option| {
+            let name = option.get_long().unwrap_or_default();
+            name.contains("relay") && name != "relays"
+        })
         .map(|option| {
             let text = |value: Option<&std::ffi::OsStr>| {
                 value.unwrap_or_default().to_string_lossy().into_owned()
@@ -137,3 +140,5 @@ fn a_relay_does_not_start_with_fewer_than_three_streams_a_connection() {
     }
     assert_eq!(with(true, 3), Ok(()));
 }
+
+mod client;

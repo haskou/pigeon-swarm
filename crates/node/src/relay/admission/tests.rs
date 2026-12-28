@@ -3,9 +3,10 @@
 //! level; what a permit gives back; and the rate of a source, on a clock that the tests
 //! move. The numbers are written out here, not taken from the code under test.
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use libp2p::relay::{Admission as _, Permit};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::*;
 use crate::relay::limits::RelaySettings;
@@ -51,15 +52,24 @@ fn ipv6(site: u16, subnet: u8) -> Multiaddr {
 struct Relay {
     admission: RelayAdmission,
     now: Instant,
+    /// The connections that the relay wants closed.
+    replaced: UnboundedReceiver<ConnectionId>,
+    /// The connection on which each guest asked last.
+    asked_on: HashMap<PeerId, ConnectionId>,
+    connections: usize,
 }
 
 impl Relay {
     fn new(settings: RelaySettings) -> Self {
         let limits = RelayLimits::new(settings).unwrap();
         let prefixes = PrefixLengths::new(32, 56).unwrap();
+        let (sender, replaced) = unbounded_channel();
         Self {
-            admission: RelayAdmission::new(limits, prefixes),
+            admission: RelayAdmission::new(limits, prefixes, sender),
             now: Instant::now(),
+            replaced,
+            asked_on: HashMap::new(),
+            connections: 0,
         }
     }
 
@@ -67,12 +77,20 @@ impl Relay {
         self.now += Duration::from_secs(seconds);
     }
 
+    /// `peer` asks on a connection of its own for this request.
     fn reserve(&mut self, peer: PeerId, address: &Multiaddr) -> Option<Permit> {
-        self.admission.reserve(peer, address, false, self.now)
+        self.connections += 1;
+        let connection = ConnectionId::new_unchecked(self.connections);
+        self.asked_on.insert(peer, connection);
+        self.admission
+            .reserve(peer, connection, address, false, self.now)
     }
 
+    /// `peer` renews on the connection on which it asked last.
     fn renew(&mut self, peer: PeerId, address: &Multiaddr) -> Option<Permit> {
-        self.admission.reserve(peer, address, true, self.now)
+        let connection = self.asked_on[&peer];
+        self.admission
+            .reserve(peer, connection, address, true, self.now)
     }
 
     fn connect(&mut self, source: PeerId, address: &Multiaddr, target: PeerId) -> Option<Permit> {
@@ -129,6 +147,8 @@ fn circuits(max_circuits: u32) -> Relay {
     })
 }
 
+mod moved;
+
 // ---- Reservations ----
 
 #[test]
@@ -177,19 +197,6 @@ fn peers_with_no_ip_address_share_one_source() {
     let guests = reservations(32).guests((0..MANY).map(|_| nameless.clone()));
 
     assert_eq!(guests, 4);
-}
-
-#[test]
-fn a_peer_has_one_reservation_from_wherever_it_asks() {
-    let mut relay = reservations(32);
-    let peer = PeerId::random();
-    let first = relay.reserve(peer, &ipv4(1));
-    assert!(first.is_some());
-
-    assert!(relay.reserve(peer, &ipv4(2)).is_none());
-    drop(first);
-
-    assert!(relay.reserve(peer, &ipv4(2)).is_some());
 }
 
 #[test]

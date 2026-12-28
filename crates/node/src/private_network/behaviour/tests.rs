@@ -16,12 +16,16 @@ const TCP: &str = "/ip4/192.0.2.1/tcp/50000";
 const QUIC: &str = "/ip4/192.0.2.1/udp/50000/quic-v1";
 const LOCAL: &str = "/ip4/192.0.2.9/tcp/4001";
 
+fn bulk() -> BulkLimits {
+    BulkLimits::for_node(16, 4).unwrap()
+}
+
 fn behaviour() -> PrivateBehaviour {
     let gate = Config::try_parse_from(["pigeon-node"])
         .unwrap()
         .gate_config()
         .unwrap();
-    PrivateBehaviour::new(test_node_keypair().for_swarm().public(), gate)
+    PrivateBehaviour::new(test_node_keypair().for_swarm().public(), gate, bulk())
 }
 
 fn peer() -> PeerId {
@@ -88,7 +92,8 @@ fn the_private_behaviour_keeps_the_slots_of_its_listed_peers() {
     config.validate().unwrap();
     let network = config.private_networks().unwrap().remove(0);
     let gate = config.private_gate_config(&network).unwrap();
-    let mut behaviour = PrivateBehaviour::new(test_node_keypair().for_swarm().public(), gate);
+    let mut behaviour =
+        PrivateBehaviour::new(test_node_keypair().for_swarm().public(), gate, bulk());
     let mut refusal = |id, remote: &str| {
         let id = ConnectionId::new_unchecked(id);
         let pending =

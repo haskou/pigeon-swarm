@@ -1414,7 +1414,6 @@ fn node_pow::solve_node_proof(key:&[u8;32],difficulty:PowDifficulty)->Result<Nod
 fn node_pow::verify_node_proof(key:&[u8;32],proof:&[u8],floor:PowDifficulty)->Result<NodeProof,ProofRefusal>
 fn object_blocks::RangeVerifier::accept<'block>(&mut self,proof:&[u8],ciphertext_block:&'block[u8])->Result<VerifiedBlock<'block>,BlockError>
 fn object_blocks::VerifiedManifest::open(object_root:&ObjectRoot,bytes:&[u8])->Result<Self,ManifestError>
-fn object_blocks::VerifiedManifest::open_described(object_root:&ObjectRoot,object_len:u64,bytes:&[u8])->Result<Self,ManifestError>
 fn object_blocks::VerifiedManifest::range(&self,first:u64,count:u64)->Result<RangeVerifier,RangeError>
 fn object_blocks::build::BlockTree::from_leaves(manifest:&VerifiedManifest,leaf_hashes:Vec<[u8;OBJECT_HASH_BYTES]>)->Result<Self,LeavesError>
 fn object_blocks::build::BlockTree::proof(&self,index:u64)->Option<Vec<u8>>

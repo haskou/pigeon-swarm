@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the vendored `libp2p-relay` 0.22.0 changes (`vendor/libp2p-relay`, `PIGEON-PATCH.md`), on
 //! real QUIC connections over loopback: no peer stops a relay or its client, the relay counts and
-//! caps the bytes of a circuit, asks the node for each place and gives each place back.
+//! caps the bytes of a circuit, asks the node for each place and gives each place back, and a
+//! client does nothing for a listener or a dial that is gone.
 //!
 //! The side under test is a real swarm. The other side is mostly a [`ScriptedPeer`]: it speaks the
 //! relay protocol by hand over a real connection, so that it can also stop reading, answer
@@ -19,13 +20,14 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicU64, AtomicUsize, Ordering},
     },
+    task::{Context, Waker},
     time::{Duration, Instant, SystemTime},
 };
 
 use libp2p::{
     Multiaddr, PeerId, Swarm, SwarmBuilder,
     core::{
-        Endpoint, Transport,
+        ConnectedPoint, Endpoint, Transport,
         multiaddr::Protocol,
         muxing::StreamMuxer,
         transport::{DialOpts, ListenerId, PortUse, TransportEvent},
@@ -33,7 +35,10 @@ use libp2p::{
     futures::{AsyncReadExt, AsyncWriteExt, StreamExt},
     identity::Keypair,
     ping, quic, relay,
-    swarm::{ConnectionId, NetworkBehaviour, StreamProtocol, SwarmEvent},
+    swarm::{
+        ConnectionId, FromSwarm, NetworkBehaviour, StreamProtocol, SwarmEvent,
+        behaviour::ConnectionEstablished,
+    },
     tls, yamux,
 };
 use tokio::time;
@@ -949,6 +954,129 @@ async fn a_client_listens_on_its_own_circuit_address_and_on_none_that_the_relay_
     assert_eq!(told, Reserved::At(own.to_vec()));
 }
 
+// ---- Requests that nobody waits for ----
+
+/// How long a test looks for something that must not happen.
+const QUIET: Duration = Duration::from_millis(300);
+
+fn first_connection<E>(events: &[SwarmEvent<E>]) -> Option<()> {
+    let is_open = |event: &SwarmEvent<E>| matches!(event, SwarmEvent::ConnectionEstablished { .. });
+    events.iter().any(is_open).then_some(())
+}
+
+impl Client {
+    /// Whether this client dialed the relay itself, also a moment from now.
+    async fn dials_the_relay(&mut self) -> bool {
+        self.during(time::sleep(QUIET)).await;
+        self.events.iter().any(|event| {
+            matches!(event, SwarmEvent::Dialing { peer_id: Some(peer), .. } if *peer == peer_id(RELAY_KEY))
+        })
+    }
+
+    /// Whether this client opens a stream to `relay`, now or a moment from now.
+    async fn asks(&mut self, relay: &mut ScriptedPeer) -> bool {
+        let protocol = relay::HOP_PROTOCOL_NAME;
+        let stream = time::timeout(QUIET, relay.accept(&protocol));
+        self.during(stream).await.is_ok()
+    }
+}
+
+/// The relay library has not read the request when the listener is removed.
+#[tokio::test]
+async fn a_listener_that_is_removed_before_the_relay_was_asked_asks_nobody_and_dials_nobody() {
+    let mut client = client_node(TARGET_KEY);
+    let mut relay = ScriptedRelay::start(RELAY_KEY).await;
+
+    let listener = client.swarm.listen_on(relay.circuit()).unwrap();
+    assert!(client.swarm.remove_listener(listener));
+    assert!(!client.dials_the_relay().await, "without a connection");
+
+    client.swarm.dial(relay.address.clone()).unwrap();
+    let mut guest = client.during(relay.guest()).await;
+    client.until(first_connection).await;
+    let listener = client.swarm.listen_on(relay.circuit()).unwrap();
+    assert!(client.swarm.remove_listener(listener));
+    assert!(!client.asks(&mut guest).await, "on the open connection");
+
+    client.swarm.listen_on(relay.circuit()).unwrap();
+    assert!(client.asks(&mut guest).await, "a listener that stays");
+}
+
+#[tokio::test]
+async fn a_listener_that_is_removed_while_its_relay_is_dialed_asks_nobody() {
+    let mut client = client_node(TARGET_KEY);
+    let mut relay = ScriptedRelay::start(RELAY_KEY).await;
+    let listener = client.swarm.listen_on(relay.circuit()).unwrap();
+    client
+        .until(|events| {
+            let dials = |event: &SwarmEvent<_>| matches!(event, SwarmEvent::Dialing { .. });
+            events.iter().any(dials).then_some(())
+        })
+        .await;
+
+    assert!(client.swarm.remove_listener(listener));
+
+    let mut guest = client.during(relay.guest()).await;
+    assert!(!client.asks(&mut guest).await);
+}
+
+#[tokio::test]
+async fn a_circuit_without_a_connection_to_its_relay_fails_and_dials_nobody() {
+    let mut client = client_node(SOURCE_KEY);
+    let relay = ScriptedRelay::start(RELAY_KEY).await;
+    let target = relay.circuit().with(Protocol::P2p(peer_id(TARGET_KEY)));
+
+    client.swarm.dial(target).unwrap();
+
+    let failed = client.until(|events| {
+        events.iter().find_map(|event| match event {
+            SwarmEvent::OutgoingConnectionError { peer_id, .. } => Some(*peer_id),
+            _ => None,
+        })
+    });
+    assert_eq!(failed.await, Some(peer_id(TARGET_KEY)));
+    assert!(!client.dials_the_relay().await);
+}
+
+/// The behaviour and the transport of a client without a swarm, which decides on its own when
+/// it gives a dial up.
+#[test]
+fn a_circuit_that_was_given_up_before_its_request_was_read_opens_no_stream() {
+    let (relay, target) = (peer_id(RELAY_KEY), peer_id(TARGET_KEY));
+    let endpoint = ConnectedPoint::Dialer {
+        address: loopback(),
+        role_override: Endpoint::Dialer,
+        port_use: PortUse::New,
+    };
+    let circuit = loopback()
+        .with(Protocol::P2p(relay))
+        .with(Protocol::P2pCircuit)
+        .with(Protocol::P2p(target));
+    for given_up in [true, false] {
+        let (mut transport, mut client) = relay::client::new(peer_id(SOURCE_KEY));
+        client.on_swarm_event(FromSwarm::ConnectionEstablished(ConnectionEstablished {
+            peer_id: relay,
+            connection_id: ConnectionId::new_unchecked(1),
+            endpoint: &endpoint,
+            failed_addresses: &[],
+            other_established: 0,
+        }));
+        let options = DialOpts {
+            role: Endpoint::Dialer,
+            port_use: PortUse::New,
+        };
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut dial = transport.dial(circuit.clone(), options).unwrap();
+        assert!(dial.as_mut().poll(&mut cx).is_pending());
+        let kept = (!given_up).then_some(dial);
+
+        let action = NetworkBehaviour::poll(&mut client, &mut cx);
+
+        assert_eq!(action.is_pending(), given_up);
+        drop(kept);
+    }
+}
+
 // ---- The bytes of a circuit ----
 
 const CAP: usize = 20_000;
@@ -1561,6 +1689,7 @@ async fn two_clients_reach_each_other_through_the_relay() {
         .clone()
         .with(Protocol::P2p(peer_id(RELAY_KEY)))
         .with(Protocol::P2pCircuit);
+    let to_the_relay = relay.address.clone();
     target.swarm.listen_on(through_the_relay).unwrap();
 
     let round_trip = |events: &[SwarmEvent<PingClientEvent>]| {
@@ -1577,6 +1706,9 @@ async fn two_clients_reach_each_other_through_the_relay() {
         .node
         .during(async {
             let address = target.until(first_listen_address).await;
+            // A circuit runs over a connection that is there already.
+            source.swarm.dial(to_the_relay).unwrap();
+            source.until(first_connection).await;
             source.swarm.dial(address).unwrap();
             target.during(source.until(round_trip)).await;
         })

@@ -46,6 +46,8 @@ pub enum DialPolicy {
 pub enum DialRefused {
     /// The address does not start with an IP address and a TCP or UDP port.
     NoHostAndPort,
+    /// Another host or port stands behind the first ones.
+    SecondHostOrPort,
     /// The address is in the class no other machine can reach.
     Class(ClassRefusal),
     /// The address is in a range the policy does not admit.
@@ -56,6 +58,7 @@ impl fmt::Display for DialRefused {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoHostAndPort => formatter.write_str("not an IP address with a port"),
+            Self::SecondHostOrPort => formatter.write_str("a second host or port behind the first"),
             Self::Class(_) => formatter.write_str("an address that no other machine can reach"),
             Self::Range(name) => write!(formatter, "address in {name}"),
         }
@@ -65,11 +68,12 @@ impl fmt::Display for DialRefused {
 impl Error for DialRefused {}
 
 /// Whether `address` may be dialled under `policy`: its host is an IP address
-/// outside every refused range, and its port is not 0. Only the first two
-/// components are read; the rest (`/quic-v1`, `/p2p/<id>`) is the caller's.
+/// outside every refused range, and its port is not 0. No other host or port may
+/// follow, because a transport dials the last ones of an address. What else follows
+/// (`/quic-v1`, `/p2p/<id>`) is the caller's.
 ///
 /// # Errors
-/// [`DialRefused`] naming the class or the range.
+/// [`DialRefused`] naming the shape, the class or the range.
 pub fn check_dial(address: &Multiaddr, policy: DialPolicy) -> Result<(), DialRefused> {
     let mut parts = address.iter();
     let ip = match parts.next() {
@@ -80,7 +84,28 @@ pub fn check_dial(address: &Multiaddr, policy: DialPolicy) -> Result<(), DialRef
     let Some(Protocol::Tcp(port) | Protocol::Udp(port)) = parts.next() else {
         return Err(DialRefused::NoHostAndPort);
     };
+    if parts.any(|part| is_host_or_port(&part)) {
+        return Err(DialRefused::SecondHostOrPort);
+    }
     judge(ip, port, policy)
+}
+
+/// Whether `part` says where a transport connects to.
+const fn is_host_or_port(part: &Protocol<'_>) -> bool {
+    matches!(
+        part,
+        Protocol::Ip4(_)
+            | Protocol::Ip6(_)
+            | Protocol::Ip6zone(_)
+            | Protocol::Dns(_)
+            | Protocol::Dns4(_)
+            | Protocol::Dns6(_)
+            | Protocol::Dnsaddr(_)
+            | Protocol::Tcp(_)
+            | Protocol::Udp(_)
+            | Protocol::Sctp(_)
+            | Protocol::Dccp(_)
+    )
 }
 
 fn judge(ip: IpAddr, port: u16, policy: DialPolicy) -> Result<(), DialRefused> {
@@ -112,7 +137,7 @@ fn refuse_in(ranges: &[Range], address: u128, policy: DialPolicy) -> Result<(), 
 
 /// The IPv4 address in the last 32 bits of `address` when it is in the NAT64
 /// well-known prefix `64:ff9b::/96`.
-fn nat64_embedded(address: Ipv6Addr) -> Option<Ipv4Addr> {
+pub(crate) fn nat64_embedded(address: Ipv6Addr) -> Option<Ipv4Addr> {
     match address.octets() {
         [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0, a, b, c, d] => {
             Some(Ipv4Addr::new(a, b, c, d))

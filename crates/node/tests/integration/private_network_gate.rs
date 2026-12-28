@@ -26,6 +26,10 @@ use libp2p::{
     },
     tcp, tls, yamux,
 };
+use pigeon_net::{
+    bulk::{BulkBehaviour, BulkEvent, BulkLimits},
+    forwarding::protocol,
+};
 use pigeon_node::private_network::{
     AddressRefusal, Denial, DenyGate, PrivateBehaviour, PrivateBehaviourEvent,
 };
@@ -276,7 +280,8 @@ async fn an_address_that_a_later_behaviour_adds_is_never_dialled() {
 }
 
 fn private(key: PublicKey) -> PrivateBehaviour {
-    PrivateBehaviour::new(key, small_gate())
+    let bulk = BulkLimits::for_node(16, 4).unwrap();
+    PrivateBehaviour::new(key, small_gate(), bulk)
 }
 
 #[tokio::test]
@@ -336,4 +341,49 @@ async fn the_private_behaviour_adds_no_address_that_a_peer_announced() {
         )
         .unwrap();
     assert_eq!(added, Vec::<Multiaddr>::new());
+}
+
+/// Whether a peer that dials `address` gets a stream of the forwarding between members
+/// to `server`: `false` when the gate denies its connection.
+async fn gets_a_path_stream(server: &mut Swarm<PrivateBehaviour>, address: &Multiaddr) -> bool {
+    let bulk = BulkLimits::for_node(16, 4).unwrap();
+    let mut client = swarm_with(|_| BulkBehaviour::new(vec![protocol()], bulk));
+    let peer = *server.local_peer_id();
+    let dial = DialOpts::peer_id(peer).addresses(vec![address.clone()]);
+    client.dial(dial.build()).unwrap();
+    let decided = async {
+        loop {
+            tokio::select! {
+                event = server.select_next_some() => match event {
+                    SwarmEvent::Behaviour(PrivateBehaviourEvent::Bulk(BulkEvent::Inbound(_))) => {
+                        return true;
+                    }
+                    SwarmEvent::IncomingConnectionError {
+                        error: ListenError::Denied { .. }, ..
+                    } => return false,
+                    _ => {}
+                },
+                event = client.select_next_some() => {
+                    if let SwarmEvent::ConnectionEstablished { connection_id, .. } = event {
+                        client.behaviour_mut().open_stream(peer, connection_id, protocol());
+                    }
+                }
+            }
+        }
+    };
+    tokio::time::timeout(WAIT, decided)
+        .await
+        .expect("the server decided in time")
+}
+
+/// The control of the gate for the forwarding between members: without the gate, or with
+/// the streams in front of it, the first peer gets a stream like the second one.
+#[tokio::test]
+async fn a_peer_that_the_gate_denies_gets_no_stream_of_the_forwarding() {
+    let mut server = swarm_with(private);
+    let quic = listen(&mut server, QUIC_LISTEN).await;
+    let tcp = listen(&mut server, TCP_LISTEN).await;
+
+    assert!(!gets_a_path_stream(&mut server, &quic).await);
+    assert!(gets_a_path_stream(&mut server, &tcp).await);
 }

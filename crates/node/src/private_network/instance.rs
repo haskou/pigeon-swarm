@@ -4,7 +4,17 @@
 //! Each network has its own swarm, `PeerId`, key, port and connection counts;
 //! nothing is shared with the public instance or with another network (ADR 0003
 //! section 3.1). An instance dials only the peers its owner lists: it joins no
-//! DHT, keeps no peer cache and forwards nothing.
+//! DHT and keeps no peer cache. It serves the objects that its owner stored for the network,
+//! and no other store.
+//!
+//! It passes data on between two members that cannot reach each other when its owner says so
+//! with `--member-forwarding` (ADR 0040, [`Forwarder`]). A member reaches such a target only
+//! over a connection that the target dialed to this instance: nothing is dialed for a path,
+//! and 8 of those connections stay open while nothing runs on them. Every connection of the
+//! instance has passed the network key, so a peer without the key neither forwards here nor is
+//! forwarded to. The connections that this instance dialed stay open at its own end, whatever
+//! the option says, so that a forwarder can reach it. It serves no path yet, so it refuses a
+//! stream that another member forwards to it.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -18,7 +28,12 @@ use libp2p::{
     swarm::{DialError, SwarmEvent, dial_opts::DialOpts},
     tls,
 };
-use pigeon_net::transport::{TransportWindows, transport_stream_limit};
+use pigeon_net::{
+    blocks::protocol as blocks_protocol,
+    bulk::BulkEvent,
+    forwarding::PathNetwork,
+    transport::{TransportWindows, transport_stream_limit},
+};
 use pigeon_platform::key_files::NodeInstanceName;
 use pigeon_proto::identity_records::NetworkId;
 use tokio::task::{Id, JoinError, JoinSet};
@@ -26,8 +41,10 @@ use tokio::task::{Id, JoinError, JoinSet};
 use super::{OpenedNetwork, PrivateBehaviour, PrivateBehaviourEvent, transport::private_transport};
 use crate::{
     config::{Config, PeerAddr},
+    forwarding::{Forwarder, ForwardingCounts, LinkSource, SecondHop, TargetAdmission},
     listen_address::with_local_peer_id,
-    node::{NodeError, reserve_listen_port},
+    node::{NodeError, SUMMARY_INTERVAL, reserve_listen_port},
+    objects::{ListedPeers, ObjectServing, ObjectStreams},
     port_registry::{PortLease, PortRegistry},
 };
 
@@ -66,6 +83,13 @@ pub struct PrivateInstance {
     peers: Vec<PeerAddr>,
     redial_interval: Duration,
     connected: HashSet<PeerId>,
+    /// Passes data on between two members of this network.
+    forwarder: Forwarder,
+    /// What serves the objects of this network, on a node that stores some.
+    objects: ObjectStreams,
+    /// The connections over which other members can bring a path to this instance: those
+    /// that it dialed.
+    target: TargetAdmission,
     /// The port of the listener, held in the registry while the instance lives.
     _port: Option<PortLease>,
 }
@@ -92,7 +116,22 @@ impl PrivateInstance {
             .map_err(NodeError::build)?;
         let port_range = config.port_range().map_err(NodeError::build)?;
         let handshake_timeout = gate.limits.handshake_timeout;
+        let prefixes = gate.limits.prefixes;
         let streams = config.streams_per_connection_cap();
+        let bulk = config
+            .bulk_limits(gate.limits.max_established_incoming)
+            .map_err(NodeError::build)?;
+        let listed: HashSet<_> = network.peers().iter().map(|peer| peer.peer_id).collect();
+        let forwarding = config
+            .member_forwarding(PathNetwork::Private)
+            .map_err(NodeError::build)?;
+        let target = TargetAdmission::new(&forwarding.limits, listed.clone());
+        let forwarder = Forwarder::new(
+            forwarding,
+            keypair.peer_id(),
+            prefixes,
+            LinkSource::Dialed(listed),
+        );
         let windows = TransportWindows::node(streams);
         let mut swarm = SwarmBuilder::with_existing_identity(keypair.for_swarm())
             .with_tokio()
@@ -100,7 +139,7 @@ impl PrivateInstance {
                 Ok(private_transport(key, tls::Config::new(keypair)?, windows))
             })
             .map_err(NodeError::build)?
-            .with_behaviour(|keypair| PrivateBehaviour::new(keypair.public(), gate))
+            .with_behaviour(|keypair| PrivateBehaviour::new(keypair.public(), gate, bulk))
             .map_err(NodeError::build)?
             .with_swarm_config(|swarm| {
                 swarm
@@ -121,8 +160,25 @@ impl PrivateInstance {
             peers: network.peers().to_vec(),
             redial_interval: config.redial_interval(),
             connected: HashSet::new(),
+            forwarder,
+            objects: ObjectStreams::none(prefixes),
+            target,
             _port: port,
         })
+    }
+
+    /// Serves the objects of this network. Without `objects` the instance does not offer the
+    /// block protocol.
+    #[must_use]
+    pub fn serving_objects(mut self, objects: Option<&ObjectServing>) -> Self {
+        let Some(objects) = objects else {
+            return self;
+        };
+        let listed = self.peers.iter().map(|peer| peer.peer_id).collect();
+        let server = objects.server(self.name.clone(), ListedPeers::Private(listed));
+        self.swarm.behaviour_mut().bulk.offer(blocks_protocol());
+        self.objects.serve_from(server);
+        self
     }
 
     /// The instances of `opened`, in their order, with their ports held in the
@@ -144,20 +200,37 @@ impl PrivateInstance {
         *self.swarm.local_peer_id()
     }
 
+    /// What this instance passed on for others, since it started.
+    #[must_use]
+    pub fn forwarding_counts(&self) -> ForwardingCounts {
+        self.forwarder.counts()
+    }
+
     /// Serves until the listener closes and says why it ended.
     async fn run(mut self) -> InstanceEnded {
         let mut redial = tokio::time::interval(self.redial_interval);
         redial.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut summary = tokio::time::interval(SUMMARY_INTERVAL);
+        summary.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 _ = redial.tick() => self.dial_missing_peers(),
+                _ = summary.tick() => self.objects.flush_summary(),
                 event = self.swarm.select_next_some() => {
                     if let Some(ended) = self.on_event(event) {
                         return ended;
                     }
                 }
+                Some(hop) = self.forwarder.next_second_hop() => self.open_second_hop(hop),
             }
         }
+    }
+
+    /// Opens the second hop that a path asked for. A private network has no classes: a
+    /// peer with its key is a member.
+    fn open_second_hop(&mut self, hop: SecondHop) {
+        let bulk = &mut self.swarm.behaviour_mut().bulk;
+        self.forwarder.open(hop, None, bulk);
     }
 
     /// Dials every listed peer that holds no connection. A peer has at most one
@@ -187,19 +260,45 @@ impl PrivateInstance {
                     reason: reason.err(),
                 });
             }
-            SwarmEvent::ConnectionEstablished { peer_id, .. } => {
+            SwarmEvent::ConnectionEstablished {
+                peer_id,
+                connection_id,
+                endpoint,
+                ..
+            } => {
+                self.objects.connected(connection_id, &endpoint);
+                let bulk = &mut self.swarm.behaviour_mut().bulk;
+                self.forwarder
+                    .connected(connection_id, peer_id, &endpoint, bulk);
+                // An instance dials the peers that its owner lists and nobody else.
+                if endpoint.is_dialer() && self.target.link_opened(connection_id) {
+                    bulk.keep_open(peer_id, connection_id, true);
+                }
                 if self.connected.insert(peer_id) {
                     self.report_peer(peer_id, "private peer connected");
                 }
             }
             SwarmEvent::ConnectionClosed {
                 peer_id,
-                num_established: 0,
+                connection_id,
+                num_established,
                 ..
             } => {
-                self.connected.remove(&peer_id);
-                self.report_peer(peer_id, "private peer disconnected");
+                self.objects.closed(connection_id);
+                let bulk = &mut self.swarm.behaviour_mut().bulk;
+                self.forwarder.closed(connection_id, bulk);
+                self.target.link_closed(connection_id);
+                if num_established == 0 {
+                    self.connected.remove(&peer_id);
+                    self.report_peer(peer_id, "private peer disconnected");
+                }
             }
+            SwarmEvent::Behaviour(PrivateBehaviourEvent::Bulk(event)) => match event {
+                BulkEvent::Inbound(stream) if *stream.protocol() == blocks_protocol() => {
+                    self.objects.serve(stream, None);
+                }
+                event => self.forwarder.on_bulk_event(event, |_| None),
+            },
             SwarmEvent::OutgoingConnectionError {
                 peer_id: Some(peer_id),
                 error,

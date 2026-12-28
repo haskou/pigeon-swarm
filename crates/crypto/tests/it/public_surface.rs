@@ -1650,8 +1650,6 @@ fn the_node_charter_is_named_only_by_the_first_argument_of_the_node_functions() 
 fn the_object_block_functions_have_the_documented_signatures() {
     let _: fn(&ObjectRoot, &[u8]) -> Result<VerifiedManifest, ManifestError> =
         VerifiedManifest::open;
-    let _: fn(&ObjectRoot, u64, &[u8]) -> Result<VerifiedManifest, ManifestError> =
-        VerifiedManifest::open_described;
     let _: fn(&VerifiedManifest) -> &ObjectRoot = VerifiedManifest::object_root;
     let _: fn(&VerifiedManifest) -> &ObjectManifest = VerifiedManifest::manifest;
     let _: fn(&VerifiedManifest, u64, u64) -> Result<RangeVerifier, RangeError> =

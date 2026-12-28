@@ -12,6 +12,8 @@
 //!
 //! [`port_registry`] keeps the listeners of one process on distinct ports.
 //! [`private_network`] decides which connections a private network accepts.
+//! [`objects`] keeps the large objects that the owner stores.
+//! [`forwarding`] decides about the paths that members carry for each other.
 //!
 //! [`logging`] holds the node's log filter, with the audited dependency caps that
 //! `RUST_LOG` cannot raise. `pigeon-node health` is [`status`], [`status_file`] and
@@ -24,8 +26,10 @@ pub mod bootstrap;
 pub mod challenge;
 pub mod config;
 pub mod connection_gate;
+mod daily_bytes;
 pub mod directory;
 mod flag_range;
+pub mod forwarding;
 pub mod health;
 pub mod identity;
 pub mod intro;
@@ -43,6 +47,8 @@ pub mod node;
 pub mod node_proof;
 pub mod nonce_source;
 pub mod notify;
+pub mod object_cli;
+pub mod objects;
 pub mod peer_cache;
 pub mod port_registry;
 pub mod private_network;

@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The dials to a `--peer` that stands behind a relay (networks design section 4.3.5). A
+//! connection through a relay lasts seconds and only helps two nodes to agree on a direct
+//! one, so such a peer is not dialed again at every tick like the others: one circuit, and
+//! then none for ten minutes.
+//!
+//! A circuit takes a bulk place on the connection to its relay before its stream opens. The
+//! relay library opens a circuit only over a connection that is there already, so this node
+//! dials the relay first and the circuit later.
+
+use std::time::{Duration, Instant};
+
+use libp2p::{Multiaddr, PeerId, multiaddr::Protocol, swarm::ConnectionId};
+
+use crate::{bootstrap::Dial, connection_gate::relay_of};
+
+/// The bulk places of the connection to the relay that a circuit holds.
+pub const PLACES_OF_A_CIRCUIT: usize = 1;
+
+/// For how long a peer is not dialed through its relay after a circuit to it ended.
+pub const PAUSE_AFTER_A_CIRCUIT: Duration = Duration::from_mins(10);
+
+/// For how long the place of a circuit whose dial failed stays taken. The dial gives up first:
+/// the relay library waits this long for the answer of the relay, on a stream that is open.
+pub const WAIT_FOR_AN_ANSWER: Duration = Duration::from_mins(1);
+
+/// What the node has towards a relay when a circuit through it is due.
+pub enum Way<P> {
+    /// No direct connection.
+    NotConnected,
+    /// A connection that takes no circuit now: it has no free bulk place, or the relay has
+    /// not proved itself there yet.
+    NoPlace,
+    /// A connection, and the place that the circuit holds from now on.
+    Place(P),
+}
+
+/// A dial to start now.
+pub enum CircuitDial {
+    /// The relay itself, at the address that the operator gave.
+    Relay(Multiaddr),
+    /// The peer through its relay. The place on the connection to the relay is taken.
+    Circuit(Dial),
+}
+
+/// The way to one peer through one relay, and the circuit that runs there.
+struct Route<P> {
+    peer: PeerId,
+    relay: PeerId,
+    relay_address: Multiaddr,
+    address: Multiaddr,
+    /// The connection of the circuit and its bulk place, from before the dial to its end.
+    circuit: Option<(ConnectionId, P)>,
+    /// The place of a circuit whose dial failed, and until when its stream may be open.
+    unanswered: Option<(Instant, P)>,
+    /// No circuit before this time.
+    quiet_until: Option<Instant>,
+}
+
+impl<P> Route<P> {
+    /// The route of `address`, which names a relay, a circuit part and a peer behind it, in
+    /// this order at its end, and no second circuit part.
+    fn new(address: &Multiaddr) -> Option<Self> {
+        let relay = relay_of(address)?;
+        let mut relay_address = address.clone();
+        let Some(Protocol::P2p(peer)) = relay_address.pop() else {
+            return None;
+        };
+        if relay_address.pop() != Some(Protocol::P2pCircuit) {
+            return None;
+        }
+        Some(Self {
+            peer,
+            relay,
+            relay_address,
+            address: address.clone(),
+            circuit: None,
+            unanswered: None,
+            quiet_until: None,
+        })
+    }
+
+    /// The pause is for a circuit that led to nothing.
+    fn pause(&mut self, direct: bool, now: Instant) {
+        self.quiet_until = (!direct).then(|| now + PAUSE_AFTER_A_CIRCUIT);
+    }
+}
+
+/// The peers of the operator that stand behind a relay. `P` holds one bulk place.
+pub struct CircuitDials<P> {
+    routes: Vec<Route<P>>,
+}
+
+impl<P> CircuitDials<P> {
+    /// The peers among `addresses` that stand behind a relay; the others are ignored.
+    #[must_use]
+    pub fn new<'a>(addresses: impl IntoIterator<Item = &'a Multiaddr>) -> Self {
+        Self {
+            routes: addresses.into_iter().filter_map(Route::new).collect(),
+        }
+    }
+
+    /// How many addresses name a peer behind a relay.
+    #[must_use]
+    pub const fn count(&self) -> usize {
+        self.routes.len()
+    }
+
+    /// The dials that are due at `now`. `connected` says whether there is a direct
+    /// connection to a peer, and `way` takes a place on the one to a relay. A peer that is
+    /// named behind several relays has one circuit at a time, and a route none while the
+    /// stream of a failed one may be open.
+    pub fn due(
+        &mut self,
+        now: Instant,
+        connected: impl Fn(PeerId) -> bool,
+        mut way: impl FnMut(PeerId) -> Way<P>,
+    ) -> Vec<CircuitDial> {
+        let mut due = Vec::new();
+        for at in 0..self.routes.len() {
+            let peer = self.routes[at].peer;
+            let has_circuit = self
+                .routes
+                .iter()
+                .any(|other| other.peer == peer && other.circuit.is_some());
+            let route = &mut self.routes[at];
+            route.unanswered.take_if(|(until, _)| *until <= now);
+            let is_quiet = route.quiet_until.is_some_and(|until| now < until);
+            if has_circuit || route.unanswered.is_some() || is_quiet || connected(peer) {
+                continue;
+            }
+            match way(route.relay) {
+                Way::NotConnected => due.push(CircuitDial::Relay(route.relay_address.clone())),
+                Way::NoPlace => {}
+                Way::Place(place) => {
+                    let dial = Dial::new(peer, vec![route.address.clone()]);
+                    route.circuit = Some((dial.connection(), place));
+                    due.push(CircuitDial::Circuit(dial));
+                }
+            }
+        }
+        due
+    }
+
+    /// The swarm did not start the dial of `connection`: nobody was asked, so no pause.
+    pub fn not_started(&mut self, connection: ConnectionId) {
+        if let Some(route) = self.route_of(connection) {
+            route.circuit = None;
+        }
+    }
+
+    /// The dial of `connection` failed at `now`. Like [`CircuitDials::ended`], and its place
+    /// stays taken for [`WAIT_FOR_AN_ANSWER`].
+    pub fn failed(&mut self, connection: ConnectionId, direct: bool, now: Instant) {
+        if let Some(route) = self.route_of(connection) {
+            let place = route.circuit.take().map(|(_, place)| place);
+            route.unanswered = place.map(|place| (now + WAIT_FOR_AN_ANSWER, place));
+            route.pause(direct, now);
+        }
+    }
+
+    /// The circuit of `connection` ended at `now`. `direct` says whether there is a direct
+    /// connection to its peer. Other connections are ignored.
+    pub fn ended(&mut self, connection: ConnectionId, direct: bool, now: Instant) {
+        if let Some(route) = self.route_of(connection) {
+            route.circuit = None;
+            route.pause(direct, now);
+        }
+    }
+
+    fn route_of(&mut self, connection: ConnectionId) -> Option<&mut Route<P>> {
+        self.routes.iter_mut().find(|route| {
+            route
+                .circuit
+                .as_ref()
+                .is_some_and(|(open, _)| *open == connection)
+        })
+    }
+}
+
+#[cfg(test)]
+mod route_tests;
+#[cfg(test)]
+mod tests;

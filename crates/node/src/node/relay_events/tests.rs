@@ -14,6 +14,8 @@ use crate::{
     port_registry::PortRegistry,
 };
 
+mod relayed;
+
 const LOOPBACK: &str = "/ip4/127.0.0.1/tcp/4001";
 const PUBLIC: &str = "/ip4/203.0.114.7/tcp/4001";
 
@@ -94,9 +96,10 @@ async fn a_relay_answers_at_its_public_address_for_as_long_as_it_listens_there()
 
 #[tokio::test]
 async fn the_relay_of_a_node_adds_to_the_counter_that_the_status_reads() {
-    // The node and the count here hold it; the third holder is the relay in the swarm.
-    assert_eq!(Arc::strong_count(&node(true).relayed_bytes()), 3);
-    assert_eq!(Arc::strong_count(&node(false).relayed_bytes()), 2);
+    // The node and the count here hold it, and the swarm for the connections of this node
+    // through relays; the fourth holder is the relay in the swarm.
+    assert_eq!(Arc::strong_count(&node(true).relayed_bytes()), 4);
+    assert_eq!(Arc::strong_count(&node(false).relayed_bytes()), 3);
     let node = node(true);
     assert!(Arc::ptr_eq(&node.relayed_bytes(), &node.relayed_bytes()));
 }

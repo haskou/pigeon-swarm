@@ -46,6 +46,7 @@ impl Node {
             GateEvent::Inner(BehaviourEvent::MailboxV1(event)) => self.on_mailbox_v1_event(event),
             GateEvent::Inner(BehaviourEvent::Directory(event)) => self.on_directory_event(event),
             GateEvent::Inner(BehaviourEvent::Notify(event)) => self.on_notify_event(event),
+            GateEvent::Inner(BehaviourEvent::Bulk(event)) => self.on_bulk_event(event),
             GateEvent::Inner(BehaviourEvent::Identify(identify::Event::Received {
                 connection_id,
                 peer_id,
@@ -54,9 +55,13 @@ impl Node {
                 tracing::debug!(%peer_id, agent = ?info.agent_version, "identified");
                 let changed = self.bootstrap.identified(connection_id, peer_id, &info);
                 Self::report_authenticated(changed, events);
+                self.peer_speaks(connection_id, &info.protocols);
             }
             GateEvent::Inner(
-                BehaviourEvent::Identify(_) | BehaviourEvent::Gate(_) | BehaviourEvent::Relay(_),
+                BehaviourEvent::Identify(_)
+                | BehaviourEvent::Gate(_)
+                | BehaviourEvent::Relay(_)
+                | BehaviourEvent::RelayClient(_),
             ) => {}
         }
     }

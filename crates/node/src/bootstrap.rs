@@ -19,7 +19,7 @@ mod connections;
 mod record;
 mod round;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
@@ -68,7 +68,7 @@ impl Dial {
     /// A dial to `peer` through `addresses`, which fails when another peer
     /// answers, and only through these addresses. It is not started while
     /// `peer` is connected or dialled already.
-    fn new(peer: PeerId, addresses: Vec<Multiaddr>) -> Self {
+    pub(crate) fn new(peer: PeerId, addresses: Vec<Multiaddr>) -> Self {
         Self::with_condition(peer, addresses, PeerCondition::DisconnectedAndNotDialing)
     }
 

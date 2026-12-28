@@ -23,6 +23,7 @@ use libp2p::{
     Multiaddr, PeerId, Swarm, SwarmBuilder,
     core::{Endpoint, transport::PortUse},
     futures::StreamExt as _,
+    identify,
     identity::Keypair,
     swarm::{
         ConnectionDenied, ConnectionId, FromSwarm, ListenError, NetworkBehaviour, SwarmEvent,
@@ -32,9 +33,13 @@ use libp2p::{
     },
     tcp, tls, yamux,
 };
-use pigeon_node::connection_gate::{ConnectionGate, GateConfig, GateLimits};
+use pigeon_node::{
+    connection_gate::{ConnectionGate, GateConfig, GateLimits},
+    node::{BehaviourEvent, NodeSwarm},
+    node_proof::GateEvent,
+};
 
-use crate::common::small_gate;
+use crate::common::{client_swarm::node_swarm, fixture::node_identity, small_gate};
 
 const WAIT: Duration = Duration::from_secs(20);
 
@@ -506,4 +511,72 @@ async fn a_dial_refused_by_a_later_behaviour_is_released_by_the_gate() {
         dialer.behaviour().gate.ledger().is_empty(),
         "a vetoed dial stayed in the ledger"
     );
+}
+
+/// The swarm of a node, with a valid proof of work: `identify` runs between two of them.
+fn public_node(index: usize) -> NodeSwarm {
+    node_swarm(&node_identity(index), WAIT, WAIT, small_gate(), 8)
+}
+
+/// The relay client dials a relay with every address that a behaviour adds, and the gate
+/// sees only the addresses that the dial names. The connection is closed first: while one is
+/// open, the request behaviours add the address at which this node dialed it.
+#[tokio::test]
+async fn the_public_behaviour_adds_no_address_that_a_peer_announced() {
+    let mut server = public_node(0);
+    server
+        .listen_on("/ip4/127.0.0.1/tcp/0".parse().unwrap())
+        .unwrap();
+    let address = loop {
+        if let SwarmEvent::NewListenAddr { address, .. } = server.select_next_some().await {
+            break address;
+        }
+    };
+    let peer = *server.local_peer_id();
+    let mut dialer = public_node(1);
+    dialer
+        .dial(
+            DialOpts::peer_id(peer)
+                .addresses(vec![address.clone()])
+                .build(),
+        )
+        .unwrap();
+    let announced = tokio::time::timeout(WAIT, async {
+        loop {
+            tokio::select! {
+                _ = server.select_next_some() => {}
+                event = dialer.select_next_some() => {
+                    if let SwarmEvent::Behaviour(GateEvent::Inner(BehaviourEvent::Identify(
+                        identify::Event::Received { info, .. },
+                    ))) = event
+                    {
+                        return info.listen_addrs;
+                    }
+                }
+            }
+        }
+    })
+    .await
+    .expect("the peer announced itself in time");
+    assert!(announced.contains(&address), "{announced:?}");
+    dialer.disconnect_peer_id(peer).unwrap();
+    tokio::time::timeout(WAIT, async {
+        while !matches!(
+            dialer.select_next_some().await,
+            SwarmEvent::ConnectionClosed { .. }
+        ) {}
+    })
+    .await
+    .expect("the connection closed in time");
+
+    let added = dialer
+        .behaviour_mut()
+        .handle_pending_outbound_connection(
+            ConnectionId::new_unchecked(usize::MAX),
+            Some(peer),
+            &[address],
+            Endpoint::Dialer,
+        )
+        .unwrap();
+    assert_eq!(added, Vec::<Multiaddr>::new());
 }

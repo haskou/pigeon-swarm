@@ -9,6 +9,7 @@ Commands:
   health           Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
   admission-token  Issue, list and revoke the single-use admission tokens of a node that runs with `--mailbox-admission token`, or of one of its private networks. `issue` takes the lock of `--data-dir`, so the node must be stopped; `list` and `revoke` run beside a serving node; none creates the registry
   network-member   Add, remove and list the accounts of a private network of the node on `--data-dir`. Each command runs beside a serving node, which takes the change within two seconds. The node must have started once with the network
+  object           Store, list and remove the objects of the node on `--data-dir`. Each command runs beside a serving node or without one
   invitation       Make a public invitation for a node that has no address yet
   operator-key     Commands on the operator key file (`--operator-key-file`)
   help             Print this message or the help of the given subcommand(s)
@@ -43,7 +44,7 @@ Options:
       --max-incoming-connections <MAX_INCOMING_CONNECTIONS>
           Most established incoming connections over all sources (default 118, ADR 0021 section 2.0). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 118]
       --max-parked-request-buckets <MAX_PARKED_REQUEST_BUCKETS>
-          Most request buckets of closed connections kept over all source prefixes (ADR 0021 section 2.0). At least `--max-incoming-connections`, at most 262144: raise this flag when you raise that one past 65536. When the store is full a source prefix with no kept bucket starts empty and earns requests at the request rate [env: PIGEON_MAX_PARKED_REQUEST_BUCKETS=] [default: 65536]
+          Most request buckets of closed connections kept over all source prefixes (ADR 0021 section 2.0). At least `--max-incoming-connections`, at most 262144. When the store is full a source prefix with no kept bucket starts empty and earns requests at the request rate [env: PIGEON_MAX_PARKED_REQUEST_BUCKETS=] [default: 65536]
       --max-pending-incoming <MAX_PENDING_INCOMING>
           Most incoming TCP connections still in their handshake over all sources (ADR 0021 section 2.0) [env: PIGEON_MAX_PENDING_INCOMING=] [default: 128]
       --max-connections-per-peer <MAX_CONNECTIONS_PER_PEER>
@@ -190,6 +191,22 @@ Options:
           Nodes that hold a place at this relay at once, over all sources. Each one holds one incoming connection for as long as it stays. 1 to 64, and at most half of the incoming connections of the public network [env: PIGEON_MAX_RELAY_RESERVATIONS=] [default: 32]
       --max-relay-circuits <MAX_RELAY_CIRCUITS>
           Circuits that this relay carries at once, over all sources. A circuit ends after 30 seconds or 64 KiB. 1 to 64 [env: PIGEON_MAX_RELAY_CIRCUITS=] [default: 16]
+      --public-address <ADDRESS>
+          An address at which others reach this node, for example the outer address of a router that forwards a port to it (repeatable, or comma-separated). Up to 8. A node with one asks no relay [env: PIGEON_PUBLIC_ADDRESS=]
+      --relays <RELAYS>
+          Relays to ask for a place when others cannot reach this node, among the nodes that it dialed. 0 to 8, 0 asks none [env: PIGEON_RELAYS=] [default: 3]
+      --data-plane-store-cap <BYTES>
+          The most bytes that the objects of all networks take on the disk, with the proofs of their blocks. No default: without it the node stores no objects. 1048576 (1 MiB) to 1152921504606846976 (2^60) [env: PIGEON_DATA_PLANE_STORE_CAP=]
+      --data-plane-block-kib <KIB>
+          The size of the blocks of an object that this node makes, in KiB: 64, 128, 256, 512 or 1024 [env: PIGEON_DATA_PLANE_BLOCK_KIB=] [default: 256]
+      --data-plane-serve-gib-per-day <GIB>
+          The most GiB of blocks that each network of this node serves to other nodes in 24 hours, 1 to 131072. One node, one source prefix and all forwarded paths together get an eighth of it each, and an eighth is kept for the nodes of --peer or --private-peer [env: PIGEON_DATA_PLANE_SERVE_GIB_PER_DAY=] [default: 64]
+      --member-forwarding <BOOL>
+          Pass encrypted data on between two nodes of one network that cannot reach each other. Off by default. On the public network it also needs `--relay-server true` [env: PIGEON_MEMBER_FORWARDING=] [default: false] [possible values: true, false]
+      --max-forwarded-paths <MAX_FORWARDED_PATHS>
+          Paths that this node carries at once on the public network, over all sources. A private network has 4 of its own, or this number when it is lower. 1 to 128 [env: PIGEON_MAX_FORWARDED_PATHS=] [default: 16]
+      --forwarded-gib-per-day <FORWARDED_GIB_PER_DAY>
+          GiB that this node passes on in 24 hours, for each of its networks; one source has at most an eighth of them. 1 to 1024 [env: PIGEON_FORWARDED_GIB_PER_DAY=] [default: 10]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -215,6 +232,7 @@ Commands:
   health           Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
   admission-token  Issue, list and revoke the single-use admission tokens of a node that runs with `--mailbox-admission token`, or of one of its private networks. `issue` takes the lock of `--data-dir`, so the node must be stopped; `list` and `revoke` run beside a serving node; none creates the registry
   network-member   Add, remove and list the accounts of a private network of the node on `--data-dir`. Each command runs beside a serving node, which takes the change within two seconds. The node must have started once with the network
+  object           Store, list and remove the objects of the node on `--data-dir`. Each command runs beside a serving node or without one
   invitation       Make a public invitation for a node that has no address yet
   operator-key     Commands on the operator key file (`--operator-key-file`)
   help             Print this message or the help of the given subcommand(s)
@@ -249,7 +267,7 @@ Options:
       --max-incoming-connections <MAX_INCOMING_CONNECTIONS>
           Most established incoming connections over all sources (default 118, ADR 0021 section 2.0). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 118]
       --max-parked-request-buckets <MAX_PARKED_REQUEST_BUCKETS>
-          Most request buckets of closed connections kept over all source prefixes (ADR 0021 section 2.0). At least `--max-incoming-connections`, at most 262144: raise this flag when you raise that one past 65536. When the store is full a source prefix with no kept bucket starts empty and earns requests at the request rate [env: PIGEON_MAX_PARKED_REQUEST_BUCKETS=] [default: 65536]
+          Most request buckets of closed connections kept over all source prefixes (ADR 0021 section 2.0). At least `--max-incoming-connections`, at most 262144. When the store is full a source prefix with no kept bucket starts empty and earns requests at the request rate [env: PIGEON_MAX_PARKED_REQUEST_BUCKETS=] [default: 65536]
       --max-pending-incoming <MAX_PENDING_INCOMING>
           Most incoming TCP connections still in their handshake over all sources (ADR 0021 section 2.0) [env: PIGEON_MAX_PENDING_INCOMING=] [default: 128]
       --max-connections-per-peer <MAX_CONNECTIONS_PER_PEER>
@@ -396,6 +414,22 @@ Options:
           Nodes that hold a place at this relay at once, over all sources. Each one holds one incoming connection for as long as it stays. 1 to 64, and at most half of the incoming connections of the public network [env: PIGEON_MAX_RELAY_RESERVATIONS=] [default: 32]
       --max-relay-circuits <MAX_RELAY_CIRCUITS>
           Circuits that this relay carries at once, over all sources. A circuit ends after 30 seconds or 64 KiB. 1 to 64 [env: PIGEON_MAX_RELAY_CIRCUITS=] [default: 16]
+      --public-address <ADDRESS>
+          An address at which others reach this node, for example the outer address of a router that forwards a port to it (repeatable, or comma-separated). Up to 8. A node with one asks no relay [env: PIGEON_PUBLIC_ADDRESS=]
+      --relays <RELAYS>
+          Relays to ask for a place when others cannot reach this node, among the nodes that it dialed. 0 to 8, 0 asks none [env: PIGEON_RELAYS=] [default: 3]
+      --data-plane-store-cap <BYTES>
+          The most bytes that the objects of all networks take on the disk, with the proofs of their blocks. No default: without it the node stores no objects. 1048576 (1 MiB) to 1152921504606846976 (2^60) [env: PIGEON_DATA_PLANE_STORE_CAP=]
+      --data-plane-block-kib <KIB>
+          The size of the blocks of an object that this node makes, in KiB: 64, 128, 256, 512 or 1024 [env: PIGEON_DATA_PLANE_BLOCK_KIB=] [default: 256]
+      --data-plane-serve-gib-per-day <GIB>
+          The most GiB of blocks that each network of this node serves to other nodes in 24 hours, 1 to 131072. One node, one source prefix and all forwarded paths together get an eighth of it each, and an eighth is kept for the nodes of --peer or --private-peer [env: PIGEON_DATA_PLANE_SERVE_GIB_PER_DAY=] [default: 64]
+      --member-forwarding <BOOL>
+          Pass encrypted data on between two nodes of one network that cannot reach each other. Off by default. On the public network it also needs `--relay-server true` [env: PIGEON_MEMBER_FORWARDING=] [default: false] [possible values: true, false]
+      --max-forwarded-paths <MAX_FORWARDED_PATHS>
+          Paths that this node carries at once on the public network, over all sources. A private network has 4 of its own, or this number when it is lower. 1 to 128 [env: PIGEON_MAX_FORWARDED_PATHS=] [default: 16]
+      --forwarded-gib-per-day <FORWARDED_GIB_PER_DAY>
+          GiB that this node passes on in 24 hours, for each of its networks; one source has at most an eighth of them. 1 to 1024 [env: PIGEON_FORWARDED_GIB_PER_DAY=] [default: 10]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -437,6 +471,7 @@ Commands:
   health           Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
   admission-token  Issue, list and revoke the single-use admission tokens of a node that runs with `--mailbox-admission token`, or of one of its private networks. `issue` takes the lock of `--data-dir`, so the node must be stopped; `list` and `revoke` run beside a serving node; none creates the registry
   network-member   Add, remove and list the accounts of a private network of the node on `--data-dir`. Each command runs beside a serving node, which takes the change within two seconds. The node must have started once with the network
+  object           Store, list and remove the objects of the node on `--data-dir`. Each command runs beside a serving node or without one
   invitation       Make a public invitation for a node that has no address yet
   operator-key     Commands on the operator key file (`--operator-key-file`)
   help             Print this message or the help of the given subcommand(s)
@@ -471,7 +506,7 @@ Options:
       --max-incoming-connections <MAX_INCOMING_CONNECTIONS>
           Most established incoming connections over all sources (default 118, ADR 0021 section 2.0). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 118]
       --max-parked-request-buckets <MAX_PARKED_REQUEST_BUCKETS>
-          Most request buckets of closed connections kept over all source prefixes (ADR 0021 section 2.0). At least `--max-incoming-connections`, at most 262144: raise this flag when you raise that one past 65536. When the store is full a source prefix with no kept bucket starts empty and earns requests at the request rate [env: PIGEON_MAX_PARKED_REQUEST_BUCKETS=] [default: 65536]
+          Most request buckets of closed connections kept over all source prefixes (ADR 0021 section 2.0). At least `--max-incoming-connections`, at most 262144. When the store is full a source prefix with no kept bucket starts empty and earns requests at the request rate [env: PIGEON_MAX_PARKED_REQUEST_BUCKETS=] [default: 65536]
       --max-pending-incoming <MAX_PENDING_INCOMING>
           Most incoming TCP connections still in their handshake over all sources (ADR 0021 section 2.0) [env: PIGEON_MAX_PENDING_INCOMING=] [default: 128]
       --max-connections-per-peer <MAX_CONNECTIONS_PER_PEER>
@@ -618,6 +653,22 @@ Options:
           Nodes that hold a place at this relay at once, over all sources. Each one holds one incoming connection for as long as it stays. 1 to 64, and at most half of the incoming connections of the public network [env: PIGEON_MAX_RELAY_RESERVATIONS=] [default: 32]
       --max-relay-circuits <MAX_RELAY_CIRCUITS>
           Circuits that this relay carries at once, over all sources. A circuit ends after 30 seconds or 64 KiB. 1 to 64 [env: PIGEON_MAX_RELAY_CIRCUITS=] [default: 16]
+      --public-address <ADDRESS>
+          An address at which others reach this node, for example the outer address of a router that forwards a port to it (repeatable, or comma-separated). Up to 8. A node with one asks no relay [env: PIGEON_PUBLIC_ADDRESS=]
+      --relays <RELAYS>
+          Relays to ask for a place when others cannot reach this node, among the nodes that it dialed. 0 to 8, 0 asks none [env: PIGEON_RELAYS=] [default: 3]
+      --data-plane-store-cap <BYTES>
+          The most bytes that the objects of all networks take on the disk, with the proofs of their blocks. No default: without it the node stores no objects. 1048576 (1 MiB) to 1152921504606846976 (2^60) [env: PIGEON_DATA_PLANE_STORE_CAP=]
+      --data-plane-block-kib <KIB>
+          The size of the blocks of an object that this node makes, in KiB: 64, 128, 256, 512 or 1024 [env: PIGEON_DATA_PLANE_BLOCK_KIB=] [default: 256]
+      --data-plane-serve-gib-per-day <GIB>
+          The most GiB of blocks that each network of this node serves to other nodes in 24 hours, 1 to 131072. One node, one source prefix and all forwarded paths together get an eighth of it each, and an eighth is kept for the nodes of --peer or --private-peer [env: PIGEON_DATA_PLANE_SERVE_GIB_PER_DAY=] [default: 64]
+      --member-forwarding <BOOL>
+          Pass encrypted data on between two nodes of one network that cannot reach each other. Off by default. On the public network it also needs `--relay-server true` [env: PIGEON_MEMBER_FORWARDING=] [default: false] [possible values: true, false]
+      --max-forwarded-paths <MAX_FORWARDED_PATHS>
+          Paths that this node carries at once on the public network, over all sources. A private network has 4 of its own, or this number when it is lower. 1 to 128 [env: PIGEON_MAX_FORWARDED_PATHS=] [default: 16]
+      --forwarded-gib-per-day <FORWARDED_GIB_PER_DAY>
+          GiB that this node passes on in 24 hours, for each of its networks; one source has at most an eighth of them. 1 to 1024 [env: PIGEON_FORWARDED_GIB_PER_DAY=] [default: 10]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -2050,6 +2101,73 @@ exit: 1
 
 --- stderr ---
 pigeon-node health: --max-relay-circuits must be 1 to 64
+
+--- end ---
+=== PIGEON_PUBLIC_ADDRESS=/ip4/10.0.0.7/tcp/4001 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --public-address /ip4/10.0.0.7/tcp/4001 must be a public address like /ip4/<ip>/tcp/<port> or /ip4/<ip>/udp/<port>/quic-v1, with nothing behind it
+
+--- end ---
+=== PIGEON_RELAYS=9 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --relays must be 0 to 8
+
+--- end ---
+=== PIGEON_DATA_PLANE_STORE_CAP=1048575 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --data-plane-store-cap must be 1048576 to 1152921504606846976 bytes
+
+--- end ---
+=== PIGEON_DATA_PLANE_BLOCK_KIB=65 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --data-plane-block-kib must be 64, 128, 256, 512 or 1024
+
+--- end ---
+=== PIGEON_MEMBER_FORWARDING=maybe pigeon-node health
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'maybe' for '--member-forwarding <BOOL>'
+  [possible values: true, false]
+
+For more information, try '--help'.
+
+--- end ---
+=== PIGEON_MAX_FORWARDED_PATHS=129 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-forwarded-paths must be 1 to 128
+
+--- end ---
+=== PIGEON_FORWARDED_GIB_PER_DAY=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --forwarded-gib-per-day must be 1 to 1024
+
+--- end ---
+=== PIGEON_DATA_PLANE_SERVE_GIB_PER_DAY=131073 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --data-plane-serve-gib-per-day must be 1 to 131072
 
 --- end ---
 === PIGEON_STATUS_INTERVAL_SECS=0 pigeon-node health

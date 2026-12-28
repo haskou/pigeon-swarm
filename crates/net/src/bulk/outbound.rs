@@ -18,7 +18,10 @@ use tokio::{
     time::Instant,
 };
 
-use super::inbound::{Half, Waiters};
+use super::{
+    inbound::{Half, Waiters},
+    relay_places::RelayPlaces,
+};
 
 /// The tasks that wait for one outbound stream; `None` after the end of its
 /// connection.
@@ -60,8 +63,9 @@ impl OutboundPlaces {
     }
 
     /// The connection is gone: every task that waits for a stream of it wakes and
-    /// finds the end.
+    /// finds the end, and nobody gets a place any more.
     pub(super) fn end_with_connection(&self) {
+        self.free.close();
         let links = mem::take(&mut *self.links());
         for link in links.iter().filter_map(Weak::upgrade) {
             // Dropping the tasks wakes them: not under the lock.
@@ -70,12 +74,24 @@ impl OutboundPlaces {
         }
     }
 
-    /// A place, unless all are taken. Nobody waits for one, so the places that
-    /// are due come back here and need no timer.
-    pub(super) fn try_take(self: &Arc<Self>) -> Option<OutboundPlace> {
+    /// The free places. Nobody waits for one, so the places that are due come
+    /// back here and need no timer.
+    fn free_now(&self) -> Arc<Semaphore> {
         let now = Instant::now();
         self.kept().retain(|(free_at, _)| *free_at > now);
-        let permit = Arc::clone(&self.free).try_acquire_owned().ok()?;
+        Arc::clone(&self.free)
+    }
+
+    /// `count` places for the streams of a relay, all of them or none.
+    pub(super) fn try_take_for_relay(&self, count: usize) -> Option<RelayPlaces> {
+        let count = u32::try_from(count).ok()?;
+        let held = self.free_now().try_acquire_many_owned(count).ok()?;
+        Some(RelayPlaces::new(held))
+    }
+
+    /// A place, unless all are taken.
+    pub(super) fn try_take(self: &Arc<Self>) -> Option<OutboundPlace> {
+        let permit = self.free_now().try_acquire_owned().ok()?;
         let link = Arc::new(Link(Mutex::new(Some(Waiters::default()))));
         let mut links = self.links();
         links.retain(|link| link.strong_count() > 0);

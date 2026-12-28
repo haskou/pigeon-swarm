@@ -15,7 +15,10 @@
 //! stream would be held open for the whole connection by a peer that withholds
 //! window), and QUIC gets the same windows.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, atomic::AtomicU64},
+    time::Duration,
+};
 
 use libp2p::{
     Multiaddr, Swarm, SwarmBuilder, identify, relay as circuit_relay,
@@ -26,9 +29,12 @@ use libp2p::{
 use pigeon_crypto::node_pow::NodeProof;
 use pigeon_net::{
     budget::ByteBudget,
+    bulk::{BulkBehaviour, BulkLimits},
     directory::codec::{DirectoryCodec, protocol as directory_protocol},
+    forwarding::protocol as forwarding_protocol,
     mailbox_v1::{MailboxV1Codec, protocol as mailbox_v1_protocol},
     notify::{NotifyBehaviour, NotifyRole},
+    relayed::{CircuitLimits, CircuitUpgrade, circuit_yamux},
     transport::{TransportWindows, transport_stream_limit},
 };
 
@@ -109,8 +115,8 @@ mod behaviour {
     #![allow(missing_docs)]
 
     use super::{
-        ConnectionGate, DirectoryCodec, MailboxV1Codec, NotifyBehaviour, Toggle, identify,
-        request_response,
+        BulkBehaviour, ConnectionGate, DirectoryCodec, MailboxV1Codec, NotifyBehaviour, Toggle,
+        identify, request_response,
     };
     use libp2p::{relay, swarm::NetworkBehaviour};
 
@@ -128,6 +134,11 @@ mod behaviour {
         /// It counts a connection's notify streams before a byte is read; the
         /// node serves them (`crate::notify`).
         pub notify: NotifyBehaviour,
+        /// The bulk streams: the forwarding between nodes (ADR 0040) and the blocks of
+        /// objects (ADR 0009 section 2.8). The gate offers them on a connection of the
+        /// node class only. The streams that a relay needs are paid from the bulk places
+        /// of their connection too.
+        pub bulk: BulkBehaviour,
         /// Address and protocol exchange. There is no `ping`: nothing consumes
         /// its events, and its inbound stream lives as long as the connection
         /// and holds a full window of a peer that withholds its own (ADR 0021 section
@@ -135,6 +146,8 @@ mod behaviour {
         pub identify: identify::Behaviour,
         /// The circuit relay, on a node that runs one (networks design section 4.3.5).
         pub relay: Toggle<relay::Behaviour>,
+        /// The other side of it: this node asks relays and is reached through them.
+        pub relay_client: relay::client::Behaviour,
     }
 }
 
@@ -173,6 +186,18 @@ pub struct SwarmTimeouts {
     pub idle_connection: Duration,
 }
 
+/// The two sides of the circuit relay in one swarm.
+#[derive(Clone, Debug, Default)]
+pub struct SwarmRelay {
+    /// The relay that this node runs for others, if any. It offers its protocol once the
+    /// swarm has an external address.
+    pub server: Option<RelayServer>,
+    /// What one connection of this node through a relay may cost.
+    pub circuits: CircuitLimits,
+    /// Grows by every byte of the connections of this node through relays.
+    pub relayed_bytes: Arc<AtomicU64>,
+}
+
 /// Builds a swarm with the key of `identity`, the one copy that
 /// `NodeKeypair::for_swarm` hands out (ADR 0031 section 5.5 requirement 3). The
 /// builder drops its own copy when it returns, and the swarm keeps the `PeerId`.
@@ -190,13 +215,14 @@ pub struct SwarmTimeouts {
 /// sets the transport stream limit (`pigeon_net::transport::transport_stream_limit`).
 /// `proof` is what the gate around the behaviours needs: no stream of a node
 /// protocol opens on a connection before a proof verified on it (ADR 0034
-/// section 2.4). `relay` is the circuit relay of a node that runs one: it offers its
-/// protocol once the swarm has an external address.
+/// section 2.4). `relay` is what the swarm needs as a circuit relay and as a node that is
+/// reached through one: such a connection has a security handshake and limits of its own.
 ///
 /// # Errors
 /// [`NodeError::StreamCap`] when `max_streams_per_connection` is not in 1 to
 /// [`MAX_STREAMS_PER_CONNECTION`]; [`NodeError::Build`] when a transport cannot
-/// be initialized or the relay library refuses a limit.
+/// be initialized, the relay library refuses a limit or so many connections need more
+/// bulk streams than a node holds.
 pub fn build_swarm_with_identity(
     identity: &NodeKeypair,
     timeouts: SwarmTimeouts,
@@ -204,7 +230,7 @@ pub fn build_swarm_with_identity(
     max_streams_per_connection: usize,
     budgets: ReadBudgets,
     proof: SwarmProof,
-    relay: Option<RelayServer>,
+    relay: SwarmRelay,
 ) -> Result<NodeSwarm, NodeError> {
     // `Config::validate` refuses the same values at start; a caller of this
     // function that did not come through `Config` is refused here, so no code
@@ -216,13 +242,20 @@ pub fn build_swarm_with_identity(
             cap: max_streams_per_connection,
         });
     }
-    let relay = relay
+    let relay_server = relay
+        .server
         .map(RelayServer::into_config)
         .transpose()
         .map_err(NodeError::build)?;
+    let (circuits, relayed_bytes) = (relay.circuits, relay.relayed_bytes);
+    let bulk_limits = BulkLimits::for_node(
+        usize::try_from(gate.limits.max_established_incoming).unwrap_or(usize::MAX),
+        max_streams_per_connection,
+    )
+    .map_err(NodeError::build)?;
     // One value for each behaviour: the library counts the streams of a
     // behaviour on its own, and a cap summed over both would need a handler of
-    // our own. The node opens no stream, so the count is inbound streams.
+    // our own. The node opens no request stream, so the count is inbound streams.
     let protocol_config = || {
         request_response::Config::default()
             .with_request_timeout(timeouts.request)
@@ -249,7 +282,14 @@ pub fn build_swarm_with_identity(
             config.retry_unvalidated_sources = true;
             config
         })
-        .with_behaviour(|key| {
+        .with_relay_client(
+            move |key: &libp2p::identity::Keypair| {
+                CircuitUpgrade::new(key, circuits, relayed_bytes)
+            },
+            circuit_yamux,
+        )
+        .map_err(NodeError::build)?
+        .with_behaviour(|key, relay_client| {
             NodeProofGate::new(
                 Behaviour {
                     gate: ConnectionGate::from_config(gate),
@@ -267,6 +307,8 @@ pub fn build_swarm_with_identity(
                         protocol_config(),
                     ),
                     notify: NotifyBehaviour::new(NotifyRole::Node),
+                    bulk: BulkBehaviour::new(vec![forwarding_protocol()], bulk_limits)
+                        .telling_when_full(forwarding_protocol()),
                     // The signed peer record is what a peer that dials this node
                     // checks before it caches it (networks design section 4.3.1
                     // item 1): a plain public key would prove nothing to it.
@@ -275,11 +317,16 @@ pub fn build_swarm_with_identity(
                             IDENTIFY_PROTOCOL_VERSION.to_owned(),
                             key,
                         )
-                        .with_agent_version(agent_version()),
+                        .with_agent_version(agent_version())
+                        // With its cache, `identify` adds the addresses that a peer announced
+                        // to the dials of that peer, and the relay client dials a relay with
+                        // such additions.
+                        .with_cache_size(0),
                     ),
-                    relay: Toggle::from(relay.map(|config| {
+                    relay: Toggle::from(relay_server.map(|config| {
                         circuit_relay::Behaviour::new(key.public().to_peer_id(), config)
                     })),
+                    relay_client,
                 },
                 proof.policy,
                 proof.own,
@@ -352,7 +399,7 @@ mod tests {
                 directory: ByteBudget::new(1 << 20),
             },
             proof(),
-            None,
+            SwarmRelay::default(),
         )
     }
 

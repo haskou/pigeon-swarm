@@ -210,11 +210,9 @@ fn connection_arguments() -> [Arg; 5] {
             "MAX_PARKED_REQUEST_BUCKETS",
             "PIGEON_MAX_PARKED_REQUEST_BUCKETS",
             "Most request buckets of closed connections kept over all source prefixes (ADR 0021 \
-             section 2.0). At least `--max-incoming-connections`, \
-             at most \
-             262144: raise this flag when you raise that one past 65536. When the store is full \
-             a source prefix with no kept bucket starts empty and earns requests at the request \
-             rate",
+             section 2.0). At least `--max-incoming-connections`, at most 262144. When the \
+             store is full a source prefix with no kept bucket starts empty and earns requests at \
+             the request rate",
         )
         .value_parser(value_parser!(u32))
         .default_value("65536"),

@@ -26,7 +26,7 @@ use libp2p::{
 };
 
 use super::{
-    super::{BulkBehaviour, BulkEvent, BulkLimits, BulkStream, OpenFailure},
+    super::{BulkBehaviour, BulkEvent, BulkLimits, BulkStream, OpenFailure, RelayPlaces},
     PROTOCOL, limits,
 };
 use crate::transport::{transport_stream_limit, yamux_config};
@@ -44,6 +44,8 @@ pub(crate) struct Setup {
     /// `--max-streams-per-connection`, which sets the transport stream limit.
     cap: usize,
     protocol: StreamProtocol,
+    /// Whether a stream without a place is told so at once.
+    prompt: bool,
 }
 
 impl Setup {
@@ -53,6 +55,7 @@ impl Setup {
             limits: limits(per_connection, in_all, cap),
             cap,
             protocol: PROTOCOL,
+            prompt: false,
         }
     }
 
@@ -66,6 +69,23 @@ impl Setup {
         Self { protocol, ..self }
     }
 
+    /// The same end, which tells a stream at once when it has no place for it.
+    pub(crate) fn telling_when_full(self) -> Self {
+        Self {
+            prompt: true,
+            ..self
+        }
+    }
+
+    fn behaviour(&self) -> BulkBehaviour {
+        let behaviour = BulkBehaviour::new(vec![self.protocol.clone()], self.limits);
+        if self.prompt {
+            behaviour.telling_when_full(self.protocol.clone())
+        } else {
+            behaviour
+        }
+    }
+
     fn swarm(&self, seed: u8) -> Swarm<BulkBehaviour> {
         let keypair = Keypair::ed25519_from_bytes([seed; 32]).unwrap();
         let stream_limit = transport_stream_limit(self.cap);
@@ -76,7 +96,7 @@ impl Setup {
             .boxed();
         Swarm::new(
             transport,
-            BulkBehaviour::new(vec![self.protocol.clone()], self.limits),
+            self.behaviour(),
             keypair.public().to_peer_id(),
             swarm::Config::without_executor()
                 .with_idle_connection_timeout(Duration::from_secs(3600))
@@ -92,6 +112,8 @@ struct End {
     connections: Vec<(PeerId, ConnectionId)>,
     closed: usize,
     inbound: VecDeque<BulkStream>,
+    /// The streams that only wait to be refused.
+    full: Vec<BulkStream>,
     opened: VecDeque<BulkStream>,
     failures: Vec<OpenFailure>,
 }
@@ -104,6 +126,7 @@ impl End {
             connections: Vec::new(),
             closed: 0,
             inbound: VecDeque::new(),
+            full: Vec::new(),
             opened: VecDeque::new(),
             failures: Vec::new(),
         }
@@ -120,6 +143,7 @@ impl End {
                 } => self.connections.push((peer_id, connection_id)),
                 SwarmEvent::ConnectionClosed { .. } => self.closed += 1,
                 SwarmEvent::Behaviour(BulkEvent::Inbound(stream)) => self.inbound.push_back(stream),
+                SwarmEvent::Behaviour(BulkEvent::Full(stream)) => self.full.push(stream),
                 SwarmEvent::Behaviour(BulkEvent::Opened(stream)) => self.opened.push_back(stream),
                 SwarmEvent::Behaviour(BulkEvent::OpenFailed { failure, .. }) => {
                     self.failures.push(failure);
@@ -244,6 +268,13 @@ impl Network {
             .expect("an opened stream")
     }
 
+    /// The sender takes places of its connection for a relay.
+    pub(crate) fn take_for_relay(&self, sender: usize, places: usize) -> Option<RelayPlaces> {
+        let end = &self.senders[sender];
+        let (_, connection) = end.connections[0];
+        end.swarm.behaviour().take_for_relay(connection, places)
+    }
+
     /// The streams the sender opened since the last call.
     pub(crate) fn take_opened(&mut self, sender: usize) -> Vec<BulkStream> {
         self.senders[sender].opened.drain(..).collect()
@@ -257,6 +288,11 @@ impl Network {
     /// The streams the receiver accepted since the last call.
     pub(crate) fn take_accepted(&mut self) -> Vec<BulkStream> {
         self.receiver.inbound.drain(..).collect()
+    }
+
+    /// The streams the receiver has no place for, since the last call.
+    pub(crate) fn take_full(&mut self) -> Vec<BulkStream> {
+        std::mem::take(&mut self.receiver.full)
     }
 
     /// The connection of a sender, as the receiver names it.

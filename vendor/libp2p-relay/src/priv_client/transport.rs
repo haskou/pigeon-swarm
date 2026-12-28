@@ -343,6 +343,8 @@ impl Listener {
     /// and terminate the stream once all remaining events in queue have
     /// been reported.
     fn close(&mut self, reason: Result<(), Error>) {
+        // pigeon: R-W, says to the behaviour and the handler that nobody waits here any more.
+        self.from_behaviour.close();
         self.queued_events
             .push_back(TransportEvent::ListenerClosed {
                 listener_id: self.listener_id,

@@ -59,12 +59,14 @@ where
 {
     let mut reader = RangeReader::new(stream, range, verifier).map_err(AskError::Range)?;
     let first_byte = Instant::now() + timeouts.first_byte();
+    let end = range.end();
     let request = BlockRequest::Range(*object, range);
     until(first_byte, send(&mut reader.stream, &request)).await?;
     Ok(RangeAnswer {
         reader,
         first_byte: Some(first_byte),
         block: timeouts.block(),
+        end,
     })
 }
 
@@ -74,12 +76,15 @@ pub struct RangeAnswer<'a, S, V: BlockVerifier> {
     /// The end of the wait for the first byte, until that byte was waited for.
     first_byte: Option<Instant>,
     block: Duration,
+    /// The number after the last block of the range.
+    end: u64,
 }
 
 impl<S: BlockStream, V: BlockVerifier> RangeAnswer<'_, S, V> {
     /// The next block of the range, checked, or `None` after the last one. It
     /// reads exactly the bytes of this block and none after it. The time that the
-    /// caller takes between two calls is not counted.
+    /// caller takes between two calls is not counted. The last block is progress of
+    /// the stream.
     ///
     /// # Errors
     /// [`AskError`]. The answer is over then, and also when this future is
@@ -88,7 +93,14 @@ impl<S: BlockStream, V: BlockVerifier> RangeAnswer<'_, S, V> {
         if let Some(first_byte) = self.first_byte.take() {
             until(first_byte, self.reader.read_code()).await?;
         }
-        until(Instant::now() + self.block, self.reader.next()).await
+        let block = until(Instant::now() + self.block, self.reader.next()).await?;
+        if block
+            .as_ref()
+            .is_some_and(|block| block.index() + 1 == self.end)
+        {
+            self.reader.stream.progress();
+        }
+        Ok(block)
     }
 
     /// The stream, for another request. Only after the last block of the range:

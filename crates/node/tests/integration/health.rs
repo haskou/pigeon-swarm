@@ -73,6 +73,8 @@ fn publish(dir: &Path, listen_addresses: u32, store_writable: bool, age_secs: u6
         max_mailboxes: 250,
         authenticated_peers: 0,
         relay_bytes: 0,
+        forwarded_bytes: 0,
+        forwarding_refused: 0,
     };
     write_status(dir, &status).unwrap();
 }

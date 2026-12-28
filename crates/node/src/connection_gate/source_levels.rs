@@ -259,6 +259,19 @@ impl SourceLevels<u64> {
     }
 }
 
+/// Whether `source` may have one more place beside those that the sources `held` have.
+pub(crate) fn source_fits(
+    held: impl Iterator<Item = Option<SourceKeys>>,
+    source: Option<SourceKeys>,
+    caps: &LevelCaps,
+) -> bool {
+    let mut counts = SourceLevels::default();
+    for one in held {
+        counts.charge(one, |_, count: &mut u64| *count += 1);
+    }
+    counts.try_add(source, caps, 1).is_ok()
+}
+
 /// Counts only: a derived `Debug` would print every prefix with a hold, and a prefix is kept
 /// out of logs (ADR 0014 section 2.7).
 impl<H: Held> std::fmt::Debug for SourceLevels<H> {

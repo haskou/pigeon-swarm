@@ -3,8 +3,10 @@
 //! and 2.9): the maker and the verifier of `pigeon-crypto`, and both ends of the
 //! block protocol of `pigeon-net` over streams in memory.
 
-mod holder;
+mod forwarded;
+pub(crate) mod holder;
 mod pipe;
+mod through_a_node;
 
 use std::{iter, sync::Arc};
 

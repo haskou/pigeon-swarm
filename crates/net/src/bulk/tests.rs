@@ -7,11 +7,14 @@
 mod bench;
 mod clock;
 mod consumer;
+mod full;
 mod limits;
 pub(crate) mod network;
+mod offer;
 mod outbound;
 mod places;
 mod relay;
+mod relay_places;
 
 use std::time::Duration;
 

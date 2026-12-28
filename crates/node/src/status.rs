@@ -7,8 +7,8 @@
 //!
 //! The text format is tiny and strict (no `serde`): the header `pigeon-node-status
 //! v1`, then `updated_unix_secs`, `listen_addresses`, `store_writable`, `admission`,
-//! `registered_mailboxes`, `max_mailboxes`, `authenticated_peers` and `relay_bytes`, one
-//! `key=value` line each.
+//! `registered_mailboxes`, `max_mailboxes`, `authenticated_peers`, `relay_bytes`,
+//! `forwarded_bytes` and `forwarding_refused`, one `key=value` line each.
 //! `admission` is `open` or `closed` (spec §4.5) and `max_mailboxes` is `0` exactly
 //! when it is closed. Every key appears once; an unknown key, a duplicate, a blank
 //! line or a wrong header is an error, so a stale or foreign file never reads as
@@ -34,6 +34,8 @@ const KEY_REGISTERED: &str = "registered_mailboxes";
 const KEY_MAX_MAILBOXES: &str = "max_mailboxes";
 const KEY_AUTHENTICATED: &str = "authenticated_peers";
 const KEY_RELAY_BYTES: &str = "relay_bytes";
+const KEY_FORWARDED_BYTES: &str = "forwarded_bytes";
+const KEY_FORWARDING_REFUSED: &str = "forwarding_refused";
 
 /// What the node reports about itself at one moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,9 +57,15 @@ pub struct NodeStatus {
     /// the `PeerId`, whose node proof verified and whose Identify signed peer
     /// record verified. The count holds no identity.
     pub authenticated_peers: u32,
-    /// How many bytes the node passed on as a circuit relay since it started, in both
-    /// directions.
+    /// How many bytes went through circuits at the node since it started, as their relay or
+    /// as one of their ends, in both directions.
     pub relay_bytes: u64,
+    /// How many bytes the node passed on between two others since it started, in all its
+    /// networks and in both directions (ADR 0040 section 2.11).
+    pub forwarded_bytes: u64,
+    /// How many requests to pass data on the node refused because `--member-forwarding`
+    /// is off.
+    pub forwarding_refused: u64,
 }
 
 /// Why a status text could not be read. Never quotes the text, which is
@@ -110,7 +118,8 @@ impl NodeStatus {
         format!(
             "{HEADER}\n{KEY_UPDATED}={}\n{KEY_LISTEN}={}\n{KEY_STORE}={}\n\
              {KEY_ADMISSION}={}\n{KEY_REGISTERED}={}\n{KEY_MAX_MAILBOXES}={}\n\
-             {KEY_AUTHENTICATED}={}\n{KEY_RELAY_BYTES}={}\n",
+             {KEY_AUTHENTICATED}={}\n{KEY_RELAY_BYTES}={}\n\
+             {KEY_FORWARDED_BYTES}={}\n{KEY_FORWARDING_REFUSED}={}\n",
             self.updated_unix_secs,
             self.listen_addresses,
             self.store_writable,
@@ -119,6 +128,8 @@ impl NodeStatus {
             self.max_mailboxes,
             self.authenticated_peers,
             self.relay_bytes,
+            self.forwarded_bytes,
+            self.forwarding_refused,
         )
     }
 
@@ -156,6 +167,8 @@ impl NodeStatus {
         let mut max_mailboxes = None;
         let mut authenticated = None;
         let mut relay_bytes = None;
+        let mut forwarded_bytes = None;
+        let mut forwarding_refused = None;
         for (index, text_line) in lines.enumerate() {
             let line = index + 2;
             let (key, value) = text_line
@@ -187,25 +200,36 @@ impl NodeStatus {
                 KEY_RELAY_BYTES => {
                     set_once(&mut relay_bytes, parse_number(value), invalid, duplicate)?;
                 }
+                KEY_FORWARDED_BYTES => {
+                    set_once(
+                        &mut forwarded_bytes,
+                        parse_number(value),
+                        invalid,
+                        duplicate,
+                    )?;
+                }
+                KEY_FORWARDING_REFUSED => {
+                    set_once(
+                        &mut forwarding_refused,
+                        parse_number(value),
+                        invalid,
+                        duplicate,
+                    )?;
+                }
                 _ => return Err(StatusParseError::UnknownKey { line }),
             }
         }
-        let updated_unix_secs = updated.ok_or(StatusParseError::MissingKey { key: KEY_UPDATED })?;
-        let listen_addresses = listen.ok_or(StatusParseError::MissingKey { key: KEY_LISTEN })?;
-        let store_writable = store.ok_or(StatusParseError::MissingKey { key: KEY_STORE })?;
-        let admission = admission.ok_or(StatusParseError::MissingKey { key: KEY_ADMISSION })?;
-        let registered_mailboxes = registered.ok_or(StatusParseError::MissingKey {
-            key: KEY_REGISTERED,
-        })?;
-        let max_mailboxes: u64 = max_mailboxes.ok_or(StatusParseError::MissingKey {
-            key: KEY_MAX_MAILBOXES,
-        })?;
-        let authenticated_peers = authenticated.ok_or(StatusParseError::MissingKey {
-            key: KEY_AUTHENTICATED,
-        })?;
-        let relay_bytes = relay_bytes.ok_or(StatusParseError::MissingKey {
-            key: KEY_RELAY_BYTES,
-        })?;
+        let missing = |key| StatusParseError::MissingKey { key };
+        let updated_unix_secs = updated.ok_or(missing(KEY_UPDATED))?;
+        let listen_addresses = listen.ok_or(missing(KEY_LISTEN))?;
+        let store_writable = store.ok_or(missing(KEY_STORE))?;
+        let admission = admission.ok_or(missing(KEY_ADMISSION))?;
+        let registered_mailboxes = registered.ok_or(missing(KEY_REGISTERED))?;
+        let max_mailboxes: u64 = max_mailboxes.ok_or(missing(KEY_MAX_MAILBOXES))?;
+        let authenticated_peers = authenticated.ok_or(missing(KEY_AUTHENTICATED))?;
+        let relay_bytes = relay_bytes.ok_or(missing(KEY_RELAY_BYTES))?;
+        let forwarded_bytes = forwarded_bytes.ok_or(missing(KEY_FORWARDED_BYTES))?;
+        let forwarding_refused = forwarding_refused.ok_or(missing(KEY_FORWARDING_REFUSED))?;
         if admission.admits() != (max_mailboxes > 0) {
             return Err(StatusParseError::InconsistentAdmission);
         }
@@ -218,6 +242,8 @@ impl NodeStatus {
             max_mailboxes,
             authenticated_peers,
             relay_bytes,
+            forwarded_bytes,
+            forwarding_refused,
         })
     }
 }
@@ -276,6 +302,8 @@ mod tests {
         max_mailboxes: 250,
         authenticated_peers: 2,
         relay_bytes: 4_096,
+        forwarded_bytes: 8_192,
+        forwarding_refused: 5,
     };
 
     #[test]
@@ -309,6 +337,8 @@ mod tests {
             max_mailboxes: 0,
             authenticated_peers: 0,
             relay_bytes: 0,
+            forwarded_bytes: 0,
+            forwarding_refused: 0,
         };
         assert_eq!(NodeStatus::parse(&down.render()), Ok(down));
     }
@@ -324,6 +354,8 @@ mod tests {
             max_mailboxes: u64::MAX,
             authenticated_peers: u32::MAX,
             relay_bytes: u64::MAX,
+            forwarded_bytes: u64::MAX,
+            forwarding_refused: u64::MAX,
         };
         let text = widest.render();
         assert!(text.len() as u64 <= MAX_STATUS_BYTES / 2, "{}", text.len());
@@ -436,12 +468,13 @@ mod tests {
 
     /// A status text with `lines` in the place of the line of the relayed bytes.
     fn with_relay_lines(lines: &str) -> String {
-        let status: String = GOOD
-            .render()
+        GOOD.render()
             .split_inclusive('\n')
-            .filter(|line| !line.starts_with("relay_bytes"))
-            .collect();
-        format!("{status}{lines}")
+            .map(|line| {
+                let is_replaced = line.starts_with("relay_bytes");
+                if is_replaced { lines } else { line }
+            })
+            .collect()
     }
 
     #[test]

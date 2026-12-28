@@ -172,7 +172,7 @@ pub fn free_port() -> u16 {
 }
 
 /// The `/p2p/<peer-id>` part of the line that reports the private listener.
-fn private_peer(log: &str) -> String {
+pub fn private_peer(log: &str) -> String {
     let line = log
         .lines()
         .find(|line| line.contains("private network listening"))

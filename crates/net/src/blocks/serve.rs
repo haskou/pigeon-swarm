@@ -4,9 +4,9 @@
 
 use std::io;
 
-use libp2p::futures::AsyncWriteExt as _;
+use libp2p::{StreamProtocol, futures::AsyncWriteExt as _};
 use pigeon_proto::{
-    block_protocol::{AnswerCode, BlockRange, BlockRequest, RequestError},
+    block_protocol::{AnswerCode, BlockRange, BlockRequest, PROTOCOL_NAME, RequestError},
     object_manifest::{OBJECT_MANIFEST_BYTES, ObjectManifest},
 };
 
@@ -16,8 +16,14 @@ use super::{
 };
 
 /// The most bytes of a block that a stream holds, as in a forwarded path (ADR
-/// 0040).
-const COPY_BYTES: usize = 64 * 1024;
+/// 0040). A provider never needs more for one read.
+pub const COPY_BYTES: usize = 64 * 1024;
+
+/// The protocol identifier, as a `libp2p` type.
+#[must_use]
+pub const fn protocol() -> StreamProtocol {
+    StreamProtocol::new(PROTOCOL_NAME)
+}
 
 /// The length byte in front of a manifest.
 const MANIFEST_LEN: u8 = 42;

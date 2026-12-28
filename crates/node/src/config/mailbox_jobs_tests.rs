@@ -52,6 +52,17 @@ fn each_private_network_adds_the_blocking_threads_of_its_sweep_and_of_its_member
     }
 }
 
+/// 16 reads of stored objects, and one thread each for the write of an object that is fetched and
+/// for the look for orders of the owner: once for the node, however many networks it has.
+#[test]
+fn a_node_that_stores_objects_has_eighteen_more_blocking_threads() {
+    let cap = ["--data-plane-store-cap", "1048576"];
+    for (networks, threads) in [(&[][..], 611), (&["--private-network", "0a,0b,0c"], 617)] {
+        let config = parse(&[&cap[..], networks].concat());
+        assert_eq!(config.blocking_threads().unwrap(), threads, "{networks:?}");
+    }
+}
+
 #[test]
 fn a_mailbox_bound_that_is_out_of_range_stops_the_runtime_from_being_sized() {
     let message = parse(&["--max-mailbox-read-jobs", "0"])

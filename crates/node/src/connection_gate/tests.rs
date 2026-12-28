@@ -6,7 +6,7 @@
 
 use libp2p::{
     Swarm, Transport,
-    core::{muxing::StreamMuxerBox, transport::dummy::DummyTransport},
+    core::{ConnectedPoint, muxing::StreamMuxerBox, transport::dummy::DummyTransport},
     swarm::{
         self, DialError,
         behaviour::{ConnectionClosed, DialFailure},
@@ -19,6 +19,8 @@ use super::{
     test_support::{WIDE, gate_config},
     *,
 };
+
+mod relayed;
 
 fn gate(limits: GateLimits, configured_peers: impl IntoIterator<Item = PeerId>) -> ConnectionGate {
     ConnectionGate::from_config(gate_config(limits, configured_peers))
@@ -390,6 +392,13 @@ fn a_dial_that_a_peer_asked_for_is_refused_when_its_address_has_no_ip_of_that_pe
 
     // This node's own dial through a relay is taken, and charges nobody.
     let mut gate = gate(WIDE, []);
+    let pending = gate.handle_pending_outbound_connection(
+        id(1),
+        None,
+        &[address(&circuit)],
+        Endpoint::Dialer,
+    );
+    assert_eq!(verdict(pending), Ok(()));
     assert_eq!(
         dialed(
             &mut gate,

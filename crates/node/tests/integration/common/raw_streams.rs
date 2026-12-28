@@ -111,6 +111,16 @@ impl RawClient {
     /// Connects to `addr`, the listener of a private network, with the network
     /// key `key` and the key `keypair`.
     pub async fn connect_pnet_as(addr: &Multiaddr, keypair: &Keypair, key: PreSharedKey) -> Self {
+        Self::connect_pnet_taking(addr, keypair, key).await.0
+    }
+
+    /// Connects like [`RawClient::connect_pnet_as`], and hands out the streams that the
+    /// node opens instead of dropping them.
+    pub async fn connect_pnet_taking(
+        addr: &Multiaddr,
+        keypair: &Keypair,
+        key: PreSharedKey,
+    ) -> (Self, mpsc::UnboundedReceiver<SubstreamBox>) {
         let transport = tcp::tokio::Transport::new(tcp::Config::default())
             .and_then(move |socket, _| PnetConfig::new(key).handshake(socket))
             .upgrade(Version::V1)
@@ -118,7 +128,7 @@ impl RawClient {
             .multiplex(yamux::Config::default())
             .map(|(peer, muxer), _| (peer, StreamMuxerBox::new(muxer)))
             .boxed();
-        Self::connect(transport, addr).await
+        Self::connect_taking(transport, addr).await
     }
 
     /// Connects over QUIC to `addr` (a `/p2p/` suffix is ignored).
@@ -166,6 +176,14 @@ impl RawClient {
             .await
             .expect("timed out connecting")
             .expect("the handshake failed");
+        Self::over(transport, muxer)
+    }
+
+    /// The client of a connection that is up, and the streams that the node opens on it.
+    pub(super) fn over(
+        transport: libp2p::core::transport::Boxed<(PeerId, StreamMuxerBox)>,
+        muxer: StreamMuxerBox,
+    ) -> (Self, mpsc::UnboundedReceiver<SubstreamBox>) {
         let (open, requests) = mpsc::unbounded_channel();
         let (closed_sender, closed) = watch::channel(false);
         let inbound = Arc::new(AtomicUsize::new(0));

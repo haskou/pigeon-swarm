@@ -60,8 +60,8 @@ spread) Cubic QUIC would be 1.7x and only BBR would pass.
 ### 2.1 The protocol
 
 The winner is **our own block protocol on a libp2p stream** (the first candidate of section 1). The verification
-of each block, the manifest, the request and answer and the download from several nodes (section 2.9) are built. No
-node serves blocks yet.
+of each block, the manifest, the request and answer and the download from several nodes (section 2.9) are built, and
+a node stores objects and serves them to other nodes (section 2.10). No node and no client asks for an object yet.
 
 - It is an application protocol on a libp2p stream. Parallel download takes ranges from a shared queue over **one
   connection per replica** with several streams each. The range size and the number of streams are in
@@ -202,7 +202,9 @@ served. A connection has at most as many turns in that line as it may hold strea
 streams does not hold up the others. A stream that waits for 30 seconds is closed without an answer, and the
 requester asks another node. On both transports a stream that the node closes can look like a normal end to
 the requester, also in the middle of an answer, so a bulk protocol has to state the length of an answer and
-the requester has to check it.
+the requester has to check it. A protocol whose first answer can say that the node is busy does not wait: the
+member-node forwarding ([ADR 0040](0040-member-node-forwarding.md)) gets such a stream at once, without a place, and
+refuses it.
 
 **A sender keeps to the same limit.** `yamux` cannot tell a peer to wait with a new stream: one stream too
 many ends the whole connection. So a node opens at most four bulk streams on a connection and refuses a fifth
@@ -214,7 +216,8 @@ settings). Between two nodes they use the places that clients use for their requ
 streams can take therefore stays the same (threat model, section 2.9).
 
 **Never through a relay.** On a connection that runs through a circuit relay the node neither offers nor opens
-a bulk stream, whichever side dialed.
+a bulk stream, whichever side dialed. A node that holds a relay reservation on a connection keeps 2 of its
+outbound bulk places on it for the relay, and 1 for each circuit that it dials over it.
 
 **Limits of this design.** One peer can fill its own connection and slow only itself. An attacker who holds
 all connections of a node can hold all bulk streams too; that costs no more than it does without them.
@@ -297,6 +300,114 @@ that should hold it, and not everybody.
 
 **Limits of this design.** The numbers without a measurement behind them are the tries, the pause and the time to
 give up. A line that moves less than one block in 30 seconds cannot download; with blocks of 256 KiB that is 70 kbit/s.
+
+### 2.10 Objects of a node
+
+A node stores an object only when its owner says so, with a command on the machine of the node. Nothing that arrives
+from a network creates one.
+
+| Setting | Default | Range |
+|---|---|---|
+| `--data-plane-store-cap`: the most stored bytes of all networks of the node together | none; without it the node stores nothing | 1 MiB to 2^60 bytes |
+| `--data-plane-block-kib`: the block size of an object that this node makes | 256 KiB | 64, 128, 256, 512 or 1024 KiB |
+| `--data-plane-serve-gib-per-day`: the most bytes of blocks that each network of the node serves in 24 hours | 64 GiB | 1 to 131 072 GiB |
+
+A value outside its range stops the node at the start. The upper end of the cap keeps every sum inside the signed 64
+bits of SQLite.
+
+**On the disk.** An object belongs to one network of the node. `objects.db` in the data directory has one row for each
+object: network, object root, state, manifest, stored bytes. The bytes are in `objects/<network>/<root>.blocks`, the
+ciphertext as it is, and `objects/<network>/<root>.proofs`, where `<network>` is `public` or the instance name of a
+private network. Folders are `0700` and files `0600`, and no link is followed in the place of the database or of a
+folder. No name comes from a peer or from the name of the file that the owner stored. `objects.db` has the storage
+policy of the mailboxes: a deleted row does not stay readable in the file.
+
+**Proofs are kept, not computed again.** The proofs file has one slot for each block, of 32 bytes for each level of the
+tree: 32 x ceil(log2(blocks)). A shorter proof stands at the start of its slot, and zeros fill the rest. So a node that
+serves a block needs one short read, and never the tree of a large object in its memory (64 bytes a block, 26 MB for
+100 GiB). A reader checks a kept proof like any other.
+
+**What counts.** Stored bytes = length + blocks x slot, computed with checked arithmetic; an object whose count does not
+fit 64 bits is refused. One transaction adds up all rows, compares the sum with the cap and writes the row with the
+whole count, before the first block is read. A cap below what is stored removes nothing and takes nothing new.
+
+| State | What happens | Next |
+|---|---|---|
+| none | an import fits under the cap | importing, all its bytes count |
+| importing | both files are whole and synced, have their names, and the folder is synced | held |
+| importing | an error; or the process died, which the next import finds | no row, no file |
+| held | the owner removes the object | no row, then no file |
+
+**Import.** `pigeon-node object import` works in a process of its own, with or without a running node. It opens no key
+file. One import runs at a time, under a lock file beside `objects.db`. The holder of the lock first removes the files
+and the row that a killed import left, in this order, so that a full disk has room again for the change of the row. It
+copies exactly the length that the file had when it was opened: a file that
+turns out shorter or longer is refused, and so is a pipe, a device, a folder or a link. The import first writes files
+with names that no object has. The row names the object root before the files get their final names. An object that the
+network holds already is not stored twice.
+
+**Files without a row.** At the start, before it listens, the node deletes every file that is named like one of an
+object and has no row, and a database it cannot use stops the start. The sweep and a removal delete each file inside a
+write transaction that saw no row for it. An import that names the same object at that moment has its row first and
+keeps its files, or waits and gives its files their names afterwards.
+
+**Serving.** A node with a store cap offers `/pigeon/blocks/1` on every direct connection of the node class, whichever
+side dialed. On a private network that is every connection, because each one has passed the network key. A client connection and a
+connection through a circuit relay do not get the protocol, and without a cap nobody does.
+
+| Limit on what one network of the node serves | Value |
+|---|---|
+| Bytes of blocks in 24 hours | the setting above |
+| The share of one `PeerId`, of one source prefix and of all forwarded paths together | an eighth of these bytes each; the /48 of an IPv6 source has an eighth too, and its /32 has half of them (ADR 0021 section 2.0) |
+| Kept for the peers that the owner lists | an eighth of these bytes; nothing when he lists nobody |
+| The least that a request costs a share | 64 KiB |
+| Answers in progress for one `PeerId`, over all its connections | 8 |
+| Reads of the disk at once, for all networks of the node together | 16, of at most 64 KiB each |
+
+Each number of bytes is a bucket. It is full when the node starts and refills evenly in 24 hours, so the worst 24 hours
+give twice the number. A table of buckets has at most 4 096 entries; the one that has used the fewest bytes leaves first.
+
+A peer on a connection of its own pays from the share of its `PeerId` and from that of its source prefix; when the node dialed
+it, the source is the address that was dialed. A peer behind a forwarder pays from the share of its proven `PeerId` and from
+the one that all forwarded paths have together; the forwarder pays nothing. No node answers over a forwarded path yet. A listed peer pays from no share, so only the
+answers in progress and the end of the 24 hours limit it. On the public network a listed peer is a `--peer` on a connection of the
+node class, on a private one it is a `--private-peer`. A listed peer behind a forwarder counts like any other.
+
+The node goes through a request in this order:
+
+1. the form of the request: `0x02` or `0x04`;
+2. the answers in progress of the peer: `0x01`;
+3. 64 KiB, which both shares must have and which are taken from them now, and which the bytes of the network must have
+   beside the part that is kept: `0x01`;
+4. the object, by network and root: `0x03`;
+5. the range, against the manifest: `0x04`;
+6. before each block is read, its whole length from the bytes of the network, and from the shares what the 64 KiB have not
+   paid yet: `0x01`, and the answer ends in front of that block.
+
+A refusal over a limit takes nothing from any bucket. A request that ends with `0x03` has paid its 64 KiB, so a peer cannot try roots
+for free. What was paid stays paid, also when the peer hangs up or the read of the block fails. An unknown root, an object
+of another network, one that is not whole yet, one that was removed and one with a file that is missing or has another
+length all give `0x03`, and so does a database or a disk that fails. The code says nothing more; the time until
+the answer can tell an unknown root from an object with such a file. Bytes that changed in a file of the right length are
+served, because the node hashes nothing; the check of the reader refuses them.
+
+A stored file is opened again for each read and closed after it, so no file stays open while a peer is slow. It must be a
+regular file, not behind a link, of exactly the length that follows from the manifest. An error after the code `0x00` ends the
+stream. Each network of the node writes at most one line a minute, with the count of the requests and blocks that it refused
+over a limit. No line about an object names a peer or a root.
+
+**Limits of this design.**
+
+- Whoever knows an object root and holds a node identity with a valid proof of work can fetch the ciphertext. On a private
+  network that is everybody with the network key, also a member who was removed, until the membership gate of ADR 0003
+  section 3.3 is built.
+- Somebody with 8 source prefixes can use up the bytes of a day (threat model, section 2.9).
+- Whoever can write to the folder of the source file can put a pipe under its name between the check and the open. The
+  command then waits until the owner ends it. It holds no lock and has stored nothing. Another file, or a link to one,
+  that was put there is refused, because the open file must be the one that was checked.
+- Nothing tells an import that the file was changed without a change of its length. The object is then the bytes that
+  were read.
+- A removed object is unlinked and not overwritten (threat model, section 2.8).
 
 ## 3. Consequences
 

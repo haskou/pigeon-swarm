@@ -10,7 +10,7 @@
 //! matches a state enum denies `clippy::wildcard_enum_match_arm`, so a new
 //! state is a compile error at every use.
 
-use libp2p::core::Endpoint;
+use libp2p::{core::Endpoint, identify};
 use pigeon_net::{
     directory::codec::protocol as directory_protocol, mailbox_v1::protocol as mailbox_v1_protocol,
 };
@@ -79,7 +79,10 @@ pub enum StreamKind {
     /// A protocol a client opens on its connection to a node (ADR 0018 section
     /// 3.3; ADR 0036 section 2.2).
     Client,
-    /// Everything else: Identify, Kademlia, an unknown id.
+    /// Identify and Identify push, the two protocols that a relayed connection carries
+    /// beside the proof.
+    Identify,
+    /// Everything else: Kademlia, the relay, an unknown id.
     Other,
 }
 
@@ -90,6 +93,9 @@ pub fn stream_kind(id: &str) -> StreamKind {
         StreamKind::Proof
     } else if is_client_protocol(id) {
         StreamKind::Client
+    } else if id == identify::PROTOCOL_NAME.as_ref() || id == identify::PUSH_PROTOCOL_NAME.as_ref()
+    {
+        StreamKind::Identify
     } else {
         StreamKind::Other
     }
@@ -144,9 +150,11 @@ pub enum Outbound {
 /// | client | client | refuse | forward | refuse | drop | none |
 /// | closed | nothing | refuse | refuse | refuse | drop | none |
 ///
-/// A connection through a relay offers no other stream and never takes one, so nobody asks
-/// this node for a relay over a relay.
-#[derive(Debug, Clone, Copy)]
+/// A connection through a relay carries the proof and Identify and nothing else, in both
+/// directions: what the table offers, holds, forwards or opens of another kind is refused or
+/// dropped there. A client stream or any other first stream closes it, and it never gets the
+/// client class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClassState {
     inbound_connection: bool,
     role: ProofRole,
@@ -186,16 +194,17 @@ impl ClassState {
         self.path
     }
 
-    /// Whether a connection with this path carries inbound streams of `kind` at all.
+    /// Whether a connection with this path carries streams of `kind` at all, in either
+    /// direction: the closed list of a relayed connection.
     #[deny(clippy::wildcard_enum_match_arm)]
     const fn path_carries(self, kind: StreamKind) -> bool {
         match (self.path, kind) {
             (
                 ConnectionPath::Direct,
-                StreamKind::Proof | StreamKind::Client | StreamKind::Other,
+                StreamKind::Proof | StreamKind::Client | StreamKind::Identify | StreamKind::Other,
             )
-            | (ConnectionPath::Relayed, StreamKind::Proof | StreamKind::Client) => true,
-            (ConnectionPath::Relayed, StreamKind::Other) => false,
+            | (ConnectionPath::Relayed, StreamKind::Proof | StreamKind::Identify) => true,
+            (ConnectionPath::Relayed, StreamKind::Client | StreamKind::Other) => false,
         }
     }
 
@@ -211,28 +220,38 @@ impl ClassState {
             ConnectionClass::Undecided => match (self.role, kind) {
                 (ProofRole::Answers, StreamKind::Proof) => true,
                 (ProofRole::Answers, StreamKind::Client) => self.inbound_connection,
-                (ProofRole::Answers, StreamKind::Other)
-                | (ProofRole::Opens, StreamKind::Proof | StreamKind::Client | StreamKind::Other) => {
-                    false
-                }
+                (ProofRole::Answers, StreamKind::Identify | StreamKind::Other)
+                | (
+                    ProofRole::Opens,
+                    StreamKind::Proof
+                    | StreamKind::Client
+                    | StreamKind::Identify
+                    | StreamKind::Other,
+                ) => false,
             },
             // The peer verified this node's proof, or will: its streams are
             // taken and held until this node's own exchange ends.
             ConnectionClass::NodePending => match (self.role, kind) {
-                (ProofRole::Opens, StreamKind::Client | StreamKind::Other) => true,
+                (
+                    ProofRole::Opens,
+                    StreamKind::Client | StreamKind::Identify | StreamKind::Other,
+                ) => true,
                 (ProofRole::Opens, StreamKind::Proof)
                 | (
                     ProofRole::Answers,
-                    StreamKind::Proof | StreamKind::Client | StreamKind::Other,
+                    StreamKind::Proof
+                    | StreamKind::Client
+                    | StreamKind::Identify
+                    | StreamKind::Other,
                 ) => false,
             },
             ConnectionClass::Node => match kind {
-                StreamKind::Client | StreamKind::Other => true,
+                StreamKind::Client | StreamKind::Identify | StreamKind::Other => true,
                 StreamKind::Proof => false,
             },
             ConnectionClass::Client => match kind {
                 StreamKind::Client => true,
-                StreamKind::Proof | StreamKind::Other => false,
+                StreamKind::Proof | StreamKind::Identify | StreamKind::Other => false,
             },
             ConnectionClass::Closed => false,
         }
@@ -255,20 +274,26 @@ impl ClassState {
         match self.class {
             ConnectionClass::Undecided => self.first_stream(kind),
             ConnectionClass::NodePending => match (self.role, kind) {
-                (ProofRole::Opens, StreamKind::Client | StreamKind::Other) => Inbound::Hold,
+                (
+                    ProofRole::Opens,
+                    StreamKind::Client | StreamKind::Identify | StreamKind::Other,
+                ) => Inbound::Hold,
                 (ProofRole::Opens, StreamKind::Proof)
                 | (
                     ProofRole::Answers,
-                    StreamKind::Proof | StreamKind::Client | StreamKind::Other,
+                    StreamKind::Proof
+                    | StreamKind::Client
+                    | StreamKind::Identify
+                    | StreamKind::Other,
                 ) => Inbound::Refuse,
             },
             ConnectionClass::Node => match kind {
-                StreamKind::Client | StreamKind::Other => Inbound::Forward,
+                StreamKind::Client | StreamKind::Identify | StreamKind::Other => Inbound::Forward,
                 StreamKind::Proof => Inbound::Refuse,
             },
             ConnectionClass::Client => match kind {
                 StreamKind::Client => Inbound::Forward,
-                StreamKind::Proof | StreamKind::Other => Inbound::Refuse,
+                StreamKind::Proof | StreamKind::Identify | StreamKind::Other => Inbound::Refuse,
             },
             ConnectionClass::Closed => Inbound::Refuse,
         }
@@ -282,25 +307,42 @@ impl ClassState {
                 self.class = ConnectionClass::NodePending;
                 Inbound::Forward
             }
-            (ProofRole::Answers, StreamKind::Client) if self.inbound_connection => {
+            (ProofRole::Answers, StreamKind::Client)
+                if self.inbound_connection && self.path_carries(kind) =>
+            {
                 self.class = ConnectionClass::Client;
                 Inbound::Forward
             }
-            (ProofRole::Answers, StreamKind::Client | StreamKind::Other)
-            | (ProofRole::Opens, StreamKind::Proof | StreamKind::Client | StreamKind::Other) => {
+            (ProofRole::Answers, StreamKind::Client | StreamKind::Identify | StreamKind::Other)
+            | (
+                ProofRole::Opens,
+                StreamKind::Proof | StreamKind::Client | StreamKind::Identify | StreamKind::Other,
+            ) => {
                 self.class = ConnectionClass::Closed;
                 Inbound::Close
             }
         }
     }
 
-    /// Another behaviour asks for an outbound stream.
+    /// Another behaviour asks for an outbound stream of `kind`. A relayed connection opens
+    /// none but those of Identify. The proof stream is not asked for here: the handler opens
+    /// the one there is.
     #[must_use]
     #[deny(clippy::wildcard_enum_match_arm)]
-    pub const fn on_outbound(&self) -> Outbound {
+    pub const fn on_outbound(&self, kind: StreamKind) -> Outbound {
         match self.class {
             ConnectionClass::Undecided | ConnectionClass::NodePending => Outbound::Hold,
-            ConnectionClass::Node => Outbound::Open,
+            ConnectionClass::Node => match kind {
+                StreamKind::Client | StreamKind::Identify | StreamKind::Other
+                    if self.path_carries(kind) =>
+                {
+                    Outbound::Open
+                }
+                StreamKind::Proof
+                | StreamKind::Client
+                | StreamKind::Identify
+                | StreamKind::Other => Outbound::Drop,
+            },
             ConnectionClass::Client | ConnectionClass::Closed => Outbound::Drop,
         }
     }

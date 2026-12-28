@@ -26,6 +26,10 @@ pub enum BulkEvent {
     /// A stream of the remote end was accepted: it holds its places, and its
     /// stall timeout runs from now.
     Inbound(BulkStream),
+    /// A stream of a protocol that never waits found no place
+    /// ([`BulkBehaviour::telling_when_full`](super::BulkBehaviour::telling_when_full)).
+    /// It holds none and is there to be refused. Its stall timeout runs from now.
+    Full(BulkStream),
     /// A stream that the owner asked for is negotiated. The remote end may
     /// still hold it unread.
     Opened(BulkStream),

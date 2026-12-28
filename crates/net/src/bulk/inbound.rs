@@ -84,7 +84,8 @@ impl Drop for Waiters {
 /// An accepted stream, its places and the tasks that wait for it.
 struct Live {
     stream: Stream,
-    _places: Places,
+    /// None for a stream that is only told that there is no place.
+    _places: Option<Places>,
     ends: Instant,
     waiters: Waiters,
 }
@@ -247,17 +248,36 @@ impl InboundStreams {
         let Waiting {
             stream, protocol, ..
         } = self.waiting.remove(index)?;
+        Some((protocol, self.accept(stream, Some(places?), now)))
+    }
+
+    /// Accepts a negotiated stream that does not wait, and says whether it has its
+    /// places. One without them holds nothing back from the others.
+    pub(super) fn accept_at_once(&mut self, stream: Stream) -> (Arc<Accepted>, bool) {
+        let of = |places: &Arc<Semaphore>| Arc::clone(places).try_acquire_owned().ok();
+        let places = of(&self.places)
+            .zip(of(&self.places_in_all))
+            .map(|(connection, in_all)| Places {
+                _connection: connection,
+                _in_all: in_all,
+            });
+        let has_places = places.is_some();
+        (self.accept(stream, places, Instant::now()), has_places)
+    }
+
+    /// The accepted stream, whose stall timeout runs from `now`.
+    fn accept(&mut self, stream: Stream, places: Option<Places>, now: Instant) -> Arc<Accepted> {
         let accepted = Arc::new(Accepted {
             state: Mutex::new(State::Live(Box::new(Live {
                 stream,
-                _places: places?,
+                _places: places,
                 ends: now + self.stall_timeout,
                 waiters: Waiters::default(),
             }))),
             stall_timeout: self.stall_timeout,
         });
         self.accepted.push(Arc::downgrade(&accepted));
-        Some((protocol, accepted))
+        accepted
     }
 
     /// Wakes the task at `end`.

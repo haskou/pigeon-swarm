@@ -18,13 +18,14 @@ use libp2p::{
 };
 use pigeon_node::{
     config::Config,
-    node::SwarmTimeouts,
+    node::{SwarmRelay, SwarmTimeouts},
     relay::{
+        admission::Reservations,
         limits::{RelayLimits, RelaySettings},
         server::RelayServer,
     },
 };
-use tokio::task::JoinHandle;
+use tokio::{sync::mpsc::unbounded_channel, task::JoinHandle};
 
 use crate::common::{
     WAIT,
@@ -58,6 +59,9 @@ const SETTINGS: RelaySettings = RelaySettings {
 struct Relay {
     address: Multiaddr,
     relayed_bytes: Arc<AtomicU64>,
+    reserved: Reservations,
+    /// Ends the connections to a peer.
+    disconnect: tokio::sync::mpsc::UnboundedSender<libp2p::PeerId>,
     running: JoinHandle<()>,
 }
 
@@ -72,23 +76,24 @@ impl Relay {
         let config = Config::try_parse_from(["pigeon-node"]).unwrap();
         let gate = config.gate_config().unwrap();
         let relayed_bytes = Arc::new(AtomicU64::new(0));
+        let reserved = Reservations::default();
         let server = RelayServer {
             limits: RelayLimits::new(SETTINGS).unwrap(),
             prefixes: gate.limits.prefixes,
             relayed_bytes: Arc::clone(&relayed_bytes),
+            reserved: reserved.clone(),
+            replaced: unbounded_channel().0,
+        };
+        let relay = SwarmRelay {
+            server: on.then_some(server),
+            ..SwarmRelay::default()
         };
         let timeouts = SwarmTimeouts {
             request: config.request_timeout(),
             idle_connection: config.idle_connection_timeout(),
         };
         let streams = config.streams_per_connection_cap();
-        let mut swarm = relay_swarm(
-            &next_node_identity(),
-            timeouts,
-            gate,
-            streams,
-            on.then_some(server),
-        );
+        let mut swarm = relay_swarm(&next_node_identity(), timeouts, gate, streams, relay);
         swarm.add_external_address("/ip4/203.0.114.7/tcp/4001".parse().unwrap());
         swarm
             .listen_on("/ip4/127.0.0.1/tcp/0".parse().unwrap())
@@ -98,14 +103,20 @@ impl Relay {
                 break address;
             }
         };
+        let (disconnect, mut leaving) = tokio::sync::mpsc::unbounded_channel();
         let running = tokio::spawn(async move {
             loop {
-                swarm.select_next_some().await;
+                tokio::select! {
+                    Some(peer) = leaving.recv() => swarm.disconnect_peer_id(peer).unwrap(),
+                    _ = swarm.select_next_some() => {}
+                }
             }
         });
         Self {
             address,
             relayed_bytes,
+            reserved,
+            disconnect,
             running,
         }
     }
@@ -172,6 +183,40 @@ async fn a_proven_node_gets_a_place_with_the_limits_of_the_settings_and_nobody_e
     let limit = announced_limit(30, CAP.into());
     let announced = answer.windows(limit.len()).any(|part| part == limit);
     assert!(announced, "30 seconds and 48 KiB are not in {answer:?}");
+}
+
+/// The peers that hold a reservation, once there are `count` of them.
+async fn reserved_by(relay: &Relay, count: usize) -> Vec<libp2p::PeerId> {
+    within(async {
+        loop {
+            let live = relay.reserved.live();
+            if live.len() == count {
+                return live.into_iter().map(|(_, peer)| peer).collect();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+}
+
+/// A target of the forwarding between members is a peer with a reservation, for as long
+/// as the relay keeps it.
+#[tokio::test]
+async fn the_connections_with_a_place_are_shown_until_they_end() {
+    let relay = Relay::start(true).await;
+    let first = within(RelayPeer::connect(&relay.address, &FAST_252)).await;
+    let second = within(RelayPeer::connect(&relay.address, &FAST_153)).await;
+    assert_eq!(relay.reserved.live(), []);
+    assert_eq!(within(first.reserve()).await.ok(), Some(OK));
+    assert_eq!(within(second.reserve()).await.ok(), Some(OK));
+    // A renewal is the same place.
+    assert_eq!(within(first.reserve()).await.ok(), Some(OK));
+    assert_eq!(reserved_by(&relay, 2).await, [first.id, second.id]);
+    assert_eq!(format!("{:?}", relay.reserved), "Reservations(2)");
+
+    relay.disconnect.send(first.id).unwrap();
+
+    assert_eq!(reserved_by(&relay, 1).await, [second.id]);
 }
 
 #[tokio::test]

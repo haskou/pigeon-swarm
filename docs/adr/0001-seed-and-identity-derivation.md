@@ -1377,7 +1377,7 @@ The decisions about the secret exits, the seed, the check letters, the `AccountI
 
 ### 2.15 Cryptographic self-test at start
 
-Every native program checks its cryptography once per process, before it reads its command line. The SDK makes the same check before it opens or creates a profile and before it makes the keys of a new linked device, so a program that embeds the SDK is covered too. The check computes six fixed answers and compares them with published or independently computed values:
+Every native program checks its cryptography once per process, before it reads its command line. The SDK makes the same check before it opens or creates a profile and before it makes the keys of a new linked device, so a program that embeds the SDK is covered too. The check computes seven fixed answers and compares them with published or independently computed values:
 
 | Check | Algorithms | Source of the expected value |
 | --- | --- | --- |
@@ -1387,6 +1387,7 @@ Every native program checks its cryptography once per process, before it reads i
 | Post-quantum decapsulation | ML-KEM-1024 | NIST ACVP |
 | Post-quantum signature | ML-DSA-87, key derivation from a seed | OpenSSL |
 | Password key | Argon2id at 1 MiB | ADR 0002, section 2.9.1, vector A |
+| Block tree | BLAKE3: a whole input of 102 400 bytes, a block of 64 KiB hashed at its offset, one join of two blocks | The official BLAKE3 vectors for the whole input; for the block and the join a second BLAKE3, written out in Python (`object_manifest_oracle.py`) |
 
 The history, signature and decapsulation checks also change one bit and require that the changed input is not accepted.
 
@@ -1394,11 +1395,11 @@ The history, signature and decapsulation checks also change one bit and require 
 
 **On failure** the program prints `the cryptographic self-test failed` after its name and exits with code 1. The SDK returns a typed error before the database is opened. The message names no check and shows no value. No option, environment variable or build feature skips the check.
 
-**What it does not do.** It finds faults, not attacks: whoever can change the program can change the check. It runs once, so it does not see a fault that starts later. It does not cover the code inside libsignal sessions that has no published vector, the TLS and QUIC libraries, or SQLCipher, which refuses a page whose authentication code is wrong. It does not cover BLAKE3, the block hash of the data plane (ADR 0009 section 2.1): no program computes it yet, and the change that adds the first caller adds its check here.
+**What it does not do.** It finds faults, not attacks: whoever can change the program can change the check. It runs once, so it does not see a fault that starts later. It does not cover the code inside libsignal sessions that has no published vector, the TLS and QUIC libraries, or SQLCipher, which refuses a page whose authentication code is wrong.
 
 **The Argon2id check and the memory floor.** The check runs at 1 MiB, below the floor of ADR 0002 section 2.3. It is one function without arguments that uses published inputs. It cannot receive a password or a profile's parameters, so the floor for real passwords is unchanged.
 
-**Cost.** The limit is 10 ms per process in a release build on a Ryzen 7 7800X3D; 20 runs took a median of 3.2 ms and at most 4.4 ms.
+**Cost.** The limit is 10 ms per process in a release build on a Ryzen 7 7800X3D; 20 runs took a median of 3.2 ms and at most 4.4 ms. They were measured before the block tree was added, which hashes about 230 KB more.
 
 ## 3. Consequences
 

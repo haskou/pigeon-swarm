@@ -440,22 +440,6 @@ fn empty_and_65_byte_manifests_are_refused_before_hashing() {
 }
 
 #[test]
-fn a_descriptor_length_one_off_is_refused() {
-    let frozen = six_blocks();
-    let open = |object_len| {
-        VerifiedManifest::open_described(&frozen.root, object_len, &frozen.manifest).err()
-    };
-    assert_eq!(open(327_697), None);
-    assert_eq!(open(327_696), Some(ManifestError::DescribedLength));
-    assert_eq!(open(327_698), Some(ManifestError::DescribedLength));
-    // The checks of the manifest come first.
-    assert_eq!(
-        VerifiedManifest::open_described(&frozen.root, 1, &frozen.manifest[1..]).err(),
-        Some(ManifestError::RootMismatch)
-    );
-}
-
-#[test]
 fn a_range_stays_inside_the_object() {
     let manifest = six_blocks().open();
     let range = |first, count| manifest.range(first, count).err();

@@ -353,7 +353,9 @@ membership gate of 3.3.
 the node runs one more libp2p instance (`crates/node/src/private_network/instance.rs`): its own swarm, `PeerId`, key, port
 and connection counts, on a task of its own, over TCP, `pnet`, TLS and Yamux and nothing else
 (`crates/node/src/private_network/transport.rs`). It dials only the peers its owner lists, joins no DHT and serves no
-protocol but `identify`: clients reach the stores of the network through the client endpoint of the node
+protocol but `identify`, the forwarding between members
+([ADR 0040](0040-member-node-forwarding.md)) and, on a node with a store cap, the stored objects of the network
+([ADR 0009 section 2.10](0009-data-plane.md#210-objects-of-a-node)): clients reach the stores of the network through the client endpoint of the node
 ([ADR 0038](0038-client-access-to-the-networks-of-a-node.md)), and the replication of a private network is not built yet. A node
 without the key file warns and runs without that network. An instance that ends stops the node. The number of connections of each network is in
 [ADR 0031 section 11](0031-node-key-at-rest.md#11-decision-rows).

@@ -10,7 +10,8 @@
 //! section 5.1) and runs no node; `pigeon-node admission-token` issues, lists and
 //! revokes the admission tokens of the node on a data directory and runs no node;
 //! `pigeon-node network-member` adds, removes and lists the accounts of a private
-//! network, also beside the running node;
+//! network, also beside the running node; `pigeon-node object` stores, lists and removes
+//! the objects of the node, also beside it;
 //! `pigeon-node invitation create` makes the public invitation of a stopped node.
 //!
 //! `pigeon-node health` does not run a node: it exits 0 only if the node on the
@@ -48,14 +49,16 @@ use pigeon_node::{
     mailbox_v1::wiring::{NodeShared, build_public},
     network_member_cli::{self, MemberCommand},
     networks::open_networks,
-    node::{Node, NodeEvent},
+    node::{Node, NodeError, NodeEvent},
     nonce_source::{NonceSource, SystemNonceSource},
+    object_cli::{self, ObjectCommand},
+    objects::{self, ObjectServing, ObjectStoreError},
     peer_cache::{self, PeerCache},
-    private_network::{PrivateInstance, RunningNetworks, open_private_networks},
+    private_network::{OpenedNetwork, PrivateInstance, RunningNetworks, open_private_networks},
     status::unix_now,
     status_file::remove_status,
     status_publisher::StatusPublisher,
-    store::{MAILBOX_DB_FILE, SqliteMailboxStore},
+    store::{MAILBOX_DB_FILE, SqliteMailboxStore, StoreError},
 };
 use pigeon_node_charter::NodeCharter;
 use pigeon_platform::{
@@ -104,6 +107,7 @@ fn main() -> ExitCode {
             return run_admission_token(&config, network.as_ref(), command);
         }
         Some(Command::NetworkMember(command)) => return run_network_member(&config, command),
+        Some(Command::Object(command)) => return run_object(&config, command),
         Some(Command::InvitationCreate(request)) => return run_invitation_create(&config, request),
         Some(Command::OperatorKeyCreate) => return run_operator_key_create(&config),
         None => {}
@@ -202,6 +206,21 @@ fn run_network_member(config: &Config, command: &MemberCommand) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("pigeon-node network-member: {}", chain_text(&err));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `pigeon-node object`: the answer on stdout, the reason on stderr. It never starts the node.
+fn run_object(config: &Config, command: &ObjectCommand) -> ExitCode {
+    if let Err(err) = config.validate() {
+        eprintln!("pigeon-node object: {err}");
+        return ExitCode::FAILURE;
+    }
+    match object_cli::run(command, config, &mut std::io::stdout().lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("pigeon-node object: {}", chain_text(&err));
             ExitCode::FAILURE
         }
     }
@@ -324,6 +343,58 @@ fn log_derived_limits(config: &Config, store: &SqliteMailboxStore) {
     }
 }
 
+/// The mailboxes of the public network. The log then names the limits that follow from them.
+fn open_mailbox_store(config: &Config) -> Result<Arc<SqliteMailboxStore>, StoreError> {
+    let path = config.data_dir.join(MAILBOX_DB_FILE);
+    let store = SqliteMailboxStore::open(&path, config.store_limits())?;
+    log_derived_limits(config, &store);
+    Ok(Arc::new(store))
+}
+
+/// Before the node listens: no file of an object without a row stays (ADR 0009 section 2.10).
+fn sweep_objects(config: &Config) -> Result<(), ObjectStoreError> {
+    if let Some(files) = objects::sweep_at_start(&config.data_dir)? {
+        tracing::info!(files, "the files of objects without a row were deleted");
+    }
+    Ok(())
+}
+
+/// The publisher, which reports what the relay and the forwarders of the node pass on.
+fn counting_traffic(
+    publisher: StatusPublisher,
+    node: &Node,
+    private_instances: &[PrivateInstance],
+) -> StatusPublisher {
+    let private = private_instances
+        .iter()
+        .map(PrivateInstance::forwarding_counts);
+    let forwarding = private.chain([node.forwarding_counts()]).collect();
+    publisher
+        .counting_relayed(node.relayed_bytes())
+        .counting_forwarded(forwarding)
+}
+
+/// What serves the objects of the node, when its owner set a store cap.
+fn open_objects(config: &Config) -> Result<Option<ObjectServing>, Box<dyn std::error::Error>> {
+    if config.data_plane()?.store_cap.is_none() {
+        return Ok(None);
+    }
+    let limits = config.serve_limits()?;
+    Ok(Some(ObjectServing::open(&config.data_dir, limits)?))
+}
+
+/// The instances of the private networks `opened`, each with its own objects.
+fn private_instances(
+    config: &Config,
+    opened: Vec<OpenedNetwork>,
+    objects: Option<&ObjectServing>,
+) -> Result<Vec<PrivateInstance>, NodeError> {
+    let instances = PrivateInstance::build_all(config, opened)?.into_iter();
+    Ok(instances
+        .map(|instance| instance.serving_objects(objects))
+        .collect())
+}
+
 async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     config.validate()?;
     // Before anything is created: a refused invitation makes no data directory.
@@ -382,11 +453,8 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         bits = target.bits(),
         "the proof of work of the node key is ready"
     );
-    let store: Arc<SqliteMailboxStore> = Arc::new(SqliteMailboxStore::open(
-        &config.data_dir.join(MAILBOX_DB_FILE),
-        config.store_limits(),
-    )?);
-    log_derived_limits(&config, &store);
+    let store = open_mailbox_store(&config)?;
+    sweep_objects(&config)?;
     let publisher = StatusPublisher::new(
         config.data_dir.clone(),
         store.clone(),
@@ -414,18 +482,20 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let sweep_interval = config.intro_expiry_sweep_interval()?.get();
     let sweeping_networks = tokio::spawn(networks.expiry_sweeps(sweep_interval));
     let looking_for_members = tokio::spawn(networks.member_looks());
+    let objects = open_objects(&config)?;
     let node = Node::with_identity(&config, &identity, &own_proof)?
         .starting_from(cache, cache_file, invitation_entries)
         .serving_directory(directory.service())
         .serving_mailbox_v1(mailbox_v1.service)
-        .serving_networks(networks);
-    let private_instances = PrivateInstance::build_all(&config, private_networks)?;
+        .serving_networks(networks)
+        .serving_objects(objects.as_ref());
+    let private_instances = private_instances(&config, private_networks, objects.as_ref())?;
     // Frees the budget of expired intro blobs in queues nobody writes to or
     // reads; an expired blob is never served whether or not this ran.
     let sweeping = tokio::spawn(run_expiry_sweep(mailbox_v1.intro, sweep_interval));
 
     let (events, report) = mpsc::unbounded_channel();
-    let publisher = publisher.counting_relayed(node.relayed_bytes());
+    let publisher = counting_traffic(publisher, &node, &private_instances);
     let publishing = tokio::spawn(publisher.run(report, |event| {
         if let NodeEvent::Listening(addr) = event {
             println!("LISTEN {addr}");

@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0040 — Member-node forwarding: two nodes that cannot reach each other move bulk data through a third node of the same network, inside a channel that the third node cannot open
 
-- Status: **Accepted** (2026-12-27). Nothing of this ADR is built.
+- Status: **Accepted** (2026-12-27). The forwarder is built and runs on the public network and on each private one. The
+  two ends are built and tested, and no node runs them yet, because no node downloads blocks: no node asks a
+  forwarder, and each one refuses a delivery. Section 10 says what is where.
 - Custom construction: **yes, for external review.** The joined pair of streams, the 40-byte frame that opens it, the
   opening frame inside the end-to-end channel, and the use of the libp2p TLS handshake on a path that is no libp2p
   connection. No cryptography is added: the handshake is the one of every connection between nodes.
@@ -47,7 +49,7 @@ What the code has today, and what each rule below can hold on to:
 | A dial to a private, loopback or link-local address is refused on the public instance. | `check_dial`, `crates/net/src/dial_filter.rs` |
 | A node of the public network proves 28 bits of work with 9 bytes; a check costs about 4.2 µs. | `pigeon_crypto::node_pow`, ADR 0034 |
 | Each private network has a swarm, a key and a port of its own, and a gate that denies every connection it does not name. | `crates/node/src/private_network/` |
-| The node opens no data-plane stream, and no relay, DCUtR or AutoNAT runs. All of them come before forwarding. | `crates/node/src/node/swarm.rs` |
+| The node opens a data-plane stream only as a forwarder. No DCUtR and no AutoNAT runs; both come before forwarding. The circuit relay is built and off by default, and a node that nobody can reach asks up to 3 for a place. | `crates/node/src/node/swarm.rs`, `crates/node/src/forwarding/` |
 
 ## 2. Decision
 
@@ -83,8 +85,9 @@ kept, and the oldest leaves first.
 - *Private network.* It has no circuit relay. The candidates are the members to which the requester holds a connection.
 
 The requester takes at most 3 candidates on the public network and at most 8 on a private one, the most peers that a
-private network lists, in random order. It skips one whose address `check_dial` refuses, and a second one in the same
-IPv4 /16 or IPv6 /32. Each dial is pinned to the `PeerId` of the relay in the circuit address. Each try, from its dial
+private network lists, in random order. It skips one whose address is not an IP address with `/tcp/<port>` or
+`/udp/<port>/quic-v1`, one that `check_dial` refuses, and a second one in the same IPv4 /16 or IPv6 /32, where an IPv4
+address behind NAT64 counts as that IPv4 address. Each dial is pinned to the `PeerId` of the relay in the circuit address. Each try, from its dial
 to the opening frame of section 2.4, has 10 s. So at the default handshake timeout a requester has an open path, or
 knows that there is none, at the latest 45 s after it began on the public network (15 + 3 × 10) and 85 s on a private
 one (5 + 8 × 10), when no forwarder stalls a path that it opened. The timeout of a range in the block protocol starts
@@ -211,7 +214,7 @@ bytes (AG1, AG5), so the forwarder cannot swap them. It gives each end the proof
 the forwarder. And it separates a forwarded path from a connection: the TLS handshake of the two is the same, so a
 hostile forwarder could try to join a forwarded path at one end with an ordinary listener or dialer at the other. An
 ordinary connection starts with the header of multistream-select, whose first byte is `0x13`; here it is `0x01`. Each
-side refuses the first byte of the other. This is read from the two formats; the build work tests it in both
+side refuses the first byte of the other. This is read from the two formats and tested in both
 directions.
 
 ### 2.5 (e) What the forwarder may do with a request
@@ -314,7 +317,9 @@ target for this object. When nobody is left, the result is the typed `ObjectUnav
 [ADR 0033 §2.6](0033-swarm-placement-capacity-and-loss.md#26-rule-e-loss-handling-and-objectunavailable).
 
 There is no fallback to the circuit relay, and every wait has a limit, so no request hangs. A path closes when either
-hop closes, when it is idle, when it is too old, when it has moved its bytes or when the daily bytes run out. Idle means
+hop closes, when it is idle, when it is too old, when it has moved its bytes or when the daily bytes run out. The
+forwarder sees that a hop closed when it reads from it or writes to it. While the other hop takes nothing it does
+neither, and then the idle time ends the path. Idle means
 something else at each place: at the forwarder, no byte for 30 s; at the target, no finished block for 30 s, or no
 finished answer of a reconciliation. The requester does not wait for either: it ends a silent path at the timeout of the
 range that it asked for, and that is a failed try unless the path had done its work.
@@ -384,7 +389,7 @@ default and its bounds hold for each instance. "Attacker" says what somebody gai
 | 24 | Paths per source prefix and target, by levels | 1; for an IPv6 /32 it is 2 | 1 to 8 | two paths to one target go through two forwarders | a quarter of a link |
 | 11 | Bytes per path, both directions | 64 MiB | 8 MiB to 1 GiB, at most row 15 / 8 | 15 ranges of 4 MiB and the overhead of TLS. In a path of 4 MiB a full range would never fit | none; a longer transfer opens a new path |
 | 12 | Life of a path | 10 min | 1 to 60 min | 64 MiB in 600 s need 0.89 Mbit/s, a slow home upload | holds a path for 10 min |
-| 13 | Idle time of a path (at the target: no finished block) | 30 s | 10 to 120 s | the request timeout of the node | with a target of his own, one byte every 30 s. With an honest target, 256 KiB every 30 s = 70 kbit/s, and an object that the target has |
+| 13 | Idle time of a path (at the target: no finished block) | 30 s | 10 to 120 s | the request timeout of the node | with a target of his own, one byte every 30 s. With an honest target, one block every 30 s: 70 kbit/s with blocks of 256 KiB and 17.5 kbit/s with blocks of 64 KiB, and an object that the target has |
 | 14 | Buffer per direction | 64 KiB | constant | four TLS records; the window of a hop already holds 256 KiB | in row 8 |
 | 15 | Bytes per 24 h, a bucket that refills steadily | 10 GiB in all, an eighth of it (1.25 GiB) per source prefix, by levels | 1 GiB to 1 TiB; the share is derived | 10 GiB a day is 0.99 Mbit/s in and the same out, on average | 8 prefixes use up the day; it costs them 10 GiB of traffic |
 | 16 | Requests per source prefix, by levels | burst 8, then 6 a minute | burst 1 to 64, 1 to 60 a minute | 60 in 10 min, where a path of row 12 needs one | 6 lookups a minute in a table in memory |
@@ -411,10 +416,14 @@ see the use of another. The node guide names the sum over all instances.
 **Memory in all**, without the windows of the streams: 2 + 2.44 + 2.44 = 6.9 MiB for the public instance and at most
 0.5 + 6.5 + 2.44 = 9.4 MiB for each private network.
 
-**How fast is it?** Not measured. A stream moves at most its window in one round trip, so a path is limited by the
+**How fast is it?** A stream moves at most its window in one round trip, so a path is limited by the
 slower hop: at 50 ms, 256 KiB / 0.05 s = 5 MiB/s, about 42 Mbit/s. A requester gets one path to a target through each
-forwarder and at most two in all, so twice that needs two forwarders. The build work measures a transfer through a
-forwarder against a direct one.
+forwarder and at most two in all, so twice that needs two forwarders. The work of the
+processors is not the limit. Measured on 2026-12-28 on one Ryzen 7 7800X3D, optimized build, TCP over loopback, all
+nodes in one process: 1 GiB moved in 5 rounds at 594 to 678 MiB/s through a forwarder and at 806 to 1765 MiB/s directly,
+and one inner handshake took 0.82 ms for both ends together (median of 500). Each hop was a TLS connection without
+`yamux` and without network delay, so this is what the encryption and the copying cost and not the speed between two
+homes, which is not measured.
 
 ## 4. Security
 
@@ -451,9 +460,8 @@ forwarder. Threat model section 2.1 has the row.
 - *Attacker:* somebody with 8 IPv4 addresses (or 8 IPv6 /48s in 2 /32s) and 4 nodes of his own fills the 16 public paths
   of a forwarder and keeps them with one byte every 30 s. The same 8 addresses can do it at every forwarder at once, so
   another forwarder is no way out. With 8 prefixes he also uses up the 10 GiB of a day.
-- *Bound today:* nothing forwards yet, and the switch is off by default. In the design the damage stays in forwarding: 2
-  MiB of buffers, at most 28 places among the pending bulk streams, 10 GiB in and out a day on average and 20 GiB in the
-  worst 24 h. The same 8 addresses can hold all 118 connection slots of a node today (threat model section 2.9), so this
+- *Bound today:* the switch is off by default. The damage stays in forwarding: 2 MiB of buffers, at most 28 places among
+  the pending bulk streams, 10 GiB in and out a day on average and 20 GiB in the worst 24 h. The same 8 addresses can hold all 118 connection slots of a node today (threat model section 2.9), so this
   adds no cheaper attack. Availability only.
 - *Closes it:* the distributed denial-of-service run of milestone M5, which measures it before the default can change.
   No work closes the general case: addresses are cheap.
@@ -466,8 +474,8 @@ forwarder. Threat model section 2.1 has the row.
   the time, so 6 addresses hold the 9 paths, with 2 `PeerId`s for their connections. On a private network a target with
   8 links has 24 paths for strangers, reachable or not: 3 addresses and 12 `PeerId`s take them, and no node proof is
   asked there. The nodes that need a forwarder then get nothing from it.
-- *Bound today:* nothing forwards yet. In the design a listed peer keeps one path on each link, and a path ends after 10
-  minutes. Requesters that reach the target directly are not affected, and other holders have the object. Availability
+- *Bound today:* no node is a target yet. The code keeps one path of each link for the listed peers, and a path ends after
+  10 minutes. Requesters that reach the target directly are not affected, and other holders have the object. Availability
   only.
 - *Closes it:* placement (milestone M2.5), which never picks a holder that it cannot reach directly, so no object
   depends on such a node. On a private network the membership gate (milestone M3), because only members can ask. On the
@@ -542,7 +550,7 @@ What the build work has to respect:
 
 1. How many bulk streams a connection holds, and what that does to the memory of a node: the bulk-stream work, before
    the build of this ADR.
-2. The cost of one inner handshake and the speed of a path are not measured: the build work measures both.
+2. The speed of a path between two real networks is not measured. What a path costs the processors is (section 3).
 3. The default of the switch: not before the distributed denial-of-service run of milestone M5.
 
 ## 8. Sources
@@ -559,7 +567,8 @@ What the build work has to respect:
 - The connection of a relay reservation stays open at both ends: read in the handlers of the relay server and the relay
   client in the `rust-libp2p` repository (`protocols/relay/src`, branch `master`, 2026-12-27). The relay work checks it
   again in the release that it pins.
-- Nothing was run for this ADR. Every number of section 3 is computed or decided, none is measured.
+- Every value of the table in section 3 is computed or decided, none is measured. The speed and the cost of a handshake
+  below it are measured, with a program that is not kept.
 
 ## 9. Decision rows
 
@@ -567,3 +576,37 @@ What the build work has to respect:
 |---|---|
 | Member-node forwarding (decided on 2026-12-27) | Two nodes of one network that cannot reach each other move bulk data through a third node of the same libp2p instance: `/pigeon/member-forwarding/1`, one stream on each hop joined at the forwarder, and inside it the libp2p TLS of every node connection from end to end, with no `pnet` inside (sections 2.3, 2.4, 2.8). A target takes paths only over its links and the forwarder never dials (sections 2.1, 2.5). One hop, never through the circuit relay (sections 2.7, 2.9). The block protocol and the reconciliation of a swarm are forwarded, nothing else (section 2.12). The values are those of section 3 |
 | `--member-forwarding` (decided on 2026-12-27) | Off by default. The distributed denial-of-service run of milestone M5 is the earliest point to change it (section 2.2) |
+
+## 10. As built
+
+| Part | Where |
+|---|---|
+| The three frames and the answer codes (section 2.4) | `crates/proto/src/member_forwarding.rs`, with their bytes written out in `member_forwarding/tests.rs` |
+| Every value of section 3, checked as one type | `crates/net/src/forwarding/limits.rs`; the three options in `crates/node/src/config/member_forwarding.rs` |
+| The hops and the joiner | `crates/net/src/forwarding/hop.rs`, `join.rs` |
+| The inner channel: the TLS of the connections, the comparison of the proven `PeerId`, the opening frames (section 2.3) | `crates/net/src/forwarding/inner.rs` |
+| The requester: what it keeps and which forwarders it takes (section 2.1), and a target behind its forwarders as one source of a download (section 2.9) | `crates/net/src/forwarding/requester.rs`, `path.rs` |
+| The forwarder: its checks, its links, the bytes of the day, its loop | `crates/node/src/forwarding/admission.rs`, `links.rs`, `carrier.rs`; `crates/node/src/daily_bytes.rs` |
+| The target: its links, its paths, the rate of deliveries (section 2.6) | `crates/node/src/forwarding/target.rs` |
+| The gate of an end (section 2.10) | `crates/node/src/forwarding/ends.rs` |
+
+How the text above is read where it leaves a choice:
+
+- **One source for each target.** All forwarders of a target are one source of a download, with at most two streams. A
+  forwarder that failed is not asked again for the same object. When every place is taken the source says so and is asked
+  later; when no forwarder is left the target is out for the object.
+- **A whole range** counts when its last block is verified. A path on which nothing was asked is no failed try: nothing
+  was missing for it.
+- **The time of the inner handshake** covers the opening frames. It runs inside the time of a try (row 6).
+- **On a private network** an opening frame with a node proof is refused, and any key that proves something is taken: the
+  gate there judges the connection of the hop (section 2.10).
+- **The links of a private target** are the connections that the instance dialed. It keeps them open at its end with the
+  switch in either position; the other end keeps them only when it forwards. The links of a public target need the
+  reservations of a node at relays.
+
+- **Hole punching** counts as failed at once while a node does not do it (row 2).
+- **A relayed connection** never carries a stream of a path, so a source behind one has no stream to give and must not be
+  offered to a download.
+
+What is not wired, because no node downloads blocks: the two rounds of section 2.1 before the fallback, the
+dial to a forwarder that an address names, and the streams that a forwarder brings to a target.

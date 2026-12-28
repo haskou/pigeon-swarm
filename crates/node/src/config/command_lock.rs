@@ -5,9 +5,9 @@
 //! while it is held (a node serves or another command runs) and holds it for
 //! its whole run.
 //!
-//! `health` (it reads the status file only) and `operator-key create` (it
-//! writes only outside the data directory) take no lock and run beside a
-//! serving node. A command never creates the data directory: a missing one is
+//! `health` (it reads the status file only), `operator-key create` (it writes
+//! only outside the data directory), `network-member` and `object` (they read
+//! no key file) take no lock and run beside a serving node. A command never creates the data directory: a missing one is
 //! an error, so no command makes a half state that the first start would find.
 
 use std::path::Path;

@@ -148,7 +148,7 @@ impl BlockSource for Holding {
 }
 
 /// The provider of a node.
-struct Shelf(Arc<Holder>);
+pub(super) struct Shelf(pub(super) Arc<Holder>);
 
 impl BlockProvider for Shelf {
     type Object = Lent;
@@ -162,7 +162,7 @@ impl BlockProvider for Shelf {
 }
 
 /// The object during one answer.
-struct Lent(Arc<Holder>);
+pub(super) struct Lent(Arc<Holder>);
 
 impl Lent {
     fn block(&self, index: u64) -> Option<&Vec<u8>> {
@@ -208,7 +208,7 @@ impl ServedObject for Lent {
 }
 
 /// The verifier of the block protocol over the real check.
-pub(super) struct Checked(pub(super) VerifiedManifest);
+pub(crate) struct Checked(pub(crate) VerifiedManifest);
 
 impl BlockVerifier for Checked {
     type Range = RangeVerifier;

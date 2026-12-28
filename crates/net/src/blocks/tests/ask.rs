@@ -84,6 +84,23 @@ async fn verified_blocks_come_with_index_and_last_flag() {
     }
 }
 
+/// Also when the caller asks for nothing more on the stream, so a path that brought all
+/// that was left did its work (ADR 0040 section 2.9).
+#[tokio::test(start_paused = true)]
+async fn a_range_is_one_progress_of_its_stream_with_its_last_block() {
+    let object = four_blocks();
+    let (mut stream, other) = stream(object.answer(1, 3), Then::Wait);
+    let (range, timeouts) = (range(1, 3), timeouts());
+    let asked = ask_range(&mut stream, object.root(), range, &object, &timeouts);
+    let mut receiving = asked.now_or_never().expect("a sent request").unwrap();
+    let mut reports = Vec::new();
+    for _ in 0..4 {
+        receiving.next().now_or_never().expect("no wait").unwrap();
+        reports.push(other.progress().len());
+    }
+    assert_eq!(reports, [0, 0, 1, 1]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_block_that_the_verifier_refuses_is_not_handed_out_and_nothing_more_is_read() {
     let object = four_blocks();

@@ -17,9 +17,9 @@ const MINUTE: u32 = 60;
 /// Minutes in an hour, the unit of the rates.
 const MINUTES_PER_HOUR: u32 = 60;
 
-/// The least `--max-streams-per-connection` of a relay: below it the connection to a guest
-/// has no room for the request of the guest and two circuits to it.
-const MIN_STREAMS: u32 = 3;
+/// The least `--max-streams-per-connection` of a relay and of its guest: below it the
+/// connection between them has no room for the request of the guest and two circuits to it.
+pub(crate) const MIN_STREAMS: u32 = 3;
 
 /// The numbers as they are given; [`RelayLimits::new`] validates them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

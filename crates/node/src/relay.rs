@@ -6,7 +6,14 @@
 //! bytes. What a place costs and who gets one is decided here: [`limits`] is the one
 //! validated type of the numbers, [`admission`] gives out the places, and [`server`]
 //! holds what the swarm needs to run the relay and at which addresses it answers.
+//!
+//! The other side is a node that asks: [`reachability`] says whether it needs a relay,
+//! [`reservations`] which relays it asks, and [`circuit_dials`] when it dials a peer behind
+//! one.
 
 pub mod admission;
+pub mod circuit_dials;
 pub mod limits;
+pub mod reachability;
+pub mod reservations;
 pub mod server;

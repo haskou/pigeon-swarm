@@ -26,6 +26,7 @@ use tokio::{sync::mpsc, time::MissedTickBehavior};
 
 use crate::{
     config::MailboxAdmissionMode,
+    forwarding::ForwardingCounts,
     node::NodeEvent,
     registry::{AdmissionPolicy, MailboxRegistry},
     status::{NodeStatus, unix_now},
@@ -50,8 +51,10 @@ pub struct StatusPublisher {
     registered_mailboxes: u64,
     /// Whether the last count read failed, to log a change once.
     count_was_readable: bool,
-    /// The bytes that the node passed on as a relay.
+    /// The bytes that went through circuits at the node, as their relay or as one end.
     relayed_bytes: Arc<AtomicU64>,
+    /// What each instance of the node passed on between two others.
+    forwarding: Vec<ForwardingCounts>,
 }
 
 impl StatusPublisher {
@@ -80,14 +83,29 @@ impl StatusPublisher {
             registered_mailboxes: 0,
             count_was_readable: true,
             relayed_bytes: Arc::default(),
+            forwarding: Vec::new(),
         }
     }
 
-    /// Reports the bytes that `relayed` counts as the bytes the node passed on as a relay.
+    /// Reports the bytes that `relayed` counts as those that went through circuits at the
+    /// node.
     #[must_use]
     pub fn counting_relayed(mut self, relayed: Arc<AtomicU64>) -> Self {
         self.relayed_bytes = relayed;
         self
+    }
+
+    /// Reports the sums of `forwarding`, one for each instance of the node.
+    #[must_use]
+    pub fn counting_forwarded(mut self, forwarding: Vec<ForwardingCounts>) -> Self {
+        self.forwarding = forwarding;
+        self
+    }
+
+    /// The sum of one count over the instances of the node.
+    fn forwarding_sum(&self, count: fn(&ForwardingCounts) -> u64) -> u64 {
+        let counts = self.forwarding.iter().map(count);
+        counts.fold(0, u64::saturating_add)
     }
 
     /// Updates the set of listen addresses and the count of authenticated
@@ -133,6 +151,8 @@ impl StatusPublisher {
             max_mailboxes,
             authenticated_peers: self.authenticated_peers,
             relay_bytes: self.relayed_bytes.load(Ordering::Relaxed),
+            forwarded_bytes: self.forwarding_sum(ForwardingCounts::bytes),
+            forwarding_refused: self.forwarding_sum(ForwardingCounts::refused),
         }
     }
 
@@ -355,6 +375,20 @@ mod tests {
         relayed.store(65_536, std::sync::atomic::Ordering::SeqCst);
 
         assert_eq!(publisher.snapshot(2).relay_bytes, 65_536);
+    }
+
+    #[test]
+    fn the_status_has_the_sums_of_what_every_instance_forwarded_and_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let instances = [(65_536, 1), (4_096, 2)];
+        let counts = instances.map(|(bytes, refused)| ForwardingCounts::of(bytes, refused));
+        let mut publisher =
+            publisher(&dir, SwitchableStore::new()).counting_forwarded(counts.to_vec());
+        let status = publisher.snapshot(1);
+        assert_eq!(
+            (status.forwarded_bytes, status.forwarding_refused),
+            (69_632, 3)
+        );
     }
 
     #[test]

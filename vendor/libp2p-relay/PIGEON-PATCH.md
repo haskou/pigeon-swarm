@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Pigeon Swarm patch of `libp2p-relay` 0.22.0
 
-`vendor/libp2p-relay` is the crates.io release `libp2p-relay` 0.22.0 with six changes. The wire
+`vendor/libp2p-relay` is the crates.io release `libp2p-relay` 0.22.0 with seven changes. The wire
 format, the messages, the status codes and the protocol names are those of the release, so a patched
 end and a released one work together. The root manifest and `fuzz/Cargo.toml` point
 `[patch.crates-io]` at this folder. Of the programs only `pigeon-node` turns the feature `relay` of
@@ -24,8 +24,8 @@ holds the reviewed sha256 of `SHA256SUMS`; a changed file fails `just guards-sca
   the patched files keep it.
 - To read only the changed lines, unpack the `.crate` beside this folder and run
   `diff -ru libp2p-relay-0.22.0 vendor/libp2p-relay`. Each change carries a comment
-  `pigeon: R-C|R-P|R-A|R-T|R-E|R-L, <reason>` at its main place. `PIGEON-PATCH.md`, `SHA256SUMS` and
-  `src/behaviour/config.rs` are the added files; `src/behaviour/rate_limiter.rs` is the removed one.
+  `pigeon: R-C|R-P|R-A|R-T|R-E|R-L|R-W, <reason>` at its main place. `PIGEON-PATCH.md`,
+  `SHA256SUMS` and `src/behaviour/config.rs` are the added files; `src/behaviour/rate_limiter.rs` is the removed one.
 
 ## Every changed place
 
@@ -46,6 +46,9 @@ holds the reviewed sha256 of `SHA256SUMS`; a changed file fails `just guards-sca
 | R-E | `src/protocol/outbound_hop.rs` | `RESERVATION_SECS` and its check in `make_reservation` |
 | R-L | `src/protocol/outbound_hop.rs` | the addresses of the answer are not read |
 | R-L | `src/priv_client.rs`, `src/priv_client/handler.rs`, `src/priv_client/transport.rs` | the listener holds its one address; the handler no longer passes addresses or the local `PeerId` |
+| R-W | `src/priv_client/transport.rs` | `Listener::close` closes its channel |
+| R-W | `src/priv_client.rs` | `poll` skips a request that nobody waits for; a circuit without a connection to its relay fails |
+| R-W | `src/priv_client/handler.rs` | `In::Reserve` for a listener that closed asks for nothing |
 
 ## Change R-C: an exact byte cap, and a counter
 
@@ -127,6 +130,29 @@ The release makes a listen address of every address in the answer, so a relay co
 announce the addresses of others. Here the listener reports one address, the relay address given to
 `listen_on` with the `PeerId` of the relay and of the client. The addresses in the answer are not read.
 
+## Change R-W: a request that nobody waits for is dropped, and a circuit never dials its relay
+
+`listen_on` and `dial` put a request into a queue that the behaviour reads later. In the release,
+`remove_listener` leaves that request in the queue. When the connection to the relay is gone by then,
+the behaviour dials the relay for it, or asks on another connection to the same relay. So a relay that
+answers and closes at once could make this node dial it again and again at the speed of the relay, and
+hold a reservation that no listener stands for.
+
+- A listener that closes closes its channel, whichever way it closes. The behaviour skips a request
+  for a closed listener before it dials or asks. When the listener closes while the relay is dialed
+  for it, the new connection asks for nothing.
+- The same holds for the dial of a circuit that was given up before the behaviour read its request.
+- A circuit is opened only over a connection to the relay that is already there. Without one its dial
+  fails. The release dials the relay itself. The program that runs this crate reserves streams on
+  that connection before it dials a circuit, and on a connection made here it could reserve none.
+
+`listen_on` for a relay without a connection still dials that relay, as in the release.
+
+Two windows stay, both without a new dial. A stream that is already open to the relay is not closed
+when its listener or dial is given up: it ends with the answer of the relay, after 60 seconds at the
+latest. And a circuit is opened on the first connection to the relay at that moment, also when the
+program had another one in mind that closed just before.
+
 ## Tests
 
 `crates/node/tests/relay_patch.rs` drives every change with real connections over loopback. Where the
@@ -144,6 +170,8 @@ other end has to break the rules, the test speaks the protocol by hand.
 | R-T | the tests named `…_holds_a_place_for_the_life_of_a_circuit`, `the_time_that_the_target_took_to_answer_is_part_of_the_life_of_a_circuit` |
 | R-E | `a_relay_that_answers_an_endless_reservation_does_not_stop_its_client`, `a_client_takes_a_reservation_of_two_minutes_to_two_hours_and_no_other` |
 | R-L | `a_client_listens_on_its_own_circuit_address_and_on_none_that_the_relay_names` |
+| R-W, a listener | `a_listener_that_is_removed_before_the_relay_was_asked_asks_nobody_and_dials_nobody`, `a_listener_that_is_removed_while_its_relay_is_dialed_asks_nobody` |
+| R-W, a circuit | `a_circuit_without_a_connection_to_its_relay_fails_and_dials_nobody`, `a_circuit_that_was_given_up_before_its_request_was_read_opens_no_stream` |
 | the whole path | `two_clients_reach_each_other_through_the_relay` |
 
 No test reaches two of the events that R-P drops, a request for a reservation and a timeout on a
@@ -164,4 +192,5 @@ Nothing has been sent upstream. Remove this folder, its row of `VENDORED_PACKAGE
 - one time limit covers a circuit from its request to its end;
 - no message of a peer or of a relay can cause a panic;
 - a client announces no address that only the relay named;
+- a request whose listener or dial is gone is dropped, and no circuit dials its relay;
 - `crates/node/tests/relay_patch.rs` passes with nothing but renamed settings.

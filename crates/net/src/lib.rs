@@ -13,9 +13,10 @@
 //! reserve from, [`notify`] the stream layer of the two notify protocols
 //! (ADR 0036), [`bulk`] the stream layer of large transfers with its limits
 //! (ADR 0009 section 2.8), [`blocks`] the block protocol that runs on such a
-//! stream (ADR 0009 section 2.9), and [`transport`] the stream limit and the
-//! windows of a node connection and of a client connection (ADR 0021 section
-//! 2.14).
+//! stream (ADR 0009 section 2.9), [`forwarding`] the path through a third node
+//! that carries it (ADR 0040), [`relayed`] the end of a connection through a
+//! circuit relay, and [`transport`] the stream limit and the windows of a node
+//! connection and of a client connection (ADR 0021 section 2.14).
 
 pub mod answer;
 pub mod blocks;
@@ -23,8 +24,10 @@ pub mod budget;
 pub mod bulk;
 pub mod dial_filter;
 pub mod directory;
+pub mod forwarding;
 pub mod mailbox_v1;
 pub mod notify;
+pub mod relayed;
 pub mod transport;
 
 #[cfg(test)]

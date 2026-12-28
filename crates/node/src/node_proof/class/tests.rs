@@ -8,6 +8,8 @@ use libp2p::core::Endpoint;
 
 use super::*;
 
+mod relayed;
+
 /// The ids of ADR 0018 section 3.3 and ADR 0036 section 2.2, written out: a
 /// test does not take them from the code under test.
 const CLIENT_PROTOCOLS: [&str; 4] = [
@@ -17,9 +19,11 @@ const CLIENT_PROTOCOLS: [&str; 4] = [
     "/pigeon/intro-notify/1",
 ];
 
+const IDENTIFY_PROTOCOLS: [&str; 2] = ["/ipfs/id/1.0.0", "/ipfs/id/push/1.0.0"];
+
 const NODE_PROTOCOLS: [&str; 4] = [
-    "/ipfs/id/1.0.0",
-    "/ipfs/id/push/1.0.0",
+    "/libp2p/circuit/relay/0.2.0/hop",
+    "/libp2p/circuit/relay/0.2.0/stop",
     "/ipfs/kad/1.0.0",
     "/pigeon/not-a-protocol/1",
 ];
@@ -54,12 +58,16 @@ fn each_protocol_has_its_kind() {
     for client in CLIENT_PROTOCOLS {
         assert_eq!(stream_kind(client), StreamKind::Client, "{client}");
     }
+    for identify in IDENTIFY_PROTOCOLS {
+        assert_eq!(stream_kind(identify), StreamKind::Identify, "{identify}");
+    }
     for other in NODE_PROTOCOLS {
         assert_eq!(stream_kind(other), StreamKind::Other, "{other}");
     }
     // A prefix or a suffix of a client protocol is not one.
     assert_eq!(stream_kind("/pigeon/mailbox/10"), StreamKind::Other);
     assert_eq!(stream_kind("/pigeon/mailbox/"), StreamKind::Other);
+    assert_eq!(stream_kind("/ipfs/id/push/1.0.00"), StreamKind::Other);
 }
 
 #[test]
@@ -108,18 +116,24 @@ fn a_client_class_connection_takes_only_client_streams_and_is_never_asked_for_a_
 fn the_node_opens_no_stream_on_a_client_class_connection() {
     let mut state = inbound();
     state.on_inbound(StreamKind::Client);
-    assert_eq!(state.on_outbound(), Outbound::Drop);
+    assert_eq!(state.on_outbound(StreamKind::Other), Outbound::Drop);
 }
 
 #[test]
 fn an_outbound_stream_waits_until_the_class_is_decided() {
-    assert_eq!(inbound().on_outbound(), Outbound::Hold);
-    assert_eq!(outbound_opener().on_outbound(), Outbound::Hold);
+    assert_eq!(inbound().on_outbound(StreamKind::Other), Outbound::Hold);
+    assert_eq!(
+        outbound_opener().on_outbound(StreamKind::Other),
+        Outbound::Hold
+    );
     let mut pending = inbound();
     pending.on_inbound(StreamKind::Proof);
     assert_eq!(pending.class(), ConnectionClass::NodePending);
-    assert_eq!(pending.on_outbound(), Outbound::Hold);
-    assert_eq!(verified(inbound()).on_outbound(), Outbound::Open);
+    assert_eq!(pending.on_outbound(StreamKind::Other), Outbound::Hold);
+    assert_eq!(
+        verified(inbound()).on_outbound(StreamKind::Other),
+        Outbound::Open
+    );
 }
 
 #[test]
@@ -140,7 +154,7 @@ fn a_refused_proof_closes_the_connection() {
     state.on_inbound(StreamKind::Proof);
     state.on_proof(false);
     assert_eq!(state.class(), ConnectionClass::Closed);
-    assert_eq!(state.on_outbound(), Outbound::Drop);
+    assert_eq!(state.on_outbound(StreamKind::Other), Outbound::Drop);
     assert!(!state.listens_for(StreamKind::Client));
 }
 
@@ -257,10 +271,10 @@ fn an_outbound_opener_reaches_the_node_class_through_its_own_exchange() {
     let mut state = outbound_opener();
     state.on_proof_opened();
     assert_eq!(state.class(), ConnectionClass::NodePending);
-    assert_eq!(state.on_outbound(), Outbound::Hold);
+    assert_eq!(state.on_outbound(StreamKind::Other), Outbound::Hold);
     state.on_proof(true);
     assert_eq!(state.class(), ConnectionClass::Node);
-    assert_eq!(state.on_outbound(), Outbound::Open);
+    assert_eq!(state.on_outbound(StreamKind::Other), Outbound::Open);
 }
 
 #[test]

@@ -32,6 +32,7 @@ pub use test_dial::TestDialOutcome;
 pub use verified::VerifiedOutbound;
 
 pub(crate) use address::pinned_peer;
+pub(crate) use entry::GROUP_LENGTHS;
 pub(crate) use file::encode_entries;
 
 use entry::group_of;

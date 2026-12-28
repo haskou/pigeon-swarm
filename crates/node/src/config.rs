@@ -20,6 +20,7 @@ mod admission_token_command;
 mod builder;
 pub mod command_lock;
 mod connection_limits;
+mod data_plane;
 mod definition;
 mod dial_policy;
 mod directory_budgets;
@@ -34,10 +35,12 @@ mod linking;
 mod mailbox_admission;
 mod mailbox_budgets;
 mod mailbox_jobs;
+mod member_forwarding;
 mod network_id;
 mod network_member_command;
 mod node_proof;
 mod notify_limits;
+mod object_command;
 pub mod operator_key;
 mod peer_cache;
 mod port_range;
@@ -52,6 +55,7 @@ mod write;
 pub const DEFAULT_MAX_TOTAL_BYTES: u64 = 1 << 30;
 
 pub use connection_limits::{MAX_PARKED_REQUEST_BUCKETS_CAP, MAX_STREAMS_PER_CONNECTION};
+pub use data_plane::{DataPlaneArgs, DataPlaneError, DataPlaneLimits};
 pub use dial_policy::DialArgs;
 pub use directory_budgets::{DirectoryBudgetArgs, DirectoryBudgets, DirectoryBudgetsError};
 pub use handle_limits::HandleArgs;
@@ -64,8 +68,10 @@ pub use mailbox_jobs::{
     MailboxJobArgs, MailboxJobLimits, MailboxJobLimitsError, READ_SLOT_BYTES, REGISTER_SLOT_BYTES,
     WRITE_SLOT_BYTES,
 };
+pub use member_forwarding::MemberForwardingArgs;
 pub use node_proof::{NodeProofArgs, NodeProofError, NodeProofPolicy};
 pub use notify_limits::{NotifyArgs, NotifyLimits, NotifyLimitsError};
+pub(crate) use object_command::object_root;
 pub use peer_cache::PeerCacheArgs;
 pub use port_range::{
     DEFAULT_PORT_RANGE_END, DEFAULT_PORT_RANGE_START, HIGHEST_PORT, LOWEST_PORT, PortRange,
@@ -74,7 +80,7 @@ pub use port_range::{
 pub use private_networks::{
     MAX_PRIVATE_PEERS, PrivateNetwork, PrivateNetworkArgs, PrivateNetworksError,
 };
-pub use relay::RelayArgs;
+pub use relay::{RelayArgs, RelayClient, RelayClientError};
 pub use stored_shares::{SetLimits, SetLimitsError};
 pub use verification_limits::VerificationArgs;
 pub use write::WriteArgs;
@@ -87,6 +93,7 @@ use crate::{
     intro::sweep::{ExpirySweepInterval, SweepIntervalError},
     invitation_cli::InvitationRequest,
     network_member_cli::MemberCommand,
+    object_cli::ObjectCommand,
     peer_cache::pinned_peer,
     records::{
         prekeys::{PrekeyLimits, PrekeyLimitsError},
@@ -144,6 +151,9 @@ pub enum Command {
     /// Add, remove or list the accounts of a private network of the node on
     /// `--data-dir`; see [`crate::network_member_cli`].
     NetworkMember(MemberCommand),
+    /// Store, list or remove the objects of a network of the node on `--data-dir`; see
+    /// [`crate::object_cli`].
+    Object(ObjectCommand),
     /// Make a public invitation for the node on `--data-dir`; see
     /// [`crate::invitation_cli`].
     InvitationCreate(InvitationRequest),
@@ -403,6 +413,13 @@ pub struct Config {
     /// (networks design section 4.3.5).
     pub relay: RelayArgs,
 
+    /// The cap on the objects that the node stores, and the block size of the ones
+    /// it makes (ADR 0009 section 2.10).
+    pub data_plane: DataPlaneArgs,
+    /// Whether this node passes data on between two others, and how much of it (ADR 0040
+    /// section 3).
+    pub forwarding: MemberForwardingArgs,
+
     /// Seconds between refreshes of the health status the node publishes.
     pub status_interval_secs: u64,
 
@@ -533,7 +550,7 @@ impl Config {
         self.node_proof_policy()
             .map_err(|error| error.to_string())?;
         self.peer_cache_cap().map_err(|error| error.to_string())?;
-        self.relay_limits().map_err(|error| chain_text(&error))?;
+        self.validate_carried_data()?;
         if self.status_interval_secs == 0 {
             return Err("--status-interval-secs must be greater than zero".to_owned());
         }
@@ -542,6 +559,17 @@ impl Config {
                 "--status-max-age-secs must be greater than --status-interval-secs".to_owned(),
             );
         }
+        Ok(())
+    }
+
+    /// Refuses the options of what the node carries or stores for others: the relay, its
+    /// other side, the objects and the forwarding.
+    fn validate_carried_data(&self) -> Result<(), String> {
+        self.relay_limits().map_err(|error| chain_text(&error))?;
+        self.relay_client().map_err(|error| chain_text(&error))?;
+        self.data_plane().map_err(|error| error.to_string())?;
+        self.check_member_forwarding()?;
+        self.serve_limits().map_err(|error| error.to_string())?;
         Ok(())
     }
 

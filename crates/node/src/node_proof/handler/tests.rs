@@ -32,6 +32,8 @@ use crate::{
     },
 };
 
+mod relayed;
+
 const MAILBOX: &str = "/pigeon/mailbox/1";
 const IDENTIFY: &str = "/ipfs/id/1.0.0";
 

@@ -19,7 +19,7 @@ use pigeon_net::answer::CountingSender;
 
 /// How often the counters are written and reset: one line per protocol per
 /// minute at most (spec section 4.5).
-pub(super) const SUMMARY_INTERVAL: Duration = Duration::from_secs(60);
+pub(crate) const SUMMARY_INTERVAL: Duration = Duration::from_secs(60);
 
 /// The request-response protocols of the node, each with its own counters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

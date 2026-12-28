@@ -42,6 +42,7 @@ use pigeon_proto::{challenge::ChallengeNonce, mailbox_id::MailboxId, mailbox_v1 
 
 use self::client_swarm::{ClientEvent, ClientSwarm};
 
+pub mod circuit;
 pub mod client_swarm;
 pub mod driven_node;
 pub mod fixture;

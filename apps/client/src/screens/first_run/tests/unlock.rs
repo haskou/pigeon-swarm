@@ -8,7 +8,6 @@ use dioxus::html::input_data::keyboard_types::Key;
 
 use super::render::sheet;
 use super::{Run, say};
-use crate::components::icon::IconName;
 use crate::model::first_run::strings::{self, Notice, node, unlock as text};
 use crate::model::first_run::unlock::{Why, offers_restore};
 use crate::model::first_run::{
@@ -424,15 +423,9 @@ fn the_form_is_masked_and_carries_the_opt_outs() {
 }
 
 #[test]
-fn the_form_says_what_to_do_and_offers_the_restore() {
+fn the_form_has_its_title_and_offers_the_restore() {
     let html = draw(None, UnlockState::Form { problem: None });
     assert!(html.contains("Unlock Pigeon Swarm"), "{html}");
-    assert!(
-        status(&html).contains(&escaped(
-            "Type your password to open your account on this device."
-        )),
-        "{html}"
-    );
     assert!(
         html.contains(&escaped(
             "Forgot your password? Your recovery seed can restore your account on this device."
@@ -512,7 +505,7 @@ fn after_a_wrong_password_the_new_empty_field_has_the_focus_and_before_it_none()
 }
 
 /// The markup from the status region to the password form of `html`: the
-/// note of a lock and the lead.
+/// note of a lock.
 fn above_the_form(html: &str) -> &str {
     let start = html
         .find(&format!("id=\"{STATUS_ID}\""))
@@ -699,27 +692,93 @@ fn in_a_low_window_the_logo_and_the_spacing_of_the_gate_give_way() {
     }
 }
 
+/// Lines that only repeat what the title and the field of the password say.
+const SAID_TWICE: [(Language, [&str; 3]); 2] = [
+    (
+        Language::ENGLISH,
+        [
+            "Pigeon Swarm is locked",
+            "Your account is closed on this device until you unlock it.",
+            "Type your password to open your account on this device.",
+        ],
+    ),
+    (
+        Language::SPANISH,
+        [
+            "Pigeon Swarm está bloqueado",
+            "Tu cuenta está cerrada en este dispositivo hasta que la desbloquees.",
+            "Escribe tu contraseña para abrir tu cuenta en este dispositivo.",
+        ],
+    ),
+];
+
 #[test]
-fn the_gate_after_a_lock_says_so_over_the_password_form() {
-    let html = draw_after_a_lock(UnlockState::Form { problem: None }, LockNote::default());
-    let region = above_the_form(&html);
-    assert!(region.contains("role=\"note\""), "{region}");
-    assert!(
-        region.contains(&format!("d=\"{}\"", IconName::Lock.path())),
-        "{region}"
+fn no_state_says_what_the_title_and_the_field_say() {
+    let cut_short = LockNote {
+        draft_dropped: true,
+        send_unanswered: true,
+        ..LockNote::default()
+    };
+    for (language, lines) in SAID_TWICE {
+        let title = Texts::new(catalogue().0, language).plain(keys::unlock::TITLE);
+        for state in states() {
+            for session in [
+                Session::new(),
+                Session::new().locked_set(LockNote::default()),
+                Session::new().locked_set(cut_short.clone()),
+            ] {
+                let script = Script::all_good();
+                let run =
+                    Run::in_language(gate(None, state), session, script, catalogue().0, language);
+                let html = run.html();
+                for line in lines {
+                    assert!(!html.contains(&escaped(line)), "{state:?}, {line}: {html}");
+                }
+                if password_form(&html).is_some() {
+                    assert!(html.contains(&escaped(title.as_str())), "{state:?}: {html}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_lock_with_nothing_new_to_say_draws_the_gate_of_a_start() {
+    let form = UnlockState::Form { problem: None };
+    let start = draw(None, form);
+    assert_eq!(draw_after_a_lock(form, LockNote::default()), start);
+    let (_, content) = status(&start).split_once('>').expect("the region");
+    assert_eq!(content, "", "{start}");
+    // The title is a heading and the field has its label. No part of the page
+    // takes the focus by itself.
+    let title = say(keys::unlock::TITLE);
+    let heading = start.split("</h1>").next().expect("a heading");
+    assert!(heading.ends_with(&title), "{start}");
+    let field = password_form(&start).expect("the form");
+    assert!(field.contains("for=\"field-password\""), "{field}");
+    assert!(field.contains("id=\"field-password\""), "{field}");
+    assert!(!start.contains("autofocus=true"), "{start}");
+}
+
+#[test]
+fn a_region_with_nothing_to_see_takes_no_place_and_stays_for_assistive_technology() {
+    let sheet = sheet();
+    let selector = ".unlock-status:not(:has(> :not(.for-assistive)))";
+    let body = rule_body(&sheet, selector).expect("the rule of an empty region");
+    assert_eq!(declarations(&body), ["position: absolute", "width: auto"]);
+    // After a refused password it holds the announced copy alone.
+    let refused = draw(
+        None,
+        UnlockState::Form {
+            problem: Some(Problem::WrongPassword),
+        },
     );
+    let (_, content) = status(&refused).split_once('>').expect("the region");
     assert!(
-        region.contains(&say(keys::unlock::LOCKED_TITLE)),
-        "{region}"
+        content.starts_with("<p class=\"for-assistive\">"),
+        "{content}"
     );
-    assert!(region.contains(&say(keys::unlock::LOCKED_TEXT)), "{region}");
-    assert!(
-        !region.contains(&say(keys::unlock::LOCKED_DRAFT)),
-        "{region}"
-    );
-    // The lead and the password form stay.
-    assert!(region.contains(&say(keys::unlock::LEAD)), "{region}");
-    assert!(password_form(&html).is_some(), "{html}");
+    assert_eq!(content.matches("<p").count(), 1, "{content}");
 }
 
 #[test]
@@ -742,9 +801,7 @@ fn the_note_of_a_lock_says_what_became_of_a_draft_and_of_a_send_without_an_answe
             // Every sentence the note can have, in the order it has them.
             let mut last = 0;
             for (key, told) in [
-                (keys::unlock::LOCKED_TITLE, !note.removed),
                 (keys::unlock::REMOVED_TITLE, note.removed),
-                (keys::unlock::LOCKED_TEXT, !note.removed),
                 (keys::unlock::REMOVED_TEXT, note.removed),
                 (keys::unlock::LOCKED_DRAFT, note.draft_dropped),
                 (keys::unlock::LOCKED_SEND, note.send_unanswered),
@@ -757,6 +814,10 @@ fn the_note_of_a_lock_says_what_became_of_a_draft_and_of_a_send_without_an_answe
                     last = at;
                 }
             }
+            // One notice where something is new, and none where nothing is. Only
+            // a removal gives it a title.
+            assert_eq!(region.matches("role=\"note\"").count(), row.min(1));
+            assert_eq!(region.contains("class=\"note-title\""), note.removed);
         }
     }
 }
@@ -830,10 +891,7 @@ fn in_doubt_about_the_password_every_form_says_which_one_to_try_first() {
                 assert_eq!(says(&html, UNSURE.title), doubt, "{state:?}: {html}");
                 assert_eq!(says(&html, UNSURE.text), doubt, "{state:?}: {html}");
                 if matches!(state, UnlockState::Form { .. }) {
-                    // The note of a plain lock gives its place to this one, the
-                    // note of a removal does not.
-                    let plain = says(&html, keys::unlock::LOCKED_TITLE);
-                    assert_eq!(plain, !doubt, "{html}");
+                    // The note of a removal stays with this one.
                     let gone = says(&html, keys::unlock::REMOVED_TITLE);
                     assert_eq!(gone, removed, "{html}");
                 }
@@ -857,12 +915,6 @@ fn the_notice_of_a_short_memory_speaks_of_the_check_and_not_of_the_unlock() {
             assert!(!said.contains(unlock), "{said}");
         }
     }
-}
-
-#[test]
-fn a_gate_that_no_lock_led_to_has_no_note_of_a_lock() {
-    let html = draw(None, UnlockState::Form { problem: None });
-    assert!(!html.contains(&say(keys::unlock::LOCKED_TITLE)), "{html}");
 }
 
 #[test]

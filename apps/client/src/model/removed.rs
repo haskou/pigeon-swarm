@@ -191,7 +191,7 @@ pub enum RemovedEffect {
     /// The account data is gone: the window goes to the first screen.
     ReturnToStart,
     /// The account was closed by its deletion: the window reads the folder
-    /// again. Nobody locked the app, so no screen says so.
+    /// again.
     ReadFolderAgain,
     /// Close the window.
     CloseApp,

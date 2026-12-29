@@ -1166,6 +1166,13 @@ input {
   outline: none;
 }
 
+/* With nothing to see in it the region stays for assistive technology and
+   takes no place, so no double gap stands over the password. */
+.unlock-status:not(:has(> :not(.for-assistive))) {
+  position: absolute;
+  width: auto;
+}
+
 /* In a low window the logo and the spacing of the unlock gate give way, so its
    button is in view without a scroll. A note in the status region takes the
    place of the logo. */

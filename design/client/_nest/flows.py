@@ -276,10 +276,8 @@ SEED_CHECKED_TEXT = "\n".join(" ".join(SEED_CHECKED[i:i + 6]) for i in (0, 6, 12
 def unlock_screens():
     hint = F("Restore", T("Forgot your password? Your recovery seed can restore your account on this device.", "support", "text/3", w="fill", align="center"),
              btn("Restore from seed", "ghost", w="fill"), d="v", w="fill", gap=6)
-    unlock = unlock_card("Unlock / password", T("Type your password to open your account on this device.", "body", "text/2", w="fill", align="center"),
-                         field("Password", "•••••••••••••", "focus"), btn("Unlock", w="fill"), hint)
-    wrong = unlock_card("Unlock / password did not unlock", T("Type your password to open your account on this device.", "body", "text/2", w="fill", align="center"),
-                        field("Password", "Password", "error", "Could not unlock. Check your password and try again."), btn("Unlock", w="fill"), hint)
+    unlock = unlock_card("Unlock / password", field("Password", "•••••••••••••", "focus"), btn("Unlock", w="fill"), hint)
+    wrong = unlock_card("Unlock / password did not unlock", field("Password", "Password", "error", "Could not unlock. Check your password and try again."), btn("Unlock", w="fill"), hint)
     presence = unlock_card("Unlock / no password, confirm", T("Confirm to open Pigeon Swarm", "heading", w="fill", align="center"),
                            T(f"Use {METHOD} to unlock with this computer's security chip.", "body", "text/2", w="fill", align="center"), btn("Try again", "neutral", w="fill"),
                            level=("Hardware key, no password", "ok", "shield"))
@@ -519,7 +517,7 @@ def phone_screens():
                                        note("That seed is discarded and you get a new one to write down. Nothing is saved from it.", "If it does not match, you start again", "warn"),
                                        SP(d="v"), btn("Check", w="fill"), btn("Start again with a new seed", "ghost", w="fill"))]
     unlock = [F("Unlock", SP(d="v"), IMG(LOGO, 96, 96, name="Logo", mode="fit"), T("Unlock Pigeon Swarm", "title", w="fill", align="center"), chip("Hardware-protected", "ok", "shield"),
-                T("Type your password to open your account on this device.", "body", "text/2", w="fill", align="center"), field("Password", "•••••••••••••", "focus"),
+                field("Password", "•••••••••••••", "focus"),
                 btn("Unlock", w="fill"), SP(d="v"), btn("Restore from seed", "ghost", w="fill"), d="v", w="fill", h="fill", gap=14, pad=(20, 24, 34, 24), cross="center")]
     link = [back("Link this device"), page(body("On a device where you are already signed in, open Settings, then Devices, then Link a device, and scan this code."),
                                            F("Code", qr(220), w="fill", main="center"), F("Time", chip("Expires in 1:42", "line", "clock"), w="fill", main="center"),

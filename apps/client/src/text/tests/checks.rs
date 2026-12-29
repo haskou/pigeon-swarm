@@ -252,8 +252,6 @@ fn the_spanish_first_run_file_has_the_texts_of_a_lock_and_of_another_key_store()
         .collect();
     let missing = keys_without_text(include_str!("../../../messages/es/first-run.ftl"), &keys);
     for key in [
-        first_run::unlock::LOCKED_TITLE,
-        first_run::unlock::LOCKED_TEXT,
         first_run::unlock::LOCKED_DRAFT,
         first_run::unlock::LOCKED_SEND,
         first_run::unlock::ANOTHER_STORE_TITLE,

@@ -53,7 +53,6 @@ first-run-no-key-new-folder = Use a new profile folder
 ## Unlock
 
 first-run-unlock-title = Unlock Pigeon Swarm
-first-run-unlock-lead = Type your password to open your account on this device.
 first-run-unlock-password-label = Password
 first-run-unlock-unlock = Unlock
 first-run-unlock-forgot = Forgot your password? Your recovery seed can restore your account on this device.
@@ -97,8 +96,6 @@ first-run-unlock-another-build-title = This build of Pigeon Swarm cannot read th
 first-run-unlock-another-build-text = Another build stored that key, and the build that made your account still opens it. Leave the account folder as it is, or move it whole. A restore from your recovery seed does not bring back the messages and contacts that are only here. Nothing was changed on this computer.
 first-run-unlock-close-app-label = Close Pigeon Swarm
 first-run-unlock-lost-notice-title = { "" }
-first-run-unlock-locked-title = Pigeon Swarm is locked
-first-run-unlock-locked-text = Your account is closed on this device until you unlock it.
 first-run-unlock-locked-draft = Text that was still in a message box was not kept. A message that the chat shows as not sent is still there.
 first-run-unlock-locked-send = A message you just sent may not have been sent. Check the chat after you unlock.
 first-run-unlock-locked-account = Account that was open

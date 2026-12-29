@@ -797,8 +797,8 @@ fn in_the_shell() -> (Page, Rc<ScriptedBackend>, Rc<ChatDouble>) {
 }
 
 /// Presses the lock `control` and draws the page of the lock; then the account
-/// is closed, and the unlock screen must follow with its note, and with the own
-/// display name when `named` says so.
+/// is closed, and the unlock screen must follow with nothing to say, and with the
+/// own display name when `named` says so.
 #[track_caller]
 fn lock_that_ends_later(page: &mut Page, chat: &ChatDouble, control: &str, named: bool) {
     chat.rewrite(|script| script.waits = Waits::Lock);
@@ -815,7 +815,7 @@ fn lock_that_ends_later(page: &mut Page, chat: &ChatDouble, control: &str, named
     let html = page.html();
     assert!(!html.contains("id=\"locking\""), "{html}");
     assert!(html.contains("id=\"unlock-submit\""), "{html}");
-    assert!(html.contains("Pigeon Swarm is locked"), "{html}");
+    assert!(html.contains(NOTHING_SAID), "{html}");
     assert_eq!(html.contains("<bdi>Sam Rivera</bdi>"), named, "{html}");
     assert_eq!(html.contains("Account that was open"), named, "{html}");
     let calls = chat.calls();
@@ -859,11 +859,8 @@ fn locking_from_the_user_menu_shows_the_unlock_screen_and_unlocking_goes_back_to
     );
     assert!(!html.contains("id=\"shell\""), "{html}");
     assert!(html.contains("id=\"unlock-submit\""), "{html}");
-    assert!(html.contains("Pigeon Swarm is locked"), "{html}");
-    assert!(
-        html.contains("Your account is closed on this device until you unlock it."),
-        "{html}"
-    );
+    assert!(html.contains("Unlock Pigeon Swarm"), "{html}");
+    assert!(html.contains(NOTHING_SAID), "{html}");
     assert!(!html.contains("was not kept"), "{html}");
     // The own display name says which account it is; no username stands there.
     assert!(html.contains("<bdi>Sam Rivera</bdi>"), "{html}");
@@ -883,7 +880,7 @@ fn locking_from_the_user_menu_shows_the_unlock_screen_and_unlocking_goes_back_to
     let html = page.html();
     assert!(html.contains("id=\"shell\""), "{html}");
     assert!(!html.contains("<form id=\"node-connect\""), "{html}");
-    assert!(!html.contains("Pigeon Swarm is locked"), "{html}");
+    assert!(!html.contains("Unlock Pigeon Swarm"), "{html}");
     assert_eq!(
         backend.count(|call| matches!(call, Call::OpenUnlocked(node) if node == UNLOCK_NODE)),
         2
@@ -953,7 +950,7 @@ fn the_app_of_a_removed_device_starts_nothing_and_its_lock_leads_to_the_unlock()
     page.redraw();
     let html = page.html();
     assert!(html.contains("id=\"unlock-submit\""), "{html}");
-    assert!(html.contains("Pigeon Swarm is locked"), "{html}");
+    assert!(html.contains(NOTHING_SAID), "{html}");
     assert_eq!(chat.calls().last(), Some(&ChatCall::Lock));
 }
 
@@ -984,7 +981,7 @@ fn after_the_deletion_the_app_is_at_its_first_screen_and_says_what_happened() {
     assert!(html.contains("form=\"welcome-create\""), "{html}");
     assert!(html.contains(done), "{html}");
     assert!(!html.contains("id=\"removed\""), "{html}");
-    assert!(!html.contains("Pigeon Swarm is locked"), "{html}");
+    assert!(!html.contains("Unlock Pigeon Swarm"), "{html}");
     let sheet = without_comments(text(STYLESHEET_PATH));
     for class in classes_of(&html) {
         assert!(has_rule_for(&sheet, &class), "no rule for .{class}");
@@ -1007,7 +1004,7 @@ fn a_deletion_that_closed_the_account_and_changed_nothing_leads_to_the_unlock() 
     page.redraw();
     let html = page.html();
     assert!(html.contains("id=\"unlock-submit\""), "{html}");
-    assert!(!html.contains("Pigeon Swarm is locked"), "{html}");
+    assert!(html.contains(NOTHING_SAID), "{html}");
 }
 
 #[test]
@@ -1099,7 +1096,7 @@ fn assert_a_removal_locks(changes: Result<Vec<OwnChange>, NotRead>) {
         html.contains("This device was removed from your account."),
         "{html}"
     );
-    assert!(!html.contains("Pigeon Swarm is locked"), "{html}");
+    assert!(!html.contains("Account that was open"), "{html}");
     // No notice stays on a locked window.
     assert!(!html.contains("id=\"notices\""), "{html}");
     assert!(!html.contains("for your answer"), "{html}");
@@ -1200,21 +1197,22 @@ fn assert_only_the_lock(page: &Page) {
     }
 }
 
-/// The account is closed: the unlock says `title`, and one lock was asked for.
+/// The account is closed: the unlock says `sign`, and one lock was asked for.
 #[track_caller]
-fn assert_one_lock_then(page: &mut Page, chat: &ChatDouble, title: &str) {
+fn assert_one_lock_then(page: &mut Page, chat: &ChatDouble, sign: &str) {
     chat.end_the_lock();
     page.redraw();
     let html = page.html();
     assert!(html.contains("id=\"unlock-submit\""), "{html}");
-    assert!(html.contains(title), "{html}");
+    assert!(html.contains(sign), "{html}");
     let calls = chat.calls();
     let locks = calls.iter().filter(|call| **call == ChatCall::Lock);
     assert_eq!(locks.count(), 1);
 }
 
 const REMOVED_TITLE: &str = "This device was removed from your account.";
-const LOCKED_TITLE: &str = "Pigeon Swarm is locked";
+/// The end of the status region of the unlock screen when it says nothing.
+const NOTHING_SAID: &str = "class=\"unlock-status\" role=\"status\" tabindex=\"-1\"></div>";
 
 /// What a read finds on a device that was removed.
 fn found_removed() -> OwnChanges {
@@ -1256,8 +1254,8 @@ fn no_change_that_waits_or_comes_is_on_the_page_of_the_lock() {
             assert_only_the_lock(&page);
             assert!(!page.html().contains("removed"), "{}", page.html());
         }
-        let title = if removal { REMOVED_TITLE } else { LOCKED_TITLE };
-        assert_one_lock_then(&mut page, &chat, title);
+        let sign = if removal { REMOVED_TITLE } else { NOTHING_SAID };
+        assert_one_lock_then(&mut page, &chat, sign);
     }
 }
 
@@ -1297,5 +1295,5 @@ fn a_new_read_that_ends_during_the_lock_of_a_removed_device_shows_nothing() {
     page.redraw();
     page.redraw();
     assert_only_the_lock(&page);
-    assert_one_lock_then(&mut page, &chat, LOCKED_TITLE);
+    assert_one_lock_then(&mut page, &chat, NOTHING_SAID);
 }

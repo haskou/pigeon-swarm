@@ -178,7 +178,7 @@ def unlock(name, lang=ENGLISH, draft=False):
     why = F("Lock note", IC("alert", 17, "orange"), words, w="fill", pad=(12, 14), gap=10, r="radius/sm", fill="orange/bg")
     hint = F("Restore", T(t("first-run-unlock-forgot", lang), "support", "text/3", w="fill", align="center"), btn(t("first-run-unlock-restore", lang), "ghost", w="fill"), d="v", w="fill", gap=6)
     return gate(name, F("Hero", IMG(LOGO, 72, 72, name="Logo", mode="fit"), w="fill", main="center"), T(t("first-run-unlock-title", lang), "title", w="fill", align="center"), why,
-                T(t("first-run-unlock-lead", lang), "body", "text/2", w="fill", align="center"), field(t("first-run-unlock-password-label", lang), "•••••••••••••", "focus"),
+                field(t("first-run-unlock-password-label", lang), "•••••••••••••", "focus"),
                 btn(t("first-run-unlock-unlock", lang), w="fill"), hint, w=460)
 
 

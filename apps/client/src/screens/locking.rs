@@ -2,7 +2,7 @@
 //! The page from the press of "Lock" until the account is closed. It takes the
 //! place of the whole window, holds nothing of the account and has nothing to
 //! press. It never says that the app is locked: the keys are in memory until
-//! the account is closed, and the unlock screen that follows says so.
+//! the account is closed, and then the unlock screen takes its place.
 
 use dioxus::prelude::*;
 

@@ -102,7 +102,6 @@ def first_run_states():
 
 
 def unlock_states():
-    lead = T("Type your password to open your account on this device.", "body", "text/2", w="fill", align="center")
     hint = F("Restore", T("Forgot your password? Your recovery seed can restore your account on this device.", "support", "text/3", w="fill", align="center"),
              btn("Restore from seed", "ghost", w="fill"), d="v", w="fill", gap=6)
     pw = lambda state="focus", help_text=None, value=PW: field("Password", value, state, help_text)
@@ -127,7 +126,7 @@ def unlock_states():
                        "One attempt with the memory you have", "warn")
     one_try = unlock_card("Unlock / one attempt with less memory", anyway_note, pw(), btn("Unlock anyway", w="fill"), btn("Back", "ghost", w="fill"), hint)
     # A wrong password after Try anyway: the usual refusal, and a line that says the choice is spent. Nothing is kept for the next attempt.
-    spent = unlock_card("Unlock / password did not unlock after one attempt", lead, pw("error", "Could not unlock. Check your password and try again.", value="Password"), btn("Unlock", w="fill"),
+    spent = unlock_card("Unlock / password did not unlock after one attempt", pw("error", "Could not unlock. Check your password and try again.", value="Password"), btn("Unlock", w="fill"),
                         T("That was your one attempt with less memory. The next attempt checks the memory again.", "support", "text/3", w="fill", align="center"), hint)
     alloc = unlock_card("Unlock / memory could not be allocated", note("Close some apps and try again. Nothing was changed.", "Your computer could not give Pigeon Swarm enough memory", "danger"),
                         T("Retry asks for your password again. It is cleared as soon as you send it.", "support", "text/3", w="fill", align="center"), btn("Retry", w="fill"),

@@ -52,8 +52,8 @@
 //!   both are read again, or the account is locked.
 //! - The changes of the own devices come with the answer of the unlock, before
 //!   the step to a node: they are on screen first ([`super::notices`]).
-//! - The gate that follows a lock says so ([`super::LockNote`]); the note
-//!   stays until an unlock opens the account.
+//! - The gate that follows a lock says what is new after it
+//!   ([`super::LockNote`]); the note stays until an unlock opens the account.
 
 mod device_state;
 

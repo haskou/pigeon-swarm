@@ -1569,8 +1569,10 @@ and in `apps/client/tests/sdk_backend.rs`
     every contact, message, draft, card and name, except the own display name, which it keeps for the unlock screen and
     does not show yet, and shows only that the app is locking (and the notice of a development build), with nothing to
     press; an answer or a message that comes later is not shown and not kept by the window. Until the account is closed
-    this page never says that the app is locked. The unlock screen then says when a text that was still in a message box
-    was not kept, and when it is not known whether a message was sent. For the open chat the page has told the window
+    this page never says that the app is locked. The unlock screen then shows its title, the name below and the field of
+    the password, and says only what is new: that a text that was still in a message box was not kept, that it is not
+    known whether a message was sent, that this device was removed, or which password to try first when it is not known
+    whether a change of it was made. For the open chat the page has told the window
     whether its box is empty, and nothing else of it: no letter and no length. So the line comes also for a text that
     was only typed, and for one that had gone back into the box, which can have been changed since; the line says that a
     message shown as not sent is still in its chat. It cannot know what was typed in the last moment before the press,
@@ -2513,7 +2515,8 @@ Every screen of the client meets all of these:
     read again because that change no longer waits. The page behind the notice is inert, so no region there is heard.
 
     The unlock screen has one region, for the words of its state (`apps/client/src/screens/first_run/unlock.rs`), and
-    after a lock for the note of rule 30 and the line about the password. They are constant messages of the client; the
+    after a lock for the note of rule 30 and the line about the password. With none of them it is empty and takes no
+    place on the page. They are constant messages of the client; the
     one value among them is the memory that the unlock needs and that this device has. A reason why the account did not
     open is told only where the account library or the client itself knows it, and any other cause is said to be not
     known. No reason speaks of the typed password. A missing record, a node address that cannot be read and a session

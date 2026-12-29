@@ -110,11 +110,12 @@ fn a_state_read_at_last_asks_for_the_node_or_opens_for_reading() {
 }
 
 #[test]
-fn lock_closes_the_account_and_shows_the_gate_of_a_lock() {
+fn lock_closes_the_account_and_asks_for_the_password_again() {
     let mut run = not_read(UnlockAnswer::Opened(unlocked()));
     assert!(run.press(Control::UnlockLock));
     assert_eq!(state_of(&run), Some(UnlockState::Form { problem: None }));
     assert_eq!(run.backend.calls().last(), Some(&Call::CloseUnlocked));
     let html = run.html();
-    assert!(html.contains("Pigeon Swarm is locked"), "{html}");
+    assert!(html.contains("Unlock Pigeon Swarm"), "{html}");
+    assert!(html.contains("id=\"unlock-submit\""), "{html}");
 }

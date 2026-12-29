@@ -4,8 +4,9 @@
 //!
 //! Every state is one narrow card drawn by [`UnlockView`], with one status
 //! region at the same place in every state. The region holds the words of
-//! the state only (the lead, "Unlocking", the notice of a fault, the help of
-//! a refused password); it never holds a field, a secret or a control. It is
+//! the state only ("Unlocking", the notice of a fault, the help of a refused
+//! password), and nothing where the title and the field say it all; it never
+//! holds a field, a secret or a control. It is
 //! polite by its role and carries no `aria-live` attribute. Where a state
 //! replaces the form, the region takes the focus (`tabindex="-1"`, not in the
 //! tab order).
@@ -59,7 +60,7 @@ const LINK_MARKER: &str = "marker-unlock-link";
 
 /// The unlock gate in the state `unlock`. `generation` is the key of the
 /// password form: a new value gives a new form with an empty field. `locked`
-/// is set when the app was locked: the gate says so over the password form.
+/// is set when the app was locked: the gate then says what is new after it.
 #[component]
 pub fn UnlockView(
     unlock: Unlock,
@@ -161,18 +162,13 @@ pub(super) fn level(words: &Texts, tier: Tier) -> (ChipKind, Message, Option<Ico
     (kind, words.plain(label), Some(icon))
 }
 
-/// What the gate says after a lock: that the account is closed on this device,
-/// or that this device was removed from it; then that a message that was being
-/// typed was not kept, and that a message without an answer may not have been
-/// sent. In doubt about the password the note of a plain lock gives its place to
-/// the one that says which password to try. The name of the account says nothing
-/// about the lock, so a lock with one is as plain as a lock without.
+/// What the gate says after a lock, which is nothing where nothing is new: that
+/// this device was removed from the account, that a text in a message box was
+/// not kept, that a message without an answer may not have been sent, and which
+/// password to try first.
 fn locked_note(note: &LockNote) -> Element {
-    let plain = !note.removed && !note.draft_dropped && !note.send_unanswered;
     rsx! {
-        if !plain || note.password == PasswordDoubt::Settled {
-            {lock_words(note)}
-        }
+        {lock_words(note)}
         {doubt_note(Some(note))}
     }
 }
@@ -188,35 +184,29 @@ fn doubt_note(locked: Option<&LockNote>) -> Element {
     }
 }
 
-/// The words about the lock itself.
+/// The notice of a removal and of what the lock cut short. Without a removal it
+/// has no title, and with none of them there is no notice.
 fn lock_words(note: &LockNote) -> Element {
     let words = texts();
-    let (kind, icon, title, text) = if note.removed {
-        (
-            NoteKind::Warn,
-            IconName::Alert,
-            key::REMOVED_TITLE,
-            key::REMOVED_TEXT,
-        )
+    let (kind, title, removed) = if note.removed {
+        let title = words.plain(key::REMOVED_TITLE);
+        (NoteKind::Warn, Some(title), Some(key::REMOVED_TEXT))
     } else {
-        (
-            NoteKind::Info,
-            IconName::Lock,
-            key::LOCKED_TITLE,
-            key::LOCKED_TEXT,
-        )
+        (NoteKind::Info, None, None)
     };
     let draft = note.draft_dropped.then_some(key::LOCKED_DRAFT);
     let send = note.send_unanswered.then_some(key::LOCKED_SEND);
-    let more = draft.into_iter().chain(send);
+    let mut lines = removed
+        .into_iter()
+        .chain(draft)
+        .chain(send)
+        .map(|line| words.plain(line));
+    let Some(text) = lines.next() else {
+        return rsx! {};
+    };
+    let more: Vec<Message> = lines.collect();
     rsx! {
-        Note {
-            kind,
-            icon,
-            title: words.plain(title),
-            text: words.plain(text),
-            more: more.map(|line| words.plain(line)).collect::<Vec<_>>(),
-        }
+        Note { kind, title, text, more }
     }
 }
 
@@ -233,7 +223,6 @@ fn status(state: UnlockState, locked: Option<&LockNote>) -> Element {
             if let Some(note) = locked {
                 {locked_note(note)}
             }
-            GateText { text: words.plain(key::LEAD), align: Align::Centre }
             // The help of a refused password is shown under its field, in a
             // new form; this copy is the one that is announced.
             if problem.is_some() {
@@ -291,12 +280,10 @@ fn status(state: UnlockState, locked: Option<&LockNote>) -> Element {
             NoticeBox { notice: notices::DAMAGED }
         },
         UnlockState::OpenElsewhere => rsx! {
-            GateText { text: words.plain(key::LEAD), align: Align::Centre }
             NoticeBox { notice: notices::OPEN_ELSEWHERE_NOTICE }
             {doubt_note(locked)}
         },
         UnlockState::NotOpened(why) => rsx! {
-            GateText { text: words.plain(key::LEAD), align: Align::Centre }
             NoticeBox { notice: notices::not_opened(why) }
             {doubt_note(locked)}
         },

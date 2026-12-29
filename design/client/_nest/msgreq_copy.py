@@ -318,7 +318,6 @@ NOTICES_REUSED = {
     "common-continue": ("Continue", "Continuar"),
     "common-not-built": ("Not built yet", "Aún no está hecho"),
     "first-run-unlock-title": ("Unlock Pigeon Swarm", "Desbloquear Pigeon Swarm"),
-    "first-run-unlock-lead": ("Type your password to open your account on this device.", "Escribe tu contraseña para abrir tu cuenta en este dispositivo."),
     "first-run-unlock-password-label": ("Password", "Contraseña"),
     "first-run-unlock-unlock": ("Unlock", "Desbloquear"),
     "first-run-unlock-forgot": ("Forgot your password? Your recovery seed can restore your account on this device.",
@@ -544,8 +543,6 @@ PASSWORD = {
 PASSWORD_REUSED = {
     "first-run-unlock-title": ("Unlock Pigeon Swarm",
         "Desbloquear Pigeon Swarm"),
-    "first-run-unlock-lead": ("Type your password to open your account on this device.",
-        "Escribe tu contraseña para abrir tu cuenta en este dispositivo."),
     "first-run-unlock-unlock": ("Unlock",
         "Desbloquear"),
     "first-run-unlock-unlocking-body": ("This takes a moment on purpose: it makes your password hard to guess.",

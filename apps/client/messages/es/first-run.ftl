@@ -53,7 +53,6 @@ first-run-no-key-new-folder = Usar una carpeta de perfil nueva
 ## Desbloqueo
 
 first-run-unlock-title = Desbloquear Pigeon Swarm
-first-run-unlock-lead = Escribe tu contraseña para abrir tu cuenta en este dispositivo.
 first-run-unlock-password-label = Contraseña
 first-run-unlock-unlock = Desbloquear
 first-run-unlock-forgot = ¿Has olvidado tu contraseña? Tu semilla de recuperación puede restaurar tu cuenta en este dispositivo.
@@ -97,8 +96,6 @@ first-run-unlock-another-build-title = Esta versión de Pigeon Swarm no puede le
 first-run-unlock-another-build-text = Esa clave la guardó otra versión, y la versión que creó tu cuenta todavía la abre. Deja la carpeta de la cuenta como está o muévela entera. Restaurar desde tu semilla de recuperación no trae de vuelta los mensajes ni los contactos que solo están aquí. No se ha cambiado nada en este ordenador.
 first-run-unlock-close-app-label = Cerrar Pigeon Swarm
 first-run-unlock-lost-notice-title = { "" }
-first-run-unlock-locked-title = Pigeon Swarm está bloqueado
-first-run-unlock-locked-text = Tu cuenta está cerrada en este dispositivo hasta que la desbloquees.
 first-run-unlock-locked-draft = El texto que quedaba en el cuadro de un mensaje no se ha guardado. Un mensaje que el chat muestra como no enviado sigue ahí.
 first-run-unlock-locked-send = Puede que un mensaje que acabas de enviar no se haya enviado. Compruébalo en el chat después de desbloquear.
 first-run-unlock-locked-account = Cuenta que estaba abierta

@@ -76,7 +76,6 @@ pub mod unlock {
 
     group! {
         TITLE = "first-run-unlock-title";
-        LEAD = "first-run-unlock-lead";
         PASSWORD_LABEL = "first-run-unlock-password-label";
         UNLOCK = "first-run-unlock-unlock";
         FORGOT = "first-run-unlock-forgot";
@@ -121,8 +120,6 @@ pub mod unlock {
         CLOSE_APP_LABEL = "first-run-unlock-close-app-label";
         LOST_NOTICE_TITLE = "first-run-unlock-lost-notice-title";
         MEMORY_SHORT(Memory) = "first-run-unlock-memory-short";
-        LOCKED_TITLE = "first-run-unlock-locked-title";
-        LOCKED_TEXT = "first-run-unlock-locked-text";
         LOCKED_DRAFT = "first-run-unlock-locked-draft";
         LOCKED_SEND = "first-run-unlock-locked-send";
         LOCKED_ACCOUNT = "first-run-unlock-locked-account";

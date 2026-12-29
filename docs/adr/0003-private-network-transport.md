@@ -290,7 +290,7 @@ misses and that cost is not bounded, the S7 fail path applies (ADR 0009 section 
   because it decides the default.
 - **S7 outcome** (ADR 0009 sections 1.2 and 2.4): TCP+pnet misses the loss threshold and the reject cost is not bounded
   as released, so the default stays **off** (decided 2026-10-23, section 6) and the S7 fail path
-  applies to private networks: several TCP+pnet connections per peer, QUIC per network by policy,
+  applies to private networks: several TCP+pnet connections for bulk data, one to each node that holds the object, QUIC per network by policy,
   and a new look at the default after the upstream pull request.
 - **The cost of off is known and stated:** no in-band recovery after a missed rotation (3.4), weaker hole
   punching, one data plane candidate for private networks.

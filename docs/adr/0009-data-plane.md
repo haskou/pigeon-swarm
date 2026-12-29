@@ -2,7 +2,7 @@
 # ADR 0009 — Data plane: our own block protocol over rust-libp2p streams
 
 - Status: **Accepted** (spike S7 verdict PASS WITH CONDITIONS). It applies the S7 fail path of ADR 0003 section 3.6 to
-  private networks (section 2.4) and so amends ADR 0003. The private-network performance shortfall of section 3 is a
+  private networks (section 2.4) and so amends ADR 0003. The performance shortfall of TCP under loss (section 3) is a
   known gap, not a pass. As decided on 2026-10-23 (ADR 0003 section 6): QUIC on a private network is optional per
   network, off by default, and turning it on shows a warning of what it reveals; the default "off" stands (2.4).
 - Amended 2026-12-10: the block protocol also carries the holder probe `Have` and the 69-byte capacity challenge
@@ -67,7 +67,7 @@ for an object yet.
 - It is an application protocol on a libp2p stream. Parallel download takes ranges from a shared queue over **one
   connection per replica** with several streams each. The range size and the number of streams are in
   section 2.9; the block size has a fixed range (below).
-- It runs on whatever transport the network has (not built yet): QUIC where the node's QUIC listener is on, and
+- It runs on whatever transport the network has (built for TCP, with and without `pnet`): QUIC where the node's QUIC listener is on, and
   TCP with TLS and Yamux otherwise, which is the default `--listen` until the distributed DoS run of
   milestone M5 ([decision row](0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)); in private networks by default, TCP with `pnet`, TLS and Yamux. One stack, one
   node identity, and the membership gate (ADR 0003 section 3.3) covers it by construction because it runs inside the gated swarm.
@@ -116,9 +116,31 @@ default `--listen` until the distributed DoS run of milestone M5 ([decision row]
 private network uses TCP + `pnet` + TLS + Yamux, and QUIC only by the network's policy, an opt-in accepted on
 2026-10-23 (ADR 0003 section 6, question 1); a browser client reaches its gateway node by WebRTC-direct (not built yet, ADR 0005).
 
-S7 measured the public pass on QUIC only. The default public surface (libp2p TCP + Yamux, no `pnet`; S7 ran it with
-Noise, before TCP moved to TLS) measured 3.7 Mbit/s, 1.2x the baseline, in the 60 s windows, with no complete 1 GiB run, which is below the 2x
-criterion of section 1 (S7 report 2.2). It is a known gap, to be measured with 2 to 4 connections per peer in milestone M2.3b; if it still misses 2x, a decision row of ADR 0003 or ADR 0009 settles it before Gate M2.
+S7 measured the public pass on QUIC only. The default public surface (TCP, TLS 1.3 with X25519MLKEM768 only and Yamux, no
+`pnet`) and the default of private networks (the same behind `pnet`) were measured on 2026-12-29 at 50 ms RTT and 1% loss,
+from a node with its default connection and stream limits, in windows of 60 s. The baseline of section 1.1, measured again in the same run, was
+3.9 Mbit/s (median of 20):
+
+| Connections to one node | Public TCP | TCP + `pnet` | iperf3 with as many streams |
+|---|---|---|---|
+| 1 | 3.8 Mbit/s (0.98x) | 3.8 Mbit/s (0.98x) | 3.9 Mbit/s |
+| 2 | 8.2 Mbit/s (2.1x) | 7.8 Mbit/s (2.0x) | not measured |
+| 3 | 11.6 Mbit/s (3.0x) | 12.0 Mbit/s (3.1x) | not measured |
+| 4 | 15.0 Mbit/s (3.9x) | 15.0 Mbit/s (3.9x) | 15.8 Mbit/s (4.1x) |
+
+One connection has the speed of one TCP stream and misses the 2x criterion of section 1. **Two connections are on the line of
+the criterion, not above it:** about twice, 1.85 to 2.1 times according to how it is counted. Without the first 10 seconds of a
+transfer it is 2.0x and 1.95x, and a complete object of 1 GiB took 20 minutes, 1.9x. The table has four streams on each of
+the two connections; with four over both together, as a download spreads them, a second run gave 7.7 Mbit/s, 1.85x and 1.86x of its
+own baseline of 4.1 (16 windows each). Three connections pass by each count. Complete transfers had no gap above 0.2 s.
+
+**A download uses one connection to a node** (decided on 2026-12-29), so a pull from one node misses the 2x criterion:
+0.98x, about 40 minutes for 1 GiB on such a line (computed). A second connection to the same node would not pass it
+for sure, 1.85x with the four streams of a download, and it would take a second one of the incoming places of the
+serving node: a private network has 16, and 8 nodes with two each would fill them. More speed on a lossy line comes
+from several nodes that hold the object: a pull asks all of them at once, each over a connection of its own (section
+2.9). S7 measured 11.1 Mbit/s from three nodes on TCP with `pnet` and Noise, 3.5x its baseline of 3.2. With TLS it is
+not measured yet; the benchmark of milestone M2.4 does that.
 
 ### 2.3 Candidates not adopted
 
@@ -137,9 +159,11 @@ S7 fail path applies. S7: TCP+pnet misses the loss threshold (1.1x) and S7-M4 is
 as released. Therefore **the default stays QUIC off** (the outcome of the decision rule; decided 2026-10-23, ADR 0003 section 6, question 2), and the private-network data-plane design is revised as
 follows. The choice of winner does not change.
 
-1. Allow several TCP+pnet connections per peer for bulk data. This is expected to multiply throughput under loss
-   by the number of connections (iperf3 with 4 streams gives 15.1 Mbit/s against 3.2) but is **not measured**:
-   a measurement of it is needed (not built yet).
+1. Use several TCP+pnet connections for bulk data, one to each node that holds the object (built, section 2.9). Under
+   loss the throughput grows with their number: S7 measured 3.5x the baseline from three nodes, and several
+   connections to one node scale the same way (section 2.2: 2.0x with 2, 3.1x with 3, 3.9x with 4). A download uses
+   one connection to a node, so **from one node the 2x criterion is missed** (0.98x). That is a known gap in speed,
+   not a pass.
 2. Enable QUIC per network by policy, as ADR 0003 section 3.6 already allows (accepted 2026-10-23, ADR 0003 section 6,
    question 1). The switch is **not offered in the UI, CLI or SDK until the precondition of ADR 0003 section 3.6 is met**:
    conditions 2.5 b, c and f: the vendored patch built, the Retry connect failures closed, and E1 on Initials built (all three hold: the patch and E1 are built, E1 for senders on other machines, the node runs with Retry on, and the run in row c shows the failures closed).
@@ -148,17 +172,17 @@ follows. The choice of winner does not change.
 
 ### 2.5 Required work, in order (the conditions of the S7 verdict)
 
-Each row is a condition of the configuration S7 measured, with the finding behind it and what must be built. Rows b, c and f
-are built: the patch is in the product, its pull request is prepared, not sent, and the node sets `max_incoming` and turns
+Each row is a condition of the configuration S7 measured, with the finding behind it and what must be built. Rows a, b, c and f
+are built, d and e are measured: the patch is in the product, its pull request is prepared, not sent, and the node sets `max_incoming` and turns
 Retry on.
 
 | # | Finding | Condition |
 |---|---|---|
-| a | `libp2p-stream 0.5.0-alpha` drops inbound streams when its accept channel is full (`mpsc::channel(0)`, capacity 1; "Channel is full, dropping inbound stream"; 0 to 8 of 256 requests per GiB in S7) | The product uses its own `ConnectionHandler` for the stream protocol, with a bounded queue and backpressure, and a test that floods inbound streams and loses none. Built: section 2.8; the node does not use it yet |
+| a | `libp2p-stream 0.5.0-alpha` drops inbound streams when its accept channel is full (`mpsc::channel(0)`, capacity 1; "Channel is full, dropping inbound stream"; 0 to 8 of 256 requests per GiB in S7) | The product uses its own `ConnectionHandler` for the stream protocol, with a bounded queue and backpressure, and a test that floods inbound streams and loses none. Built: section 2.8. The node uses it to serve and pull objects (section 2.10) and to forward for other nodes ([ADR 0040](0040-member-node-forwarding.md)) |
 | b | libp2p-quic: Cubic is the released default and collapses on every loss event | A vendored, pinned patch of libp2p-quic (a selectable congestion controller such as BBR, Retry or an incoming-connection filter, `max_incoming`, the expected PeerId of a dial) with its own tests, and an upstream pull request prepared. Built; the node keeps Cubic |
 | c | 6 of 36 member connects fail while a transfer keeps the server's send buffer full. Cause: `quinn` offers a Retry to the socket once and drops it when the buffer is full, while the transfer waits for room and fills it again | Built, and Retry is on: the listener keeps up to 160 refused Retry packets and sends one before each send of a connection and up to 20 in each of its own polls (`vendor/libp2p-quic/PIGEON-PATCH.md`, change Q-R). Measured with the hybrid key exchange beside a transfer between containers of one host, on a link shaped to 1 Gbit/s: 0 of 36 QUIC connects failed without a flood, and 0 of 36 under 10 000 spoofed Initials a second, with the transfer at 943 and 944 Mbit/s. On the same rig with Retry on and without the fix, 8 of 12 failed with no flood. At 40 000 a second, recorded in one run and not a bound, 0 of 36 failed and the transfer ran at 927 Mbit/s |
 | d | Not tested in S7; measured on 2026-12-26 on the listener of a private network: the threat model, section 2.9, has the figures | Test TCP+pnet for a cap on pending connections, held-open connections, a stall after the `pnet` nonce and many sources |
-| e | Not measured (2.4, item 1); the CPU-bound cases come from a shared 4-vCPU VM (3) | Measure several TCP+pnet connections per peer under loss, and re-measure the CPU-bound cases on hardware without foreign load |
+| e | S7 did not measure several connections per peer (2.4, item 1), and its CPU-bound cases come from a shared 4-vCPU VM (3) | Measure several TCP+pnet connections per peer under loss, and re-measure the CPU-bound cases on hardware without foreign load. Measured on 2026-12-29: against the 2x criterion, 2 connections give 2.0x with `pnet` and 2.1x without (1.85 to 2.1 times by the ways to count of 2.2), 3 give 3.1x and 3.0x, 4 give 3.9x (2.2). A download uses one connection to a node, which gives 0.98x (2.4, item 1). The CPU-bound cases are in section 3 |
 | f | A per-packet limit would meet a member's own 90 000 packets per second at 1 Gbit, so E1 matches Initials only | Built: the E1 host rule in the [node guide](../guide/node.md#quic-listener), matching Initials only and with a limit for each source, with its positive and negative controls in `e2e/harness/quic_filter.sh`; the listener does not ask the kernel to merge packets, so the rule sees each one from another machine, and a sender on the same machine passes it (ADR 0003 section 3.3.1, E1); `max_incoming` and the QUIC handshake slots at 256 each, measured at that point (the threat model, section 2.9, "Residual, QUIC listener turned on by its owner", has the figures) |
 
 ### 2.6 Constraints for the implementation
@@ -471,11 +495,11 @@ Positive:
 - Parallel download from replicas triples throughput under loss for either transport.
 
 Negative / accepted:
-- **Private networks by default miss the loss criterion**: TCP+pnet is 1.1x the single-TCP-stream baseline against
-  the required 2x (3.6 Mbit/s per connection, 11.1 with 3 replicas). This is the price of the stealth default of
-  ADR 0003. Until several connections per peer are measured (2.4 item 1), F25-class transfers on a private network under 1% loss are slow
-  (1 GiB in about 40 minutes on one connection). It is a known gap against the S7 criterion of section 1.
-- The public-network pass is marginal (2.0 to 2.1x with Cubic) and depends on the baseline of 1.1; BBR through the
+- **A pull from one node over TCP misses the loss criterion**, with and without `pnet`: 0.98x the single-TCP-stream
+  baseline against the required 2x (3.8 Mbit/s, about 40 minutes for 1 GiB under 1% loss). For private networks this
+  is the price of the stealth default of ADR 0003. It is a known gap, not a pass. A pull from several nodes is faster:
+  11.1 Mbit/s from three in S7.
+- The public-network pass on QUIC is marginal (2.0 to 2.1x with Cubic) and depends on the baseline of 1.1; BBR through the
   vendored patch is what gives a margin. **Which congestion controller is the default of the product is not decided
   here**: the vendored patch makes it selectable (built; the node keeps the default, Cubic) and the choice is made with its measurements.
 - A vendored patch of libp2p-quic is a maintenance burden until an upstream release carries the hooks.
@@ -488,7 +512,16 @@ Negative / accepted:
   0.26 processor cores of the server; with no link limit 3929 Mbit/s before and 3225 after, 18% less, with 0.9 cores
   each.
 - TCP+pnet needs about 5 round trips to be usable (271 ms at 50 ms RTT against 55 ms for QUIC).
-- CPU-bound results come from a shared 4-vCPU aarch64 VM; x86-64 servers would shift them.
+- The CPU-bound results of section 1.2 come from a shared 4-vCPU aarch64 VM. Measured again on 2026-12-29 on one x86-64 machine
+  without other load (8 cores, client and server on 4 each), on a 10 Gbit link between containers where iperf3 reaches 9.6 Gbit/s:
+  one TCP connection of the product gives 3.1 Gbit/s with `pnet` (32%) and 6.2 without (65%), each with about one core busy; two give 5.9 and
+  9.5. The programs of S7 give there 5.0 Gbit/s on QUIC (52 to 53%, S7: 46 to 48%). Under 10 000 QUIC Initials a second without Retry the
+  transfer of S7 keeps 775 to 777 Mbit/s of 947 and 6 of 36 connects fail, against 286 to 676 Mbit/s with seconds at 0 in S7: less bad on
+  this machine, still not bounded.
+- A running transfer keeps 95% of a 1 Gbit link while the TCP floods of section 2.5 row d hold 126 to 128 of the 128
+  handshake slots of a private network, and 93.9% under 5 000 connections a second that close at once and hold none
+  (measured on 2026-12-29 from a node with its default connection gate; the first with 1 to 4 connections, the second
+  with 1).
 
 ## 4. Alternatives rejected
 

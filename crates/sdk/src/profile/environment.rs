@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The platform side of opening a profile: memory reading, a monotonic clock,
 //! the one raise attempt of this process (ADR 0002 section 2.5), the T1 store
-//! of this target and the first-run choice of the caller (ADR 0008 section
+//! and the security chip of this target and the first-run choice of the caller (ADR 0008 section
 //! 2.3).
 //!
-//! The T1 store is a field no caller fills (ADR 0008 section 2.13 rule (a)):
-//! every constructor takes it from [`T1Store::of_this_target`]. Only the
-//! `test-support` calls of [`ProfileEnvironment`] make it absent, and no product
-//! build has them.
-//! Unit tests get `UnitKeyStore`, which answers `Absent` and refuses every
-//! call, so none reaches a session bus. [`ProfileEnvironment`] (in `profile_environment`) is
+//! Neither is a field a caller fills (ADR 0008 section 2.13 rule (a)): every
+//! constructor takes them from [`T1Store::of_this_target`] and
+//! [`SecurityChip::of_this_target`]. Only the `test-support` calls of
+//! [`ProfileEnvironment`] make them absent, and no product build has them. Unit
+//! tests get doubles that answer `Absent` and refuse every call, so none reaches a
+//! session bus or a chip. [`ProfileEnvironment`] (in `profile_environment`) is
 //! its public name for every entry of a profile. The clock is
 //! `pigeon_platform::monotonic::SuspendCountingClock`, which counts suspended
 //! time (ADR 0025 section 2.8.4; `Instant` does not on every target); every
@@ -36,20 +36,30 @@ use pigeon_platform::{
 pub use self::{profile_environment::ProfileEnvironment, unlock_budget::UnlockBudget};
 use super::key_protection::FirstRunChoice;
 use crate::linking::OwnLinking;
-use pigeon_key_protection::{ports::Ports, t1_store::T1Store};
+use pigeon_key_protection::{ports::Ports, security_chip::SecurityChip, t1_store::T1Store};
 
-/// How the environments of a profile get their T1 store. A profile keeps the
-/// value of its environment for its whole life, its deletion included (ADR 0008
-/// section 2.13 rule (a)).
+/// The two places a key outside the profile can be: the T1 store and the security
+/// chip of one device.
+pub(crate) struct KeyStores {
+    /// The OS credential store.
+    pub(crate) os_keychain: T1Store,
+    /// The security chip, absent on a target that has none.
+    pub(crate) security_chip: SecurityChip,
+}
+
+/// How the environments of a profile get their T1 store and their security chip.
+/// A profile keeps the value of its environment for its whole life, its deletion
+/// included (ADR 0008 section 2.13 rule (a)).
 #[derive(Clone, Copy)]
-pub(crate) struct KeyStoreOf(fn() -> T1Store);
+pub(crate) struct KeyStoreOf(fn() -> KeyStores);
 
 impl KeyStoreOf {
-    /// The store of this target: the only value a product build can name.
-    pub(crate) const THIS_TARGET: Self = Self(os_keychain_of_this_build);
+    /// The store and the chip of this target: the only value a product build can
+    /// name.
+    pub(crate) const THIS_TARGET: Self = Self(key_stores_of_this_build);
 
-    /// The store.
-    pub(crate) fn make(self) -> T1Store {
+    /// The store and the chip.
+    pub(crate) fn make(self) -> KeyStores {
         (self.0)()
     }
 }
@@ -71,14 +81,14 @@ pub(crate) struct Environment {
     timer: Arc<dyn Timer>,
     /// The one raise attempt of this process ([`gate_of_this_build`]).
     gate: &'static UpgradeGate,
-    /// The T1 store that `key_store` made (see the module documentation): never
-    /// a parameter of a constructor.
-    os_keychain: T1Store,
-    /// Where `os_keychain` came from, for the profile to keep: both have one
+    /// The T1 store and the security chip that `key_store` made (see the module
+    /// documentation): never a parameter of a constructor.
+    key_stores: KeyStores,
+    /// Where `key_stores` came from, for the profile to keep: both have one
     /// setter, [`Environment::with_key_store`], so they cannot differ.
     key_store: KeyStoreOf,
-    /// What a first run does when the T1 store cannot answer (ADR 0008 section
-    /// 2.3 rule 3); [`FirstRunChoice::FollowSelection`] unless the caller asked.
+    /// What a first run does when the chip or the T1 store cannot answer (ADR 0008
+    /// section 2.3 rule 3); [`FirstRunChoice::FollowSelection`] unless the caller asked.
     first_run_choice: FirstRunChoice,
     /// The unlock time budget of the raise (ADR 0002 section 2.5 step 3),
     /// range-checked by [`CryptoUnlockBudget::new`], never a raw number.
@@ -153,7 +163,7 @@ impl Environment {
             wall_clock: Arc::new(SystemClock),
             timer: Arc::new(TokioTimer),
             gate: gate_of_this_build(),
-            os_keychain: KeyStoreOf::THIS_TARGET.make(),
+            key_stores: KeyStoreOf::THIS_TARGET.make(),
             key_store: KeyStoreOf::THIS_TARGET,
             first_run_choice: FirstRunChoice::FollowSelection,
             budget: CryptoUnlockBudget::DEFAULT,
@@ -220,15 +230,15 @@ impl Environment {
         self
     }
 
-    /// This environment with the T1 store that `key_store` makes: the one setter
-    /// of the store and of where it came from.
+    /// This environment with the T1 store and the security chip that `key_store`
+    /// makes: the one setter of both and of where they came from.
     pub(crate) fn with_key_store(mut self, key_store: KeyStoreOf) -> Self {
-        self.os_keychain = key_store.make();
+        self.key_stores = key_store.make();
         self.key_store = key_store;
         self
     }
 
-    /// Where the T1 store of this environment comes from.
+    /// Where the T1 store and the security chip of this environment come from.
     pub(crate) const fn key_store(&self) -> KeyStoreOf {
         self.key_store
     }
@@ -267,7 +277,7 @@ impl Environment {
 
     /// The ports of one key protection call: the memory and clock ports, the
     /// unlock budget, the one raise attempt of this process, the T1 store, the
-    /// first-run choice, the wall clock, the Argon2id cost and the notice of a
+    /// security chip, the first-run choice, the wall clock, the Argon2id cost and the notice of a
     /// raise of this environment. The borrow lives for the call, so the key
     /// derivation cannot keep one.
     pub(crate) fn ports(&self) -> Ports<'_> {
@@ -277,7 +287,8 @@ impl Environment {
             budget: self.budget,
             upgrade_gate: self.gate,
             kdf_cost: self.kdf_cost,
-            os_keychain: &self.os_keychain,
+            os_keychain: &self.key_stores.os_keychain,
+            security_chip: &self.key_stores.security_chip,
             first_run_choice: self.first_run_choice,
             wall_clock: self.wall_clock.as_ref(),
             raise_starts: self.raise_starts.as_ref(),
@@ -322,22 +333,27 @@ pub(crate) fn kdf_cost_of_this_build() -> KdfCost {
     pigeon_crypto::kdf::cost::test_cost::policy()
 }
 
-/// The T1 store of a product build: the adapter of this target, from the one
-/// constructor of `pigeon-key-protection` (ADR 0008 section 2.3 rule 5 (a)).
+/// The T1 store and the security chip of a product build: the adapters of this
+/// target, from the constructors of `pigeon-key-protection` (ADR 0008 section 2.3
+/// rule 5 (a)).
 #[cfg(not(test))]
-fn os_keychain_of_this_build() -> T1Store {
-    T1Store::of_this_target()
+fn key_stores_of_this_build() -> KeyStores {
+    KeyStores {
+        os_keychain: T1Store::of_this_target(),
+        security_chip: SecurityChip::of_this_target(),
+    }
 }
 
-/// The T1 store of the unit tests: absent, every call refused as temporary, so no
-/// test reaches a session bus (ADR 0008 section 2.13 rule (a)) unless it
-/// installed a counting store (`test_environment::with_key_store`).
+/// The T1 store and the security chip of the unit tests: absent, every call
+/// refused as temporary, so no test reaches a session bus or a real chip (ADR 0008
+/// section 2.13 rule (a)) unless it installed a double
+/// (`test_environment::with_key_store`, `with_security_chip`).
 #[cfg(test)]
-fn os_keychain_of_this_build() -> T1Store {
-    super::test_environment::key_store_of_this_thread()
+fn key_stores_of_this_build() -> KeyStores {
+    super::test_environment::key_stores_of_this_thread()
 }
 
-/// Pins: no constructor takes a T1 store (ADR 0008 section 2.13 rule (a)).
+/// Pins: no constructor takes a T1 store or a chip (ADR 0008 section 2.13 rule (a)).
 const _: fn() -> Environment = Environment::system;
 const _: fn() -> Environment = Environment::for_open;
 const _: fn(Environment, CryptoUnlockBudget) -> Environment = Environment::with_unlock_budget;
@@ -345,7 +361,7 @@ const _: fn() -> Environment = Environment::without_raise;
 const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> Environment = Environment::with_ports;
 const _: fn(Environment, KdfCost) -> Environment = Environment::with_kdf_cost;
 const _: fn(Environment, KeyStoreOf) -> Environment = Environment::with_key_store;
-const _: fn(KeyStoreOf) -> fn() -> T1Store = |KeyStoreOf(make)| make;
+const _: fn(KeyStoreOf) -> fn() -> KeyStores = |KeyStoreOf(make)| make;
 const _: fn(Environment, Arc<dyn Clock>, Arc<dyn MonotonicClock>) -> Environment =
     Environment::with_linking_clocks;
 const _: fn() -> ProfileEnvironment = ProfileEnvironment::system;

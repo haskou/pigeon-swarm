@@ -116,8 +116,9 @@ sequenceDiagram
     D-->>U: profile unlocked: key protection os-keychain
 ```
 
-Not built yet: hardware key stores. Only the system key store (the Secret Service on Linux) and
-the password alone exist ([section 8](#8-what-is-not-built-yet)).
+On a Mac with Apple silicon and macOS 26 or later the key store is the security chip, and the label is
+the hardware one (section 3.5). Not built yet: hardware key stores on Linux and Windows
+([section 8](#8-what-is-not-built-yet)).
 
 Source: `pigeon-cli` `profile` (`credentials`), `main`; `pigeon-sdk` `profile`; `pigeon-crypto`
 `kdf`, `local_protection`; [ADR 0002](../adr/0002-password-kdf.md) sections 2.1 to 2.6 and 2.11.
@@ -850,16 +851,20 @@ pigeon.unlock.nopw.v1    IKM = factor (32 bytes)             salt = 16-byte per-
 wrap_key = HKDF-Expand(HKDF-Extract(salt, IKM), label, 32), SHA-256
 ```
 
-Two tiers are reachable today. **T1** (`pigeon.unlock.v1`) needs the password and a 32-byte
+Three tiers are reachable today. **T0** (`pigeon.unlock.v1` too) needs the password and two results
+of the security chip of a Mac with Apple silicon and macOS 26 or later: a P-256 agreement and an
+ML-KEM-1024 decapsulation. A copied disk does not hold them. A chip that may be there and cannot
+answer stops the creation as a locked keyring does. While the chip is asked with a stored key, the file
+`<profile>.chip-asked` is there: if the program ends in between, the next unlock answers "try again"
+once without asking the chip. **T1** (`pigeon.unlock.v1`) needs the password and a 32-byte
 random value that the system key store keeps; on Linux this is the Secret Service of the
 desktop session. The factor is `HKDF-SHA256(value, info = "pigeon.factor.os-keychain.v1")`.
 **T2** (`pigeon.unlock.pwonly.v1`) is the password alone; a new profile gets it only when no
 key store exists, for example in a container. A store that exists but cannot answer (a locked
 keyring) stops the creation instead, unless the user asks for T2 with `--password-only`. Before a T1 item is created, its name goes into a
 per-profile attempt list (at most 8 entries), so an item whose creation answered late can be
-found and removed later. The hardware tier T0 (Secure Enclave, TPM) and the factor-only mode
-`pigeon.unlock.nopw.v1` exist in the code, but no hardware adapter is built, so the product
-never selects them. Every native target other than Linux and macOS refuses to create or open a profile,
+found and removed later. The factor-only mode `pigeon.unlock.nopw.v1` exists in the code, but the product
+never selects it, and no TPM adapter is built. Every native target other than Linux and macOS refuses to create or open a profile,
 so no other key store adapter is needed yet.
 
 Source: `pigeon-crypto` `kdf::combine`, `factor`, `local_protection::factor_modes`,
@@ -891,8 +896,9 @@ A profile is a database file and a few small files next to it:
 | --- | --- |
 | `<profile>` | The `SQLCipher` database. |
 | `<profile>.rootkey` | Version, the wrapped root key (80 or 94 bytes), the wrapped database key (61 bytes). No secret in the clear. |
-| `<profile>.locator-<kind>` | On T1, the name of the key store item. Not a secret. |
+| `<profile>.locator-<kind>` | On T1, the name of the key store item; on T0, the key files of the chip, which only that chip can use, and an ML-KEM ciphertext. Not a secret. |
 | `<profile>.t1-attempts` | The T1 attempt list. |
+| `<profile>.chip-asked` | On T0, there only while the security chip is asked. Empty. |
 | `<profile>.lock` | The lock that lets one process open the profile; no data. |
 
 The key files are written owner-only (`0600`), with `fsync`, an atomic rename and a directory
@@ -2078,10 +2084,10 @@ Each item is one line; the guides list the details of what the binaries cannot d
 - The write grants that do not fit the linking provisioning: they are held and not sent, and the
   new device reaches each of those contacts by a first message.
 - Linking by QR code: the CLI links by the pasted code only.
-- Hardware key stores (Secure Enclave, TPM) and the password-free mode; Windows profiles
+- Hardware key stores of Linux and Windows (TPM) and the password-free mode; Windows profiles
   (the native target gate admits Linux and macOS and refuses every other target) and a supported
-  macOS build (a Mac keeps the login Keychain factor, tier T1, and the CLI and the
-  Keychain unlock, lock and upgrade paths have not been proven on a Mac).
+  macOS build (the CLI and the unlock, lock and upgrade paths of the Keychain, tier T1, have not
+  been proven on a Mac).
 - Locked memory for the variable-length secret buffers, and Windows locked pages.
 - Replacing the root key: no command does it or re-encrypts the database (section 3.5).
 - The own-list re-check and the rotation in the command line outside `receive`: its other commands

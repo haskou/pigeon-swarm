@@ -54,8 +54,9 @@ pub enum ProfileRemoved {
     /// is kept as it was (an unusable locator deletes nothing, ADR 0008 section
     /// 2.10).
     UnusableT1LocatorKept,
-    /// The files are gone, and a locator file could not be removed: a hardware
-    /// locator, or a T1 locator whose name is listed. It holds no secret.
+    /// The files are gone, and a file that holds no secret could not be removed: a
+    /// hardware locator, a T1 locator whose name is listed, or the mark of a
+    /// question to the security chip.
     LocatorKept,
 }
 
@@ -83,11 +84,11 @@ impl KeyFiles<'_> {
     /// attempt list, read only; (4) the `0x10` locator, read with its cap: only when
     /// it decodes is `source` asked, once, whether the store is there; (5) the live
     /// entry dropped, or the list's temporaries swept; (6) the database and its
-    /// sidecars; (7) the key file, the commit; (8) the hardware locators, each tried;
-    /// (9) the `0x10` name listed, then its file removed; (10) one
-    /// [`KeyFiles::clean_up_attempts`] when a name was listed, which removes at most
-    /// that item (the pending check left no other entry). Nothing is written or
-    /// removed before step 5.
+    /// sidecars; (7) the key file, the commit; (8) the hardware locators and the mark
+    /// of a question to the chip, each tried; (9) the `0x10` name listed, then its
+    /// file removed; (10) one [`KeyFiles::clean_up_attempts`] when a name was listed,
+    /// which removes at most that item (the pending check left no other entry).
+    /// Nothing is written or removed before step 5.
     ///
     /// # Errors
     ///
@@ -240,11 +241,11 @@ impl KeyFiles<'_> {
         staging.and(locators)
     }
 
-    /// Whether a locator of any kind, the attempt list, or a temporary of one of
-    /// them or of the key file is at the path: what a removal or a creation that
-    /// stopped can leave with no key file. A temporary counts because it holds a
-    /// sealed wrap. Says nothing of the database or the key file itself. Reads only,
-    /// takes no lock.
+    /// Whether a locator of any kind, the attempt list, the mark of a question to
+    /// the chip, or a temporary of one of them or of the key file is at the path:
+    /// what a removal or a creation that stopped can leave with no key file. A
+    /// temporary counts because it holds a sealed wrap. Says nothing of the database or the key
+    /// file itself. Reads only, takes no lock.
     ///
     /// # Errors
     ///
@@ -256,7 +257,11 @@ impl KeyFiles<'_> {
         }
         let locators =
             kinds_with_a_locator().map(|kind| (SiblingFile::Locator(kind), locator_max_len(kind)));
-        for (file, cap) in locators.chain([(SiblingFile::AttemptList, ATTEMPT_LIST_MAX_LEN)]) {
+        let others = [
+            (SiblingFile::AttemptList, ATTEMPT_LIST_MAX_LEN),
+            (SiblingFile::ChipAsked, 0),
+        ];
+        for (file, cap) in locators.chain(others) {
             let path = self.sibling(file);
             match self.files.read_bounded(&path, cap) {
                 Ok(_) | Err(ReadError::TooLarge) => return Ok(true),
@@ -385,12 +390,13 @@ impl KeyFiles<'_> {
         first_failure.map_or(Ok(()), |failure| Err(failure.into()))
     }
 
-    /// The locator of every hardware kind, every one tried; the first failure is
-    /// returned after the last attempt.
+    /// The locator of every hardware kind and the mark of a question to the chip,
+    /// every one tried; the first failure is returned after the last attempt.
     fn remove_the_hardware_locators(&self, lock: &mut ProfileLock) -> Result<(), StoreError> {
         let mut first_failure = None;
-        for kind in hardware_kinds() {
-            if let Err(failure) = self.files.remove(Self::locator_target(lock, kind)) {
+        let locators = hardware_kinds().map(SiblingFile::Locator);
+        for file in locators.chain([SiblingFile::ChipAsked]) {
+            if let Err(failure) = self.files.remove(lock.sibling_target(file)) {
                 first_failure.get_or_insert(failure);
             }
         }

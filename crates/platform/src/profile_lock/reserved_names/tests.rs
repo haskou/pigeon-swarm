@@ -145,7 +145,7 @@ fn every_name_kind() -> Vec<String> {
 
 #[test]
 fn the_walk_names_every_sibling_file() {
-    assert_eq!(every_sibling_file().len(), 1 + 256 + 6);
+    assert_eq!(every_sibling_file().len(), 1 + 256 + 7);
 }
 
 /// A name `p + x` of profile `p` is the name `q + y` of another

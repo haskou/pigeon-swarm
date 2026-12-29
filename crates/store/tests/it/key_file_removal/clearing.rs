@@ -38,6 +38,7 @@ fn clearing_a_t1_leftover_lists_its_name_after_the_key_file_and_then_removes_its
         )));
     }
     expected.extend([
+        Event::FileRemove(TargetRole::Sibling(SiblingFile::ChipAsked)),
         Event::Listing {
             key_file: false,
             t1_locator: true,

@@ -165,7 +165,8 @@ Rules:
   hardened runtime and no entitlement. It is a development build for the Mac that built it, not a release artifact of section 3.1,
   and it is not passed on. Its identifier `io.github.haskou.pigeonswarm.dev` belongs to this build only: the release gets its own,
   so the two share no stored defaults and no permission that a user gave. It stores no key in the Keychain
-  (ADR 0008 section 2.3 rule 3).
+  (ADR 0008 section 2.3 rule 3). A new account in it is protected by a key in the security chip (route A below), which needs
+  no signature of ours: a second build with another code hash loaded the keys on the same Mac (macOS 27.3.1).
 - **Entitlements.** The minimum, listed in the packaging work and reviewed for security: the hardened runtime
   with no `allow-unsigned-executable-memory`, no `disable-library-validation`, no `get-task-allow` in release (that is
   also the macOS anti-attach of `harden_process`). Network client, and the `keychain-access-groups` entitlement for ADR 0008 **on route B only** (next bullet).
@@ -176,7 +177,8 @@ Rules:
   `keychain-access-groups` entitlement, so on route B the T0 tier exists only in builds signed with our identity and
   development and CI builds (ad-hoc signed) fall to T2, because the macOS T1 store is also only for a build with an
   Apple-issued signature (ADR 0008 section 2.3 rule 3). **ADR 0008 D1 chose route A** on 2026-12-23, so
-  route B is not built. The packaging work must still test, on Apple hardware, which tier a **downloaded,
+  route B is not built and route A is: a new account on a Mac with Apple silicon uses it. macOS 26 is the documented minimum, macOS
+  27.3.1 is the tested version, and a macOS upgrade and a second Mac were not tested. The packaging work must still test, on Apple hardware, which tier a **downloaded,
   notarised, hardened-runtime build** reaches (the hardened runtime and the entitlement list of the previous bullet
   can change what the shim may do; the Rust binding was not run in S6).
 - **Mac App Store.** Possible later (Q5). It requires the App Sandbox, which constrains the Keychain access group,

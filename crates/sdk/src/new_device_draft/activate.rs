@@ -99,9 +99,9 @@ pub enum ActivationError {
     #[error("the profile could not be written and a leftover could not be removed")]
     Leftover(#[source] StoreCause),
     /// The key protection of the new profile could not be set up (ADR 0008
-    /// section 2.3 rule 3): the OS credential store cannot answer
-    /// now or refused the set-up before anything was written but the record of
-    /// its attempt, or the re-wrap of the draft failed. Nothing of the profile
+    /// section 2.3 rule 3): the security chip or the OS credential
+    /// store cannot answer now or refused the set-up before anything was written
+    /// but, on T1, the record of its attempt, or the re-wrap of the draft failed. Nothing of the profile
     /// was written and the draft is intact: retry, or link again with a drafter
     /// whose environment carries the password-only choice.
     /// `ProfileError::key_store_class` tells retry from restore.
@@ -163,9 +163,9 @@ impl MemoryDrafter {
     /// The first-run choice for the new profile is the one of the environment
     /// the drafter was made in (`ProfileEnvironment::with_first_run_choice`, ADR
     /// 0008 section 2.3 rule 3): with
-    /// `FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`, a T1 set-up that the
-    /// OS credential store cannot serve now, and that wrote nothing but the
-    /// record of its attempt, writes the draft's password-only profile instead.
+    /// `FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`, a T0 or T1
+    /// set-up that the security chip or the OS credential store cannot serve now,
+    /// and that wrote nothing but, on T1, the record of its attempt, writes the draft's password-only profile instead.
     ///
     /// Argon2id runs once more for about a second, to open the profile like on
     /// any start, so call it on a blocking thread.

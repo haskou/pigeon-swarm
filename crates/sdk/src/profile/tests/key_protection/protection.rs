@@ -100,7 +100,7 @@ fn the_unlock_hint_is_the_claim_of_the_key_file_of_each_tier() {
 
 /// The kind byte of a T1 key file edited to `0x02`, with a locator of that
 /// kind beside it: the hint claims a hardware key, and the unlock fails with
-/// the temporary `WrongAdapter` (this build has no hardware adapter), so no
+/// the temporary `WrongAdapter` (no adapter of that kind is built), so no
 /// profile, and no protection, exists.
 #[test]
 fn an_edited_kind_byte_gives_a_claim_fails_the_unlock_and_yields_no_protection() {

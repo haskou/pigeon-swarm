@@ -44,7 +44,12 @@ disallowed_types = "forbid"
 # return bytes and Pigeon types only. Only the dev-dependency of `pigeon-crypto`
 # enables it (no other crate may depend on this one, `deny.toml`); it also turns
 # on the operation counts, here (`work-count`) and in `pigeon-crypto-base`.
-test-support = ["work-count", "pigeon-crypto-base/test-support"]
+test-support = ["work-count", "software-chip", "pigeon-crypto-base/test-support"]
+# One function, `software_chip::decapsulated_secret`: the ML-KEM-1024 half of the software
+# chip of the tests (`pigeon_crypto::mothers::software_chip`). It takes the bytes of a key the
+# caller already holds, adds no method to any type and forwards nothing. Only
+# `pigeon-crypto/test-support` and `test-support` above enable it; a product build never does.
+software-chip = []
 # The operation counts of the constant-work tests: the canonical key parse and the
 # classical signature check record into `pigeon_crypto_base::work_count`. It adds
 # no item, only those two calls, and forwards nothing: the counter exists only

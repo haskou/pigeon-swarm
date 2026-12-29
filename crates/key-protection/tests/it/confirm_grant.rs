@@ -51,12 +51,13 @@ fn sign_with(seed: &Seed, grant: &mut ListingGrant<PasswordAct>) -> Result<Vec<u
 
 #[test]
 fn confirm_password_gives_a_grant_of_this_profile() {
-    let profile = support::create(Tier::PasswordOnly);
+    let mut profile = support::create(Tier::PasswordOnly);
 
     let (_account, mut grant) = confirm_password(
         &profile.path,
-        profile.database(),
+        &profile.opened.database,
         PASSWORD.as_bytes(),
+        &mut profile.lock,
         &profile.ports.ports(),
     )
     .unwrap();

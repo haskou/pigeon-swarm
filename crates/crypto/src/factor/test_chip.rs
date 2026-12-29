@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A software chip of a hybrid kind for the tests (compiled only under
-//! `cfg(test)`). It stands in for the hardware, not for cryptography: every
-//! result is a real P-256 scalar multiplication and a real ML-KEM-1024
-//! decapsulation by libsignal. It keeps no key: each key file is the software
-//! key itself, so a test can put the half of one key beside the half of another.
+//! The counting factor source of the hybrid kind for the tests (compiled only
+//! under `cfg(test)`): the faults and counters around the software chip of
+//! `mothers::software_chip`, whose results are real cryptography.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use p256::NonZeroScalar;
 use pigeon_crypto_primitives::factor::hybrid::locator_check;
-use pigeon_keys::kem::{KEM_CIPHERTEXT_LEN, generate_pair};
-use pigeon_keys::test_support::decapsulated_secret;
+use pigeon_keys::kem::KEM_CIPHERTEXT_LEN;
 use pigeon_platform::capability::Presence;
 use pigeon_platform::keystore::hybrid::{
     CHECK_LEN, HALF_LEN, HalvesWritten, HybridKey, HybridLocator,
@@ -21,8 +17,7 @@ use pigeon_platform::keystore::{
     KeyLossReason, NewKey, PreparedLocator, RawOutput, Removal, TemporaryReason,
 };
 
-use super::test_source::software_ecdh;
-use crate::random::{AbortingRng, fill};
+use crate::mothers::software_chip::{new_key, write_halves};
 
 /// The hybrid kind the tests run with.
 pub(crate) const HYBRID: FactorKind = FactorKind::MacosSeHybrid;
@@ -158,23 +153,6 @@ fn key_file(bytes: &[u8]) -> (Vec<u8>, &[u8]) {
     (key_file.to_vec(), rest)
 }
 
-fn new_scalar() -> Vec<u8> {
-    loop {
-        let mut bytes = [0; HALF_LEN];
-        fill(&mut bytes);
-        if NonZeroScalar::try_from(&bytes[..]).is_ok() {
-            return bytes.to_vec();
-        }
-    }
-}
-
-/// The P-256 half, or `None` for a key file that is no scalar.
-fn ecdh(key_file: &[u8], peer: &[u8; 65]) -> Option<Vec<u8>> {
-    let scalar: &[u8; HALF_LEN] = key_file.try_into().ok()?;
-    NonZeroScalar::try_from(&scalar[..]).ok()?;
-    Some(software_ecdh(scalar, HardwareInput::EcdhPeer(peer)))
-}
-
 impl pigeon_platform::keystore::test_opening::OpenedForTests for TestChip {}
 
 impl FactorSource for TestChip {
@@ -221,32 +199,19 @@ impl FactorSource for TestChip {
         if let Fault::Create(error) = self.fault {
             return Err(error);
         }
-        let (public, secret) = generate_pair(&mut AbortingRng).expect("a key pair");
-        let (other_public, _) = generate_pair(&mut AbortingRng).expect("a key pair");
-        let shown = if matches!(self.fault, Fault::PublicKeyOfAnotherKey) {
-            other_public
-        } else {
-            public
-        };
-        let mut kem_public_key = Box::new([0; 1568]);
-        kem_public_key.copy_from_slice(&shown.as_bytes()[1..]);
-        if matches!(self.fault, Fault::PublicKeyNotReduced) {
-            // The first 12-bit coefficient becomes 4095.
-            kem_public_key[0] = 0xFF;
-            kem_public_key[1] |= 0x0F;
-        }
-        let mut ecdh_key_file = new_scalar();
-        let mut kem_key_file = secret.expose().to_vec();
+        let mut key = new_key();
         match self.fault {
-            Fault::EcdhKeyFile(length) => ecdh_key_file.resize(length, 1),
-            Fault::KemKeyFile(length) => kem_key_file.resize(length, 1),
+            Fault::PublicKeyOfAnotherKey => key.kem_public_key = new_key().kem_public_key,
+            Fault::PublicKeyNotReduced => {
+                // The first 12-bit coefficient becomes 4095.
+                key.kem_public_key[0] = 0xFF;
+                key.kem_public_key[1] |= 0x0F;
+            }
+            Fault::EcdhKeyFile(length) => key.ecdh_key_file.resize(length, 1),
+            Fault::KemKeyFile(length) => key.kem_key_file.resize(length, 1),
             _ => {}
         }
-        Ok(HybridKey {
-            ecdh_key_file,
-            kem_key_file,
-            kem_public_key,
-        })
+        Ok(key)
     }
 
     /// A key file that is not a key of this chip is key loss, as the real one
@@ -257,7 +222,6 @@ impl FactorSource for TestChip {
         peer: &[u8; 65],
         out: &mut RawOutput,
     ) -> Result<HalvesWritten, FactorSourceError> {
-        let rejected = FactorSourceError::KeyLost(KeyLossReason::KeyRejected);
         let call = self.raw_calls.fetch_add(1, Ordering::SeqCst);
         *self.last_peer.lock().expect("peer lock") = Some(peer.to_vec());
         if let Fault::Result(at, error) = self.fault
@@ -265,34 +229,20 @@ impl FactorSource for TestChip {
         {
             return Err(error);
         }
-        let mut ecdh = ecdh(locator.ecdh_key_file(), peer).ok_or(rejected)?;
-        let mut kem = decapsulated_secret(locator.kem_key_file(), locator.ciphertext())
-            .map_err(|_| rejected)?
-            .to_vec();
+        let written = write_halves(locator, peer, out)
+            .ok_or(FactorSourceError::KeyLost(KeyLossReason::KeyRejected))?;
+        let (ecdh, kem) = out.buffer_mut().split_at_mut(HALF_LEN);
         match self.fault {
             Fault::ZeroEcdh => ecdh.fill(0),
             Fault::ZeroKem => kem.fill(0),
-            Fault::EcdhTwice => kem.clone_from(&ecdh),
-            Fault::KemTwice => ecdh.clone_from(&kem),
+            Fault::EcdhTwice => kem.copy_from_slice(ecdh),
+            Fault::KemTwice => ecdh.copy_from_slice(kem),
             Fault::EcdhChangesAt(at) if at == call => ecdh[31] ^= 1,
             Fault::KemChangesAt(at) if at == call => kem[31] ^= 1,
             Fault::KemAlwaysWrong => kem[31] ^= 1,
+            Fault::Written(ecdh, kem) => return Ok(HalvesWritten { ecdh, kem }),
             _ => {}
         }
-        let buffer = out.buffer_mut();
-        assert_eq!(
-            buffer.len(),
-            2 * HALF_LEN,
-            "the buffer holds the two halves"
-        );
-        buffer[..HALF_LEN].copy_from_slice(&ecdh);
-        buffer[HALF_LEN..].copy_from_slice(&kem);
-        Ok(match self.fault {
-            Fault::Written(ecdh, kem) => HalvesWritten { ecdh, kem },
-            _ => HalvesWritten {
-                ecdh: HALF_LEN,
-                kem: HALF_LEN,
-            },
-        })
+        Ok(written)
     }
 }

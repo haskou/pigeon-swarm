@@ -6,7 +6,7 @@
 //! The root key lives behind [`handle::RootKeyHandle`]: its owner performs the
 //! operations that use it and never obtains the key. This crate is the only
 //! product caller of the crypto functions that create, unlock and re-wrap a root
-//! key, of the T1 store's `available` and `prepare_locator`, and of the
+//! key, of the security chip, of the T1 store's `available` and `prepare_locator`, and of the
 //! attempt-list steps of the key files; one crate depends on it (ADR 0004
 //! section 3, ADR 0028 section 2.5.5). A key file that names the
 //! failed set-up's item makes it live, so its entry is dropped, never the item.
@@ -31,6 +31,7 @@ pub mod password;
 pub mod plan;
 pub mod ports;
 pub mod remove_anyway;
+pub mod security_chip;
 pub mod set_up;
 pub mod staged;
 pub mod t1_store;

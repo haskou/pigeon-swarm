@@ -7,7 +7,7 @@
 use std::sync::Mutex;
 
 use pigeon_keys::kem::{encapsulate, generate_pair};
-use pigeon_keys::test_support::decapsulated_secret;
+use pigeon_keys::software_chip::decapsulated_secret;
 use pigeon_platform::capability::Presence;
 use pigeon_platform::keystore::hybrid::{HalvesWritten, HybridLocator};
 use pigeon_platform::keystore::test_opening::OpenedForTests;

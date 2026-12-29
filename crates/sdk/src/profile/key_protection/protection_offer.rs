@@ -5,8 +5,8 @@
 //! An advisory answer, three facts and nothing else: the password rule of the
 //! platform, the tier the selection gives (or that the user retries), and
 //! whether the no-password mode is offered. It writes nothing, records no
-//! attempt and asks the T1 store at most once. A creation never takes the offer
-//! as input, it runs the selection again, so a stale offer cannot make a
+//! attempt and asks the security chip and the T1 store at most once each. A creation never
+//! takes the offer as input, it runs the selection again, so a stale offer cannot make a
 //! profile weaker than the selection of that moment.
 
 use pigeon_crypto::local_protection::PasswordRule;
@@ -21,7 +21,7 @@ use crate::profile::{Profile, ProfileError, environment::ProfileEnvironment};
 pub enum TierOffer {
     /// The selection gives this tier and the first run writes it by default.
     Selected(ProtectionLevel),
-    /// A store that may be there cannot answer now: the user retries. There is
+    /// A chip or a store that may be there cannot answer now: the user retries. There is
     /// no default tier, so a temporary answer never offers a lower one; the
     /// password-only tier is an explicit choice of the creation
     /// ([`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`](super::FirstRunChoice)).
@@ -63,17 +63,16 @@ impl ProtectionOffer {
 impl Profile {
     /// What this device can offer to the key protection of a new profile: the
     /// password rule of this build, the tier the first-run selection gives and
-    /// whether the no-password mode is offered. Asks the T1 store of
-    /// `environment` at most once (`available`), writes nothing and records no
-    /// attempt.
+    /// whether the no-password mode is offered. Asks the security chip and then
+    /// the T1 store of `environment` at most once each (`available`), writes
+    /// nothing and records no attempt.
     ///
     /// # Errors
-    /// `Protection` with a temporary factor error: `WrongAdapter` when the
-    /// hardware reports a key (no T0 adapter is built).
+    /// None today: a chip or a store that cannot answer is [`TierOffer::Retry`].
     pub fn protection_offer_in(
         environment: &ProfileEnvironment,
     ) -> Result<ProtectionOffer, ProfileError> {
-        let tiers = match offered_level(&environment.environment().ports())? {
+        let tiers = match offered_level(&environment.environment().ports()) {
             Some(level) => TierOffer::Selected(level),
             None => TierOffer::Retry,
         };

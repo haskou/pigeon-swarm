@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The tier of a first run (ADR 0008 section 2.3 rule 3).
 //!
-//! T0 if the hardware adapter of this target reports a key (none does until the
-//! hardware adapters are built: `hardware_availability` answers `Absent`), else T1
-//! if the OS credential store answers, else T2. A store that may be there but
-//! cannot answer now never selects a lower tier by itself: only the explicit
+//! T0 if the security chip of this device made and used its keys
+//! (`hardware_availability`), else T1 if the OS credential store answers, else T2.
+//! A chip or a store that may be there but cannot answer now never selects a lower
+//! tier by itself: only the explicit
 //! [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`] of the caller does, and
-//! only on such an answer (a healthy store stays T1, an absent one T2).
+//! only on such an answer (a healthy chip stays T0, a healthy store T1, an absent
+//! one T2).
 
-use pigeon_platform::keystore::{self, TemporaryReason};
+use pigeon_platform::keystore;
 
 use crate::{
     error::{KeyProtectionError, temporary},
@@ -16,31 +17,35 @@ use crate::{
     ports::Ports,
 };
 
-/// What a first run does when the OS credential store cannot answer now (ADR
-/// 0008 section 2.3 rules 1 and 3). An explicit input of the caller, never
+/// What a first run does when the security chip or the OS credential store cannot
+/// answer now (ADR 0008 section 2.3 rules 1 and 3). An explicit input of the caller, never
 /// derived from an error: no `Default`, no parse, so a caller that does not
-/// name it cannot get the password-only tier on a machine whose store answers.
+/// name it cannot get the password-only tier on a machine whose chip or store
+/// answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_enums,
-    reason = "the two choices of the first run (follow the selection, or password only if the store cannot answer)"
+    reason = "the two choices of the first run (follow the selection, or password only if the chip or the store cannot answer)"
 )]
 pub enum FirstRunChoice {
-    /// Follow the selection: a store that cannot answer now is a temporary
-    /// error, the user retries, and nothing is written but the record of the
-    /// attempt.
+    /// Follow the selection: a chip or a store that cannot answer now is a
+    /// temporary error, the user retries, and nothing is written but, on T1, the
+    /// record of the attempt.
     FollowSelection,
-    /// The user chose the password-only tier (T2) for the case that the store
-    /// cannot answer now: a temporary failure of the T1 set-up that wrote
-    /// nothing but the record of its attempt creates a T2 profile in the same
-    /// call. A store that answers stays T1, a machine without one T2, and once
-    /// the T1 key file began to be written there is no fallback.
+    /// The user chose the password-only tier (T2) for the case that the chip or the
+    /// store cannot answer now: a temporary failure of the T0 or T1 set-up that
+    /// wrote nothing but, on T1, the record of its attempt creates a T2 profile in
+    /// the same call. A chip that answers stays T0, a store that answers T1, a
+    /// machine without both T2, and once a T0 or T1 key file began to be written
+    /// there is no fallback.
     PasswordOnlyIfStoreCannotAnswer,
 }
 
 /// The tier a first run writes: what the selection and the choice gave.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ResolvedTier {
+    /// T0, through the security chip.
+    Hardware,
     /// T1, through the attempt list and the OS credential store.
     OsKeychain,
     /// T2, password only.
@@ -48,9 +53,8 @@ pub(crate) enum ResolvedTier {
 }
 
 /// The tier of a first run under `choice`, asking the T1 store of `ports`
-/// once (`available`) when the hardware answer is `Absent`. Errors:
-/// `Protection` with a temporary factor error: `WrongAdapter` when the hardware
-/// reports a key (no T0 adapter is built), or the reason of a store that cannot
+/// once (`available`) when the hardware answer is `Absent`. Errors: `Protection`
+/// with a temporary factor error, the reason of a chip or a store that cannot
 /// answer.
 pub(crate) fn first_run_tier(
     ports: &Ports<'_>,
@@ -59,14 +63,14 @@ pub(crate) fn first_run_tier(
     tier_of(plan::selection(ports), choice)
 }
 
-/// The tier `selected` gives under `choice`. The choice acts only on a store
-/// that cannot answer: never on a hardware key, never on a store that answered.
+/// The tier `selected` gives under `choice`. The choice acts only on a chip or a
+/// store that cannot answer, never on one that answered.
 pub(crate) fn tier_of(
     selected: keystore::FirstRunTier,
     choice: FirstRunChoice,
 ) -> Result<ResolvedTier, KeyProtectionError> {
     match selected {
-        keystore::FirstRunTier::Hardware => Err(temporary(TemporaryReason::WrongAdapter)),
+        keystore::FirstRunTier::Hardware => Ok(ResolvedTier::Hardware),
         keystore::FirstRunTier::OsKeychain => Ok(ResolvedTier::OsKeychain),
         keystore::FirstRunTier::PasswordOnly => Ok(ResolvedTier::PasswordOnly),
         keystore::FirstRunTier::Retry(reason) => match choice {
@@ -101,19 +105,12 @@ mod tests {
     }
 
     #[test]
-    fn a_hardware_key_is_wrong_adapter_whatever_the_choice() {
+    fn a_chip_or_a_store_that_answered_gives_its_tier_whatever_the_choice() {
         for choice in CHOICES {
-            let tier = tier_of(keystore::FirstRunTier::Hardware, choice);
-            assert!(
-                is_temporary(&tier, TemporaryReason::WrongAdapter),
-                "{choice:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_store_that_answered_gives_its_tier_whatever_the_choice() {
-        for choice in CHOICES {
+            assert!(matches!(
+                tier_of(keystore::FirstRunTier::Hardware, choice),
+                Ok(ResolvedTier::Hardware)
+            ));
             assert!(matches!(
                 tier_of(keystore::FirstRunTier::OsKeychain, choice),
                 Ok(ResolvedTier::OsKeychain)

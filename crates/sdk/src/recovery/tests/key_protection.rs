@@ -15,10 +15,11 @@ use crate::{
     new_device_draft::ProfileEnvironment,
     profile::{
         FirstRunChoice, KeyStoreClass, Profile, ProfileError,
-        test_environment::{CountingKeyStore, Script, with_key_store},
+        test_environment::{CountingKeyStore, Script, with_key_store, with_security_chip},
     },
     recovery::begin_recovery_in,
 };
+use pigeon_key_protection::test_support::chip::{ChipCall, ChipScript, SoftwareChip};
 use pigeon_test_support::files;
 
 const PASSWORD: &[u8] = b"a password for the recovery key protection tests";
@@ -144,4 +145,40 @@ fn a_discarded_profile_removes_its_item_from_the_store_it_was_made_with() {
 
     assert_eq!(store.item_names(), Vec::<Vec<u8>>::new());
     assert!(!path.exists(), "the database is gone");
+}
+
+/// The recovered account is made at the level of the chip: the publication fails
+/// after the profile was made, and the kind of its key file was on the disk.
+#[test]
+fn a_recovery_on_a_device_with_a_security_chip_makes_its_key_in_the_chip() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("profile.db");
+    let chip = SoftwareChip::new(ChipScript::present());
+    let node = OneNode::answering(vec![]);
+
+    let activated = with_security_chip(&chip, || {
+        let candidate = candidate_choosing_on(&runtime, FirstRunChoice::FollowSelection);
+        runtime.block_on(candidate.activate(&node, &path, PASSWORD, 0, &TestClock))
+    });
+
+    assert!(
+        !matches!(activated, Err(RecoveryError::Profile(_))),
+        "{:?}",
+        activated.err()
+    );
+    assert_eq!(node.connections(), 1, "the profile was made before it");
+    assert_eq!(
+        chip.calls(),
+        [
+            // The check before the node is reached, then the creation.
+            ChipCall::Available,
+            ChipCall::Available,
+            ChipCall::NewKey,
+            ChipCall::Results,
+            ChipCall::Results
+        ]
+    );
 }

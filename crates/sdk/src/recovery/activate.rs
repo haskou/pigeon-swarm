@@ -68,9 +68,9 @@ impl RecoveryCandidate {
     ///
     /// The first-run choice for the new profile is the one of that environment
     /// (`ProfileEnvironment::with_first_run_choice`, ADR 0008 section 2.3 rule 3):
-    /// with `FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`, a T1 set-up that the
-    /// OS credential store cannot serve now, and that wrote nothing but the
-    /// record of its attempt, makes a T2 profile instead.
+    /// with `FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`, a T0 or T1
+    /// set-up that the security chip or the OS credential store cannot serve now,
+    /// and that wrote nothing but, on T1, the record of its attempt, makes a T2 profile instead.
     ///
     /// # The profile after an error
     /// One fact decides, never the error variant (ADR 0025 2.8.4, the recovery

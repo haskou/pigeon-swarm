@@ -80,7 +80,7 @@ The reasons: the four items above state their own reasons and are not repeated h
 
 The factor of a Mac needs two results of its Secure Enclave: a P-256 key agreement and an ML-KEM-1024 decapsulation
 (kind `macos-se-hybrid`, section 2.8 row `0x05`). Spike S6 proved the P-256 mechanism of K2 on hardware;
-the ML-KEM result has not been asked of a chip yet.
+the tests of the adapter asked a real chip for both results (macOS 27.3.1).
 
 - **Why two.** Whoever copies the disk of a Mac holds the key files of the chip. A quantum computer could compute the
   P-256 result from the public key of the chip key. It cannot compute the ML-KEM secret from the ciphertext. While one of
@@ -94,8 +94,9 @@ the ML-KEM result has not been asked of a chip yet.
   alone and runs the HKDF over both.
 - **What is built.** The `crypto` side, the port and the locator, pinned by the vectors of section 2.11, and the macOS
   adapter (section 2.5 D1): `security_chip_source` in `crates/platform/src/keystore/security_chip.rs`, over the leaf
-  `pigeon-macos` (ADR 0004 section 15). No set-up uses it yet: `hardware_availability` answers `Absent` on every
-  system. It needs macOS 26 on Apple silicon, the first macOS whose CryptoKit has an ML-KEM-1024 key in the Secure Enclave.
+  `pigeon-macos` (ADR 0004 section 15). A new account, a recovery and the link of a new device make their key
+  with it when `hardware_availability` gives the `Present` of that adapter, which means that a probe made and used both
+  keys. The unlock and the password change ask it with the stored key (section 2.10). It needs macOS 26 on Apple silicon, the first macOS whose CryptoKit has an ML-KEM-1024 key in the Secure Enclave.
 - **The withdrawn kind.** Kind `0x01` used the P-256 result alone. It had no adapter and wrapped no key. Its id and its
   two strings are never used again (section 2.8 rule 4).
 
@@ -169,7 +170,7 @@ Rules:
 5. **Tests (T1, T2 and both error classes of rule 1):** section 2.13 holds the tests of the T1 and T2 paths, the
    rule that no build carries a mock store or a store crate, and the rules (a) to (e) for the T1 adapters (the sealed
    port and one store per OS, the `zbus` and `deny.toml` bans, the real daemon in CI and the end-to-end F04 image, the
-   T1 item staying on this device). When the T0 adapters are built (macOS in a later platform release, Windows and Linux in milestone M4), T0 runs on macOS and
+   T1 item staying on this device). The T0 adapter of macOS is built; those of Windows and Linux follow in milestone M4. T0 runs on macOS and
    Windows runners with real hardware (a Secure Enclave may not be exposed in virtualized CI; unverified). Failure to
    reach a T0 runner is never turned into a mock: the real-hardware check stays a manual gate item.
 6. **The T2 label is `pigeon.unlock.pwonly.v1`.** T2 is **never** `pigeon.unlock.v1`
@@ -242,7 +243,7 @@ the vectors of section 2.11. The reasons for those rows:
 
 | # | Decision | Needed by | State |
 |---|---|---|---|
-| D1 | macOS Rust route: **A** a Swift part over CryptoKit, or **B** `security-framework` with a signed app, a Developer ID, a provisioning profile and the `keychain-access-groups` entitlement (dev builds cannot run the real path: K4). | — | **Decided on 2026-12-23: A.** It is the route that S6 proved on hardware, and it ties the key to the Mac and not to a signature. The Swift part belongs to the macOS leaf `crates/macos` (the only crate with macOS foreign calls, ADR 0004 section 15). A build script compiles it with the `swiftc` of Xcode (`/usr/bin/xcrun`) into a static library, only for a macOS arm64 target on a Mac. It only makes the two keys and uses them: the encapsulation, the hash to the curve and the HKDF stay in `crypto`. Not built yet |
+| D1 | macOS Rust route: **A** a Swift part over CryptoKit, or **B** `security-framework` with a signed app, a Developer ID, a provisioning profile and the `keychain-access-groups` entitlement (dev builds cannot run the real path: K4). | — | **Decided on 2026-12-23: A.** It is the route that S6 proved on hardware, and it ties the key to the Mac and not to a signature. The Swift part belongs to the macOS leaf `crates/macos` (the only crate with macOS foreign calls, ADR 0004 section 15). A build script compiles it with the `swiftc` of Xcode (`/usr/bin/xcrun`) into a static library, only for a macOS arm64 target on a Mac. It only makes the two keys and uses them: the encapsulation, the hash to the curve and the HKDF stay in `crypto`. Built, and used by the set-up of a profile (section 2.2) |
 | D2 | Where is the Rust binding of macOS compiled and run? S6 ran Swift only. | — | **Decided on 2026-12-23:** on a Mac with macOS 26 or later, where the tests of the binding run against its real chip. No other system compiles the Swift part, and no test puts a pretended chip in its place: what a Linux run proves is the `crypto` side, over software P-256 and ML-KEM-1024 keys |
 | D3 | Does the T0 no-password mode require user presence (Touch ID, Windows Hello, a TPM policy), given that same-user malware can ask the chip for the factor (K3)? | — | **Decided on 2026-10-23: yes.** The no-password mode requires user presence (Touch ID on macOS, Windows Hello on Windows, a TPM policy) at every unlock, enforced by the access policy of the hardware key (Secure Enclave access control, a Windows Hello key, a TPM policy), never by a prompt inside the app. It is **not offered where presence is unavailable**: there is no no-password mode on Linux (a TPM PIN is a password), on the web (not built yet) or on mobile, where the password is mandatory in v1. Where it is offered, the password is the primary choice and the screen states the risks before the user picks the mode. How each platform attaches the policy to its key is for the platform bindings (not built yet); the construction of section 2.8 does not change, but the pairs of section 2.9 do (no `0x04`, `0x03` only with the Windows Hello policy, "presence enforced" reported by the adapter). The residual is in the threat model (2.12) |
 | Q1 | Exact wording and placement of the T1 and T2 warnings. | the client screens | Open, not blocking |
@@ -881,18 +882,19 @@ here.
   - *Tier of a first run* (ADR 0008 §2.3 rule 3): the creation of a profile, the activation of a recovery and the activation of
     a linked device each ask the selection once; `Temporary` refuses with nothing written but, on T1, the record of the
     attempt. The caller's explicit `FirstRunChoice::PasswordOnlyIfStoreCannotAnswer` creates T2 in the same call only
-    after a refusal before any write (a store that cannot answer at the selection, `prepare_locator` or `create`; a
+    after a refusal before any write (a security chip that cannot answer at the selection, at the making of its key or
+    at the check of that key; a store that cannot answer at the selection, `prepare_locator` or `create`; a
     full, malformed or already-listed list; a record no longer listed; an unusable stale locator `0x10`), never on a
-    store that answered and never once `create_t1` began writing.
+    chip or a store that answered and never once the write of a T0 or T1 key file began.
   - *Order* (section 2.10, T1 set-up order): the clean-up, `prepare_locator`, `record_attempt`, the T1 wrap, the database key,
     the staging database (built, filled and closed), then `create_t1`, all under one borrow of the profile lock, which
     the attempt holds from its record to its key file. A link re-wraps the draft root key with `rewrap_onto_os_keychain`
     and writes the key file from that wrap and the draft database-key wrap: the draft T2 wrap is never written on T1, and
     the draft holds no item. Every creation (the identity, a recovery, a link) runs under the profile lock: the
     clearing of an incomplete creation (*Clearing order*, below), the database-path refusal, the removal of a stale
-    staging database, the keys (T2: the password-only root key; T1: the steps above up to the database key), the
+    staging database, the keys (T0: the key of the chip, the T0 wrap and the database key; T2: the password-only root key; T1: the steps above up to the database key), the
     staging database `<db>.creating` created (refused beside a key file of any bytes, `AlreadyExists`) and filled with
-    the device id, the recovery mark and the seed binding, then closed, then the key file (T2 `KeyFiles::create`; T1
+    the device id, the recovery mark and the seed binding, then closed, then the key file (T0 and T2 `KeyFiles::create`; T1
     `create_t1`), then `promote_staging`, the commit. No path writes a key file before its staging database exists.
     A failure before the key-file write began removes the staging database alone; a failure once it began and before
     the promotion returned runs the one clearing, then the clean-up, when a key file is there (else it removes the
@@ -907,7 +909,8 @@ here.
     precedes. It never fails the open or the set-up it runs in and logs only a
     class and counts.
   - *Unlock* (section 2.7 rule 4): by the kind byte of the key file, `none` with the password, `os-keychain` with the
-    password and the factor over the locator the store read, any other kind `Temporary(WrongAdapter)`.
+    password and the factor over the locator the store read, `macos-se-hybrid` the same with the security chip, any other
+    kind `Temporary(WrongAdapter)`.
   - *Classes* (ADR 0008 §2.3 rule 1): `ProfileError::key_store_class` answers `Temporary` or `KeyLost` by call site: the
     refusals of a creation are `KeyStoreSetUp`, `Temporary`; an unusable locator met at an unlock is `KeyLost`.
 - **Superseded names.** A locator
@@ -965,7 +968,7 @@ here.
     bounded read of locator `0x10`: none or unusable makes no store call, an I/O error is `Io`, one that decodes asks
     `available()` once and `Temporary` is `KeyStoreNotReady`; (5) the live entry dropped (or the list temporaries
     swept); (6) the database and its sidecars; (7) the key file, the commit point; (8) the hardware locators
-    `0x02` to `0x05`, each tried; (9) settle; (10) when a name was listed, `clean_up_attempts(lock, source)`, at most
+    `0x02` to `0x05` and the mark of a question to the chip, each tried; (9) settle; (10) when a name was listed, `clean_up_attempts(lock, source)`, at most
     one store removal. It answers the `#[must_use]` `ProfileRemoved`: `Complete`, `T1ItemKept` (the item or its name
     stays), `UnusableT1LocatorKept`, or `LocatorKept` (a locator file stays); an error before step 7 leaves the
     profile openable. The sdk maps each outcome by an explicit arm (`OwnExitError::KeyStoreNotReady`,
@@ -1029,7 +1032,7 @@ here.
     key file or a key file beside its staging database: a creation writes its key file only beside its staging database,
     so a key file without one is the key file of a database the user moved away, its only wrap, and is never cleared.
     (3) The key file (its target sweeps its temporaries); one that cannot go keeps every locator and the staging files.
-    (4) The hardware locators, each tried, then settle. (5) The staging database and its journal, last, so the proof
+    (4) The hardware locators and the mark of a question to the chip, each tried, then settle. (5) The staging database and its journal, last, so the proof
     outlives the key file. No source, no store call, no live drop. A staging-file `Io` outranks a T1 listing error
     (`LocatorUnusable`, `AttemptListFull`, `AttemptListMalformed`), which outranks a hardware `Io`. One sdk call
     (`pigeon_key_protection::clean_up::clear_incomplete_creation`) runs it, then the clean-up: at the activation of a linked
@@ -1161,8 +1164,17 @@ here.
   **The order inside the chip call** is the second line: the ML-KEM key is loaded and used before the P-256 file is loaded,
   because the chip refused every changed ML-KEM file with an error. On another Mac, after a chip reset or with a new logic
   board the chip is expected to refuse the ML-KEM key, which is used first, and the person restores from the seed. This was
-  not measured on a second Mac. If the program ends there instead, it ends again at the next try: a mark that stops the
-  second try is not built yet (planned for milestone MMAC).
+  not measured on a second Mac. If the program ends instead, the mark keeps it from ending twice in a row.
+
+  **The mark** is an empty file, `<db>.chip-asked` (`SiblingFile::ChipAsked`), written and removed only under the profile
+  lock. One function of `pigeon-key-protection` (`security_chip::ask_with_a_stored_key`) wraps every question that names a
+  stored key: the unlock, the password change and the confirmation by password. (1) A mark that is there is removed, and the
+  answer is `Temporary(ServiceInterrupted)` without a question to the chip. A mark that cannot be removed does not
+  stop the question, or the profile would be locked for ever. (2) The mark is written; a failure to write it stops nothing.
+  (3) The chip is asked, and the mark goes after any answer, good or bad; a failure to remove it changes no answer. A
+  mark is never key loss, because a power cut leaves the same one: the screen offers "Try again" and "Restore from seed". The
+  making of a new key asks with no stored key file, so it writes no mark. The removal of a profile removes the mark after
+  the key file.
 
   The ciphertext is the one input of a
   factor that a locator holds, and section 2.8 rule 3 says why that does no harm. The peer point and the public keys are not in it. A
@@ -1218,6 +1230,10 @@ here.
   `crypto` encapsulates, the chip is asked twice (section 2.8 rule 2), the wrap is sealed. The caller gets the locator only
   together with the wrap: on any error there is nothing to store. The existing root key does not cross the second function; its token
   `ExistingRootKeyHardwareWrap` (private fields, no constructor, `Clone` or `Debug`) names the wrap it opened and the database key it checked.
+  The set-up in `pigeon-key-protection` then builds the staging database, writes the locator and creates the key file last.
+  No attempt is listed: the key exists only as its locator, so a crash before the key file leaves nothing in the chip. A
+  refusal before the first write falls to T2 only under the explicit password-only choice (section 2.3 rule 3), and an old
+  copy of the locator and the key file still opens on the same Mac with the password of its time.
 - **Lifetime:** nothing deletes, truncates or rewrites a locator file, a T1 item or a hardware key automatically
   (ADR 0008 §2.3 rule 1), except: (i) the steps of an explicit re-wrap (Changing the kind, above) and their completion after a
   crash; (ii) after a successful unlock under the kind of the header: the removal of the locators of other kinds (a
@@ -1234,8 +1250,8 @@ here.
   runs because an unlock failed.
 - **The sidecar lock of a profile (`crates/platform/src/profile_lock.rs`).** The reason for a single open is rule A1 of ADR 0025 section 2.8.4. A crash leaves the sidecar file behind, which is harmless because a file without a holder is not locked. The sidecar is never deleted (deleting it would let two openers lock two different files of the same name) and holds no data. Platforms without file locks (the browser) report `LockError::Io`; the web profile has its own storage port. A native target the rule of `crate::target_gate` does not admit (every one but Linux and macOS) gets `LockError::TargetRefused` before the path is looked at, before the sidecar is created and before any lock is tried: no profile is opened or created there. The sidecar itself is made owner-only on unix, and its restriction answers `Unsupported` elsewhere, which the lock propagates. The lock also answers which database it is the lock of (`ProfileLock::is_lock_of`): the store's key-file rewrites take the lock as `&mut ProfileLock` and refuse the lock of another database, so holding some lock is not enough to change the key files of a profile the caller did not open. The lock is also the only source of a key-file target: `pigeon_platform::key_files::KeyFileTarget` is minted from `&mut ProfileLock` and names a file beside the canonical database the lock was taken for, so every mutation of a key file, a locator or the database file itself needs the lock of that very database.
 - **The key files (`crates/platform/src/key_files.rs`).** Steps 2 to 4 of the write rules above, the link of an exclusive create and every removal of a key file are the commits of the one barrier, module `barrier` of the leaf crate `pigeon-fsio` (unix): no other code renames, links or syncs a directory, and a barrier failure is always the result. Off unix nothing here can prove or make a file owner-only, nor sync a directory, yet: every owner-only check, owner-only restriction, exclusive create and barrier commit answers `io::ErrorKind::Unsupported`, never `true` and never success (module `off_unix` of each crate), so a key file is never taken as protected where nothing protects it. The profile lock refuses those targets before any of this runs (module `crate::target_gate`). Nothing here interprets the bytes of a key file or a locator (the formats of `pigeon-crypto` and `pigeon-store`); the attempt list is the one exception (module `attempt_list`, this section). The `key_files` module reads with a size cap, writes atomically, removes, and reports or tightens the mode. **Every mutation is bound to the profile lock.** `write_atomically`, `create_new_atomically` and `remove` take a `KeyFileTarget`, minted only from a `&mut` `ProfileLock` (module `target`), and no path: overwriting a live key file with garbage or removing it under another open of the profile is key loss, so no code may do either without holding the lock of that very database. The reads, the mode report and `restrict_to_owner` change no content and keep a path. The forms that take a path are private to `key_files`. A rewrite and a removal also clear the temporaries of their file (module `temporaries`). The rename of the staging database onto the database path takes a `StagingPromotion`, minted from the lock too, and goes through the same barrier (module `promotion`).
-- **The lock-bound target (`crates/platform/src/key_files/target.rs`).** Replacing, creating or removing `<db>.rootkey`, a `<db>.locator-<kk>` or the database file itself destroys or strands the keys of a profile when it happens under another process that has the profile open. So the mutators take no path. The suffix is closed because an open one escapes the lock: with the lock of `<dir>/profile`, a suffix `x.rootkey` would name `<dir>/profilex.rootkey`, the live key file of another profile whose lock is held elsewhere. The eight forms of `SiblingFile` and the database name rule of `profile_lock::reserved_names` together keep every name a target can take apart from every file of every other profile (collision table; pinned by the closure test of `reserved_names`). The target is neither `Clone` nor `Copy` nor `Default`, its fields are private, and it holds the exclusive borrow of the lock, so the lock cannot be dropped while a target of it lives, and a rewrite mints its targets one after the other. A test double tells targets apart by `KeyFileTarget::role`. The attempt list `<db>.t1-attempts` (this section) is written only by the four writers of module `attempt_list`: a target of it is refused by `KeyFileTarget::into_path`, the one place a target becomes a path for the raw mutators, and reaches its writers through `KeyFileTarget::into_attempt_list` alone.
-- **The database file name rule (`crates/platform/src/profile_lock/reserved_names.rs`).** Every file of a profile is named after its database `<db>`: the lock sidecar `<db>.lock`, the files of `key_files::SiblingFile` (the key file, the locators, the `SQLite` sidecars, the staging database and its journal, the attempt list), and the temporary files of an atomic write, `<file>.tmp` and `<file>.tmp-<n>`. A database whose own name were one of these, say `<other>.rootkey`, would get the lock `<other>.rootkey.lock`, which is not the lock of `<other>`; with it, the removal of that "profile" would remove the live key file of `<other>` while another process holds the lock of `<other>`. Two names a file system treats as one are the same hazard: a database `profile.db.loc<U+212A>` is `profile.db.lock` on a volume that folds the Kelvin sign to `k` (APFS), `profile.db:x` is a stream of `profile.db` on NTFS, `PROFIL~1` can be the 8.3 alias of a long name, and `NUL` or `COM1.db` is a device on Windows. ASCII case is the only fold every target file system shares, so the name is held to an ASCII allowlist and every other comparison ignores ASCII case only. The directory of the profile is not affected. With the closed set of `SiblingFile`, this keeps every name a key-file target or a temporary file can take apart from every file of every other profile in the directory, which the closure test of `reserved_names` checks over every pair of name kinds. The desktop client also keeps `client.lock` in the profile folder: the lock that it holds to the end of its process, so that a second start on the folder is refused before any backend. It is made as the sidecar of the name `client`, is empty and is never deleted, and it does not replace `<db>.lock`, which every program that opens the profile takes. A database named `client` in that folder would share this lock, so it and a running client refuse each other.
+- **The lock-bound target (`crates/platform/src/key_files/target.rs`).** Replacing, creating or removing `<db>.rootkey`, a `<db>.locator-<kk>` or the database file itself destroys or strands the keys of a profile when it happens under another process that has the profile open. So the mutators take no path. The suffix is closed because an open one escapes the lock: with the lock of `<dir>/profile`, a suffix `x.rootkey` would name `<dir>/profilex.rootkey`, the live key file of another profile whose lock is held elsewhere. The nine forms of `SiblingFile` and the database name rule of `profile_lock::reserved_names` together keep every name a target can take apart from every file of every other profile (collision table; pinned by the closure test of `reserved_names`). The target is neither `Clone` nor `Copy` nor `Default`, its fields are private, and it holds the exclusive borrow of the lock, so the lock cannot be dropped while a target of it lives, and a rewrite mints its targets one after the other. A test double tells targets apart by `KeyFileTarget::role`. The attempt list `<db>.t1-attempts` (this section) is written only by the four writers of module `attempt_list`: a target of it is refused by `KeyFileTarget::into_path`, the one place a target becomes a path for the raw mutators, and reaches its writers through `KeyFileTarget::into_attempt_list` alone.
+- **The database file name rule (`crates/platform/src/profile_lock/reserved_names.rs`).** Every file of a profile is named after its database `<db>`: the lock sidecar `<db>.lock`, the files of `key_files::SiblingFile` (the key file, the locators, the `SQLite` sidecars, the staging database and its journal, the attempt list, the mark of a question to the security chip), and the temporary files of an atomic write, `<file>.tmp` and `<file>.tmp-<n>`. A database whose own name were one of these, say `<other>.rootkey`, would get the lock `<other>.rootkey.lock`, which is not the lock of `<other>`; with it, the removal of that "profile" would remove the live key file of `<other>` while another process holds the lock of `<other>`. Two names a file system treats as one are the same hazard: a database `profile.db.loc<U+212A>` is `profile.db.lock` on a volume that folds the Kelvin sign to `k` (APFS), `profile.db:x` is a stream of `profile.db` on NTFS, `PROFIL~1` can be the 8.3 alias of a long name, and `NUL` or `COM1.db` is a device on Windows. ASCII case is the only fold every target file system shares, so the name is held to an ASCII allowlist and every other comparison ignores ASCII case only. The directory of the profile is not affected. With the closed set of `SiblingFile`, this keeps every name a key-file target or a temporary file can take apart from every file of every other profile in the directory, which the closure test of `reserved_names` checks over every pair of name kinds. The desktop client also keeps `client.lock` in the profile folder: the lock that it holds to the end of its process, so that a second start on the folder is refused before any backend. It is made as the sidecar of the name `client`, is empty and is never deleted, and it does not replace `<db>.lock`, which every program that opens the profile takes. A database named `client` in that folder would share this lock, so it and a running client refuse each other.
 - **The temporaries (`crates/platform/src/key_files/temporaries.rs`).** A crash, or a failed unlink after the hard link of a creation, leaves such a file behind, and it holds a sealed wrap. The sweep runs before a removal, and a failure keeps the file. The invariant is that a file that is gone has no temporary left. The other order is a dead end: a crash after the key file went leaves a profile that cannot open, its deletion is out of reach and the wrap stays for good. This one leaves the key file, and the removal can be repeated. It runs before a rewrite, and a failure leaves the file unchanged. A third caller, `data_dir::prepare_held`, runs under the same lock at the start of a program on the profile folder and removes less: only a numbered temporary that is the key file itself, the same inode of the same device, because the judgement of the folder refuses every file with two names and would stop the start before any rewrite or removal. The temporary of a creation can be a second link of the first key file. A password change or a KDF raise renames a new inode over the key file, the link keeps the wrap under the old password or weaker parameters, and the root key does not change (ADR 0002 section 2.1.1, ADR 0002 section 2.7: a password change only re-wraps the root key). **The binding rule.** The listing is compared ignoring ASCII case, because a profile whose database is absent keeps the file name as it was spelled: on a volume that folds case, `WORK.db` finds `Work.db.rootkey.tmp-3`, and an exact match would leave a sealed wrap and report success. Removing the listed name would, on a volume that does not fold, remove the temporary of another profile, `Work.db`. The rebuilt name goes on the first volume and is not found on the second, where the file of the other profile stays.
 - **The promotion of the staging database (`crates/platform/src/key_files/promotion.rs`).** A `StagingPromotion` is not a `KeyFileTarget` role: a target names one file, this one names two, so passing a key-file target where a promotion is expected does not compile. Like a target it has private fields, no getter, `AsRef<Path>`, `Deref`, `Display` or `Clone`, a `Debug` that shows no path, and it holds the exclusive borrow of the lock, so the lock outlives it and no second target of that lock exists at once. In the barrier the staging name is looked at as a regular file only and a link is not followed: a directory or a link moved onto the database path would be no database. Without the last step, the directory sync, a power loss after an activation returned could leave the key file and the staging file and no database: the profile would be on disk under the password, but nothing would open it. **Windows.** A directory cannot be opened for a sync there, so the barrier is `pigeon_win32::rename::durable_rename` with `DestinationPolicy::CreateOnly`: a flush of the staging file, `MoveFileExW` with write-through, a flush of the moved file (ADR 0004 section 11 item 4), and a database that is there is never replaced. Never the directory sync of the other platforms, which cannot open a directory there. Elsewhere (no file locks, so no lock and no promotion) the call is `io::ErrorKind::Unsupported`.
 
@@ -1267,6 +1283,8 @@ The key files next to the database (section 2.10).
                        (<kk> = the kind id in two lower-case hex digits, e.g. `locator-02`)
 <db>.t1-attempts       the T1 attempt list (format of `pigeon_platform::key_files`,
                        rules in module `attempts`)
+<db>.chip-asked        empty: a question to the security chip has no answer yet
+                       (module `chip_mark`)
 ```
 
 They are outside `SQLCipher` because they are read before it opens; none holds
@@ -2375,7 +2393,7 @@ Negative / accepted:
 
 ## 5. Follow-ups
 
-Open work, all not built yet: the use of the macOS adapter by the set-up of a profile (a later platform release); the Windows TPM binding (endianness, PCP raw-secret support, the RSA signature vector with a key fixture, the profile ACL; milestone M4); the Linux TPM binding (against `swtpm`; the HMAC key template and an import of the 2.11 HMAC key where `swtpm` allows it; milestone M4); the web factor kinds (milestone M4); T1 on the macOS Keychain (the run of its unlock, lock and upgrade paths on a Mac, a later platform release) and the Windows Credential Manager (milestone MPLAT), with the rules of 2.3 rule 5: no mock in release. The closing work of the residuals is named in
+Open work, all not built yet: the Windows TPM binding (endianness, PCP raw-secret support, the RSA signature vector with a key fixture, the profile ACL; milestone M4); the Linux TPM binding (against `swtpm`; the HMAC key template and an import of the 2.11 HMAC key where `swtpm` allows it; milestone M4); the web factor kinds (milestone M4); T1 on the macOS Keychain (the run of its unlock, lock and upgrade paths on a Mac, a later platform release) and the Windows Credential Manager (milestone MPLAT), with the rules of 2.3 rule 5: no mock in release. The closing work of the residuals is named in
 their rows (2.3 rule 7 (b), 2.7, section 3).
 
 ## 6. References
@@ -2393,7 +2411,7 @@ their rows (2.3 rule 7 (b), 2.7, section 3).
 
 ## 7. Where the contract is stated
 
-Section 2 of this page holds the factor contract (2.1), the mechanisms per platform (2.2 and 2.4; the adapters are not built yet), the kinds, constructions and labels (2.8), the unlock modes (2.9), the port and the T1 adapters of Linux and macOS (2.7), the crates (2.6), the locator file and the attempt list (2.10) and the T1 store rules (2.13). The labels are registered in ADR 0001 section 2.3.1 [A7] and the unlock labels in ADR 0002 section 2.6.1.
+Section 2 of this page holds the factor contract (2.1), the mechanisms per platform (2.2 and 2.4; the adapter of macOS is built, those of Windows and Linux are not), the kinds, constructions and labels (2.8), the unlock modes (2.9), the port and the T1 adapters of Linux and macOS (2.7), the crates (2.6), the locator file and the attempt list (2.10) and the T1 store rules (2.13). The labels are registered in ADR 0001 section 2.3.1 [A7] and the unlock labels in ADR 0002 section 2.6.1.
 
 ## 8. Reproduce
 

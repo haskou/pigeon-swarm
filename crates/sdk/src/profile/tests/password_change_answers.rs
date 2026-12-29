@@ -178,7 +178,7 @@ fn a_stop_at_any_step_leaves_one_password_that_opens_and_the_answer_tells_which(
 }
 
 #[test]
-fn a_change_whose_panic_poisoned_the_lock_refuses_every_later_change_and_the_removal() {
+fn a_change_whose_panic_poisoned_the_lock_refuses_a_later_change_an_authorize_and_the_removal() {
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     let profile =
@@ -195,10 +195,12 @@ fn a_change_whose_panic_poisoned_the_lock_refuses_every_later_change_and_the_rem
     let refused = profile.change_password(PASSWORD.as_bytes(), NEW_PASSWORD.as_bytes());
 
     assert!(matches!(refused, Err(ProfileError::LockPoisoned)));
+    let authorized = profile.authorize(PASSWORD.as_bytes());
+    assert!(matches!(authorized, Err(ProfileError::LockPoisoned)));
     assert_eq!(files_of(directory.path()), before);
     let kept = profile.remove_files(
         &PlatformFiles,
-        &test_environment::key_store_of_this_thread(),
+        &test_environment::key_stores_of_this_thread().os_keychain,
     );
     assert!(matches!(kept, Err(ProfileError::LockPoisoned)));
     assert!(sibling(&path, ".rootkey").exists(), "no key file went");

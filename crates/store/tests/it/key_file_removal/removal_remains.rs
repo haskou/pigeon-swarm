@@ -13,9 +13,17 @@ fn each_file_a_stopped_removal_can_leave_is_seen_alone() {
         .collect();
     leftovers.push((".locator-10".to_owned(), t1_locator_bytes(1)));
     leftovers.push((".t1-attempts".to_owned(), b"any bytes".to_vec()));
+    leftovers.push((".chip-asked".to_owned(), Vec::new()));
+    leftovers.push((".chip-asked".to_owned(), b"any bytes".to_vec()));
     leftovers.push((".locator-10".to_owned(), vec![0; 5000]));
 
-    for file in [".rootkey", ".locator-02", ".locator-10", ".t1-attempts"] {
+    for file in [
+        ".rootkey",
+        ".locator-02",
+        ".locator-10",
+        ".t1-attempts",
+        ".chip-asked",
+    ] {
         for temporary in [".tmp", ".tmp-3"] {
             leftovers.push((format!("{file}{temporary}"), b"a sealed wrap".to_vec()));
         }

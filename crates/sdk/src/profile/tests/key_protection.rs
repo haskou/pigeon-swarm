@@ -37,6 +37,7 @@ use super::*;
 
 mod clean_up;
 mod first_run_tier;
+mod hardware;
 mod helpers;
 mod incomplete_creation;
 mod protection;

@@ -106,8 +106,9 @@ fn a_listed_name_whose_locator_cannot_go_still_has_its_item_removed() {
 #[test]
 fn the_name_is_on_the_disk_at_every_crash_point_of_a_removal() {
     // The live drop, four database files, the key file, four hardware locators,
-    // the listing, the locator of kind 0x10 and the final retire.
-    const MUTATIONS: usize = 13;
+    // the mark of a question to the chip, the listing, the locator of kind 0x10
+    // and the final retire.
+    const MUTATIONS: usize = 14;
     for stop in 0..=MUTATIONS {
         let profile = Profile::t1_with_a_live_entry(1).with_database();
         let log = Log::default();

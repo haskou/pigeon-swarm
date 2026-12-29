@@ -9,11 +9,11 @@
 //! the rename and every removal of what an unfinished activation leaves are
 //! store calls under the profile lock (`KeyFiles::create_staging_database`,
 //! `promote_staging`, `remove_staging`, `clear_incomplete_creation`).
-//! On T1 the draft's root key is re-wrapped onto the OS credential store under
-//! a recorded attempt, the staging database is built under the lock it holds,
-//! and only the re-wrap is written to the key file, never the draft's
-//! password-only wrap. A key file whose database the user moved away is no
-//! leftover: it is refused, nothing removed (`pigeon_key_protection::clean_up`).
+//! On T0 the draft's root key is re-wrapped onto a new key of the security chip; on
+//! T1 onto the OS credential store under a recorded attempt, and the staging
+//! database is built under the lock it holds. Only the re-wrap is then written to
+//! the key file, never the draft's password-only wrap. A key file whose database the user moved
+//! away is no leftover: it is refused, nothing removed (`pigeon_key_protection::clean_up`).
 
 use std::{fs, io, num::NonZeroU64, path::Path};
 
@@ -29,7 +29,7 @@ use pigeon_crypto::{
 use pigeon_key_protection::{
     clean_up::{Clearing, clear_incomplete_creation},
     handle::{RootKeyHandle, mailbox::SealedMailbox},
-    set_up::{DraftKeys, begin_linked_t1},
+    set_up::{DraftKeys, begin_linked},
     staged::{Failed, KeyFileTier, Left, StagedFailure, create_staged},
 };
 use pigeon_platform::{
@@ -88,7 +88,7 @@ pub(super) struct ProfileContent<'a> {
 
 /// How the build of steps 2 to 4 failed.
 enum BuildFailure {
-    /// The tier or the T1 set-up refused before the staging database was made:
+    /// The tier or the T0 or T1 set-up refused before the staging database was made:
     /// nothing is written but, on T1, the record of the attempt.
     KeyProtection(ProfileError),
     /// The draft lacks a secret the profile is made of: nothing is written.
@@ -199,7 +199,7 @@ fn clear_an_earlier_attempt(
 
 /// Steps 2 to 4 at the tier of the selection and the first-run choice of
 /// `environment`: the staging database, the key file, the rename. The key
-/// file is created exclusively (on T1 from the re-wrap only, never the
+/// file is created exclusively (on T0 and T1 from the re-wrap only, never the
 /// draft's password-only wrap); losing the race to another creator is
 /// [`ActivationError::AlreadyExists`] and leaves that creator's key file
 /// alone. The rename is the store's durable promotion, after the key file,
@@ -234,7 +234,7 @@ fn build_on_its_tier(
         password: &password,
     };
     stage_profile(content, key_files, lock, environment, |lock| {
-        begin_linked_t1(key_files, lock, &draft, &environment.ports()).map_err(ProfileError::from)
+        begin_linked(key_files, lock, &draft, &environment.ports()).map_err(ProfileError::from)
     })
 }
 

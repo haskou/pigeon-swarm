@@ -33,12 +33,13 @@ use crate::support::{
 
 #[test]
 fn a_password_that_is_not_utf8_is_the_encoding_error() {
-    let profile = support::create(Tier::PasswordOnly);
+    let mut profile = support::create(Tier::PasswordOnly);
 
     let confirmed = confirm_password(
         &profile.path,
-        profile.database(),
+        &profile.opened.database,
         &[0xff, 0xfe],
+        &mut profile.lock,
         &profile.ports.ports(),
     );
     let first_run = check_first_run(
@@ -290,21 +291,23 @@ fn the_account_of_a_profile_is_the_one_its_seed_names() {
 
 #[test]
 fn confirm_password_unlocks_again_on_every_call_and_refuses_a_foreign_key_file() {
-    let profile = support::create(Tier::PasswordOnly);
+    let mut profile = support::create(Tier::PasswordOnly);
     let foreign = support::create(Tier::PasswordOnly);
     let ports = profile.ports.ports();
     let expected = *seed_account_keys(&seed()).unwrap().account_id();
 
     let confirmed = confirm_password(
         &profile.path,
-        profile.database(),
+        &profile.opened.database,
         PASSWORD.as_bytes(),
+        &mut profile.lock,
         &ports,
     );
     let wrong = confirm_password(
         &profile.path,
-        profile.database(),
+        &profile.opened.database,
         b"another password",
+        &mut profile.lock,
         &ports,
     );
     std::fs::copy(
@@ -314,8 +317,9 @@ fn confirm_password_unlocks_again_on_every_call_and_refuses_a_foreign_key_file()
     .unwrap();
     let copied = confirm_password(
         &profile.path,
-        profile.database(),
+        &profile.opened.database,
         PASSWORD.as_bytes(),
+        &mut profile.lock,
         &ports,
     );
 

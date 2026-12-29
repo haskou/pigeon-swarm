@@ -30,11 +30,16 @@ in the window showed was not checked, nobody has opened the bundle from the Find
 other windows of the client that were opened on a Mac belong to other test builds. What is not proven, and is closed in the platform release:
 
 1. the unlock, lock and upgrade paths of the Keychain adapter against a real login Keychain;
-2. the command-line client running from a Mac;
+2. the command-line client, which has run on a Mac only to print its version;
 3. the whole repository built natively on a Mac, with its whole test suite passing there.
 
-A build that carries an Apple-issued signature has tier T1 on a Mac, a login Keychain item, until the platform release
-adds the stronger key factor. A build without one, the local ad-hoc build among them, sets up no Keychain key: its
+On a Mac with Apple silicon and macOS 26 or later a new account is at tier T0, with a key in the security chip and in
+every build, the local ad-hoc one included. The key protects a copied disk, not against a program of the same user
+([threat model section 2.2](threat-model.md#22-a-thief-with-the-disk-or-a-copy-of-the-database)). A lost chip key ends in
+a restore from the seed. macOS 26 is the documented minimum; tested on macOS 27.3.1; a macOS upgrade and a second Mac were not
+tested, and no account was made in the desktop client with it. The level is offered only when the library says that the
+chip made and used its keys. On a Mac without such a chip, a build that carries an Apple-issued signature has tier T1, a
+login Keychain item. A build without one, the local ad-hoc build among them, sets up no Keychain key: its
 profile is password-only (T2) and the banner says so. macOS would refuse the item of a build with another signature,
 an ad-hoc one included, to its next build, so an update would lock the user out; and it would let every other unsigned
 program past the partition check of an item that a program with no signature made
@@ -3015,7 +3020,7 @@ no decision; what it calls "not measured" is still to be measured. The numbers s
 9. **The profile directory.** Decided and built: the default folder of the user for a start with no argument, the
    argument `--profile-dir <path>` for another one, and no other start argument (rule 22; tests in
    `apps/client/src/args/tests.rs` and `apps/client/src/start_folder/tests.rs`).
-10. **T1 on macOS.** Decided and built: only a build with an Apple-issued signature sets up a Keychain key
+10. **T1 on macOS.** Decided and built, for a Mac without a security chip that Pigeon Swarm can use: only a build with an Apple-issued signature sets up a Keychain key
     (ADR 0008 section 2.3 rule 3). The item names, the store mark and how profiles share the store are in ADR 0008
     section 2.7, "T1 on macOS, pinned".
 11. **The pasteboard after a seed paste, and the Edit menu at run time.** Decided: after the seed is accepted, the

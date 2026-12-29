@@ -16,7 +16,7 @@ Links: the decision records (ADRs) in [`docs/adr/`](../adr/) are the highest aut
 - Message content is end-to-end encrypted, and no node receives anything it could decrypt ([ADR 0001 §2.7.2, invariant 5](../adr/0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5)).
 - End-to-end encryption (E2EE) from day one. One exception: public communities (a later phase) are not end-to-end encrypted, are opt-in per community and never apply to conversations. Public communities are not built.
 - Private keys and the seed never exist in clear outside the device's memory. On disk they are only inside SQLCipher ([ADR 0001 §2.7.2, invariant 2](../adr/0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5)).
-- The root key is wrapped under the password and, at tier T1, a random value that the OS credential store keeps, or under the password alone at tier T2; the root key in turn wraps the key of the SQLCipher database ([ADR 0002 §2.1.1](../adr/0002-password-kdf.md#211-local-key-protection-the-scheme-and-its-rules); [ADR 0002 §2.6.1](../adr/0002-password-kdf.md#261-combining-password-and-factor-hkdf-labels); [how it works §3.5](../architecture/how-it-works.md#35-the-password-and-the-root-key)). A hardware second factor (tier T0) is designed but not built yet: no hardware adapter exists ([ADR 0008 §2.2](../adr/0008-keystore-second-factor.md#22-macos-secure-enclave-factor-proven); [ADR 0008 §2.4](../adr/0008-keystore-second-factor.md#24-windows-and-linux-designs-each-is-validated-on-its-own)).
+- The root key is wrapped under the password and, at tier T0 (a Mac with a security chip), two results that only the chip gives, or, at tier T1, a random value that the OS credential store keeps, or under the password alone at tier T2; the root key in turn wraps the key of the SQLCipher database ([ADR 0002 §2.1.1](../adr/0002-password-kdf.md#211-local-key-protection-the-scheme-and-its-rules); [ADR 0002 §2.6.1](../adr/0002-password-kdf.md#261-combining-password-and-factor-hkdf-labels); [how it works §3.5](../architecture/how-it-works.md#35-the-password-and-the-root-key)). Tier T0 is built on macOS with a password ([ADR 0008 §2.2](../adr/0008-keystore-second-factor.md#22-macos-secure-enclave-factor-proven)); T0 on Windows and Linux is designed and not built yet ([ADR 0008 §2.4](../adr/0008-keystore-second-factor.md#24-windows-and-linux-designs-each-is-validated-on-its-own)).
 - Without devices and without the seed, the account is unrecoverable. This is by design ([ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery)).
 - A device lost under tier T1 recovers the identity through the seed, and the local data of that device is lost: its history copy, its drafts and the contents of its OS credential store (the ADR 0008 keystore), including the T1 factor value ([ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery)).
 
@@ -240,10 +240,17 @@ and, at tier T1, combined with the factor of the OS credential store, which the 
 collection reduces T1 to T2, section 2.3)
 ([ADR 0002 §2.1.1](../adr/0002-password-kdf.md#211-local-key-protection-the-scheme-and-its-rules);
 [ADR 0002 §2.1.2](../adr/0002-password-kdf.md#212-argon2id-parameters-and-crates);
-[how it works §3.5](../architecture/how-it-works.md#35-the-password-and-the-root-key)). The hardware factor of tier T0,
-which is not on the copied disk, and the T0 no-password mode are designed but not built yet
-([ADR 0008 §2.4](../adr/0008-keystore-second-factor.md#24-windows-and-linux-designs-each-is-validated-on-its-own);
-[ADR 0008 §2.12, rule 1](../adr/0008-keystore-second-factor.md#212-same-user-malware-and-the-chip-threat-note)).
+[how it works §3.5](../architecture/how-it-works.md#35-the-password-and-the-root-key)). On a Mac with
+Apple silicon and macOS 26 or later a new account is at tier T0. The key in the security chip protects a copied disk:
+without the chip of this Mac, the password alone opens nothing
+([ADR 0008 §2.2](../adr/0008-keystore-second-factor.md#22-macos-secure-enclave-factor);
+[ADR 0008 §2.12, rule 1](../adr/0008-keystore-second-factor.md#212-same-user-malware-and-the-chip-threat-note)). An old
+copy of the key files still opens on the same Mac with the password of its time: a password change does not make a new
+key in the chip. A chip that was reset, another Mac or a lost key file ends in a restore from the seed. Measured on one
+MacBook with macOS 27.3.1, with an ad-hoc signature: a second build of another code hash loads the keys. Not tested: macOS
+26, the documented minimum, a macOS upgrade and a second Mac. The hardware factor of Windows and Linux and the T0
+no-password mode are designed but not built yet
+([ADR 0008 §2.4](../adr/0008-keystore-second-factor.md#24-windows-and-linux-designs-each-is-validated-on-its-own)).
 How much the disk alone is worth depends on the tier below. The attacker can roll the file back to an older valid copy
 ([ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)). The
 [CLI guide](../guide/cli.md#swap-and-hibernation) recommends OS disk encryption with encrypted swap
@@ -471,13 +478,13 @@ file, a password file or a lock sidecar as protected.
   [ADR 0004 §13.5](../adr/0004-crate-graph.md#135-decision-rows-about-the-crate-graph)), so what this page says about
   Windows (section 2.3: Credential Manager, Windows Hello) is design, not a build: the platform keychain, the
   owner-only access list, the power-loss barrier and crash dumps there are claimed only when that lift is built. The
-  Secure Enclave factor (T0, with Touch ID in the no-password mode) of section 2.3 on macOS is claimed only when its adapter is built.
+  Secure Enclave factor (T0) of section 2.3 on macOS is built with a password; Touch ID and the no-password mode are not built yet.
 - *macOS state:* no macOS build is supported or released. Run on a real Mac (Apple Silicon, macOS 27.3) on the landed
   code: the item rules of the macOS store, the owner-only checks with the extended ACL (a file whose mode bits say
   owner-only but whose ACL has an allow entry, for any principal, is refused; deny entries pass), the no-follow and descriptor checks, and the
   negative cases of the data directory. Two gaps stay open, and the platform release closes both: (1) the unlock, lock
   and upgrade paths of the Keychain adapter have not run against a real login Keychain; (2) the command-line client
-  has not run from a Mac. A third is of the same kind: only parts of the repository
+  has run on a Mac only to print its version. A third is of the same kind: only parts of the repository
   have been built and run natively on a Mac: on macOS 27.3, some tests of the platform crates and of the desktop client,
   and test builds of the client with their window open; on macOS 27.3.1 (Apple Silicon), a debug build of the
   command-line client, which only printed its version, the tests of `pigeon-platform` (520 passed; the 34 ignored ones,
@@ -485,10 +492,10 @@ file, a password file or a lock sidecar as protected.
   login Keychain before or after. A release build of the client and its local bundle with an
   ad-hoc signature were also made there (Apple M5). That bundle was opened on 2026-12-23 and 2026-12-24, on an empty
   profile with no account and not from the Finder; what its page showed was not checked. The whole test suite has
-  not been run there. Until
-  the platform release adds the stronger key factor, a Mac has tier T1 only with a build that carries an Apple-issued
+  not been run there. A Mac
+  without a security chip that Pigeon Swarm can use has tier T1 only with a build that carries an Apple-issued
   signature: a login Keychain item whose access list admits any application of the user with no prompt (section 2.3,
-  "T1 on macOS"). A build without one, the local ad-hoc build of today among them, makes a password-only profile (T2)
+  "T1 on macOS"). There a build without one, the local ad-hoc build of today among them, makes a password-only profile (T2)
   and shows its banner. On a real Mac an ad-hoc build was refused the item of another ad-hoc build, so a T1 profile of such
   a build would not open after an update. The cost against the thief of this section: the login password no longer
   stands before the profile, and the Pigeon password under Argon2id is the only secret to guess.
@@ -572,16 +579,16 @@ list bound to the creator needs a signed release with a stable identity. Pigeon 
 process, so a locked keychain or a refusal is a retryable failure, never a dialog and never a lost key.
 
 What same-user malware can do with the chip, per tier
-([ADR 0008 §2.12](../adr/0008-keystore-second-factor.md#212-same-user-malware-and-the-chip-threat-note)). Tier T0 is not
-built yet: no hardware adapter exists
-([ADR 0008 §2.4](../adr/0008-keystore-second-factor.md#24-windows-and-linux-designs-each-is-validated-on-its-own)), so its
-two bullets state the design:
+([ADR 0008 §2.12](../adr/0008-keystore-second-factor.md#212-same-user-malware-and-the-chip-threat-note)). Tier T0 is
+built on macOS with a password. Its no-password mode, and T0 on Windows and Linux, are designs
+([ADR 0008 §2.4](../adr/0008-keystore-second-factor.md#24-windows-and-linux-designs-each-is-validated-on-its-own)):
 
 - **T0, no-password mode.** It can ask the chip, but the hardware key's access policy makes the OS show a Touch ID or
   Windows Hello prompt. It cannot get the factor silently. It can still try to time its request to a moment when the
   user expects a prompt.
-- **T0, with a password.** The factor carries no presence requirement. The malware asks the chip silently and gets the
-  factor (K3). The password is the only barrier left: the malware needs it as well (a keylogger gives it).
+- **T0, with a password.** The key in the security chip does not protect against a program that runs as the same user.
+  Any such program can ask the chip, and no question appears, because the key belongs to the Mac and not to Pigeon
+  Swarm (K3). There the password is the only barrier: the malware needs it as well (a keylogger gives it).
 - **T1.** Any process of the same user reads the item
   ([ADR 0008 §2.3 rule 7 (b)](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)).
   Presence does not apply.
@@ -787,7 +794,7 @@ signed residual "Reading history with the seed after a revoke", below.
 **What revocation does protect against.**
 
 - **A lost device that stays locked.** The data on the device is wrapped under the password and, at tier T1, the factor
-  of the OS credential store (the hardware factor of tier T0 is not built yet), so the finder cannot read the seed or open a session
+  of the OS credential store or, at tier T0 on a Mac, the factor of the security chip, so the finder cannot read the seed or open a session
   ([ADR 0002 §2.1.1](../adr/0002-password-kdf.md#211-local-key-protection-the-scheme-and-its-rules); sections 2.2 and 2.3 above for the tiers and their
   limits). Revoking the device then ends its place in the `DeviceList`: contacts stop accepting it
   ([ADR 0025 §10, "Revoking a device"](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps); the flow is F07, "Revoke a device; contacts stop accepting it, and the remaining devices rotate their mailbox write keys").
@@ -1792,8 +1799,8 @@ by the pasted text code only, and a QR would carry the same text. What the list 
   and shows it. The user confirms that the new device shows the same code. The confirmation is **required on the paste
   path**, the one that is built; on the QR path (not built yet) it is decided to be **only shown**.
 - **M-ask:** it asks "Send your account to this device?".
-- **M-gate:** it requires the password, or user presence where the hardware key enforces it (tier T0, not built yet),
-  before anything is sent.
+- **M-gate:** it requires the password, or user presence where the hardware key enforces it (the no-password mode of tier T0,
+  not built yet), before anything is sent.
   The password is checked locally, cleared after use and not remembered. The gate sits in the core/SDK operation, so
   the CLI and the bindings cannot skip it.
 - **M-code-shape:** a text code (or a QR) holds no secret, works once and for 2 minutes, and is withdrawn at the node
@@ -2398,7 +2405,7 @@ the client hedge key `HK`, which is derived from the root key
 ([ADR 0013 §3.2](../adr/0013-randomness.md#32-the-hedged-derivation-decision-d3) and row 29 of its §3.3). So the seed
 has two layers, and both rest on one secret: whoever holds the root key and the profile files opens both. The root key
 is per profile, so the record of another profile does not open. On disk the root key exists only wrapped under the
-password (Argon2id) and, at tier T1, the second factor (the hardware factor of tier T0 is not built yet)
+password (Argon2id) and, at tiers T0 (the security chip of a Mac) and T1, the second factor
 ([ADR 0002 §2.1.2](../adr/0002-password-kdf.md#212-argon2id-parameters-and-crates);
 [ADR 0008 §2.3](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)); in memory it
 exists while the profile is unlocked. The seed itself is in clear in the UI layer of the desktop client (built;
@@ -2700,7 +2707,7 @@ A bullet that begins *Not built* is about a surface with no code yet.
 - *Not built.* Amino servers (go-libp2p-kad-dht) accept `PUT_VALUE` only under `/ipns` and `/pk` and limit an IPNS record to 10 240 bytes. The private rendezvous record is a sealed IPNS record; any member can overwrite or freeze a slot, one epoch at a time, until it is expelled; it is published from a dedicated Amino swarm per network and session with a fresh random key, and its IP is visible to the servers (ADR 0010 §2.3.9, O2 decided). Nothing is known yet about our own records' replication or read latency on the real network; the test that measures them (S8b) is approved with conditions and not run yet ([ADR 0010](../adr/0010-rendezvous-on-amino.md), O5).
 - Under 1% loss a data-plane transfer from one node over TCP, the default of public and private networks (with `pnet` there), has the speed of one TCP stream (0.98×) and misses the 2× criterion, because a download uses one connection to a node. The speed grows with the number of connections: to one node 2 give 1.85 to 2.1×, 3 give 3.0 to 3.1× and 4 give 3.9× (measured, [ADR 0009 §2.2](../adr/0009-data-plane.md#22-transport-per-network); the node opens one), and from three nodes S7 measured 3.5× with `pnet`. An owner with such a line names several nodes that hold the object. This costs speed only; no limit on this page depends on it. The pass on QUIC (2.0 to 2.1×) is marginal, and QUIC is not the default surface until the M5 distributed DoS run ([ADR 0003 §6.1](../adr/0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run); usability, INFO).
 - *Not built.* The desktop e2e driver (`wdio-dioxus-embedded-driver`) is an unauthenticated JavaScript-execution endpoint. It lives only in a separate test crate that cannot compile in release builds, and a guard keeps it out of product crates (not built yet, ADR 0007).
-- The hardware second factor is bound to the device, not to the application. With a password, the factor needs no user presence, so malware running as the same user can ask the chip for it and is stopped only by the password. In the no-password mode (desktop, Touch ID or Windows Hello enforced by the hardware key) the chip answers only after the user approves; the hardware factor and the no-password mode are not built yet. An unencrypted Secret Service collection reduces T1 to T2, and any process of the same user can read the T1 item (ADR 0008 §2.3 rule 7, §2.12). On Linux the T1 value crosses the local session bus unencrypted (plain Secret Service session) at set-up and at each unlock, and unwiped copies in the buffers of the client and of the bus daemon can reach swap or a hibernation image; another user cannot read it, and on a disk stolen without full-disk encryption such a copy can reduce T1 to T2, never below (residual accepted 2026-11-04, ADR 0008 §2.3 rule 7 (b)). Each tier is described in section 2.3. Windows and Linux T0 are designs that were not run (not built yet, S6); no macOS adapter exists either (ADR 0008 §2.2), and the macOS route is an open decision (ADR 0008 §2.5).
+- The hardware second factor is bound to the device, not to the application. With a password, the factor needs no user presence, so malware running as the same user can ask the chip for it and is stopped only by the password. In the no-password mode (desktop, Touch ID or Windows Hello enforced by the hardware key) the chip answers only after the user approves; that mode is not built yet. An unencrypted Secret Service collection reduces T1 to T2, and any process of the same user can read the T1 item (ADR 0008 §2.3 rule 7, §2.12). On Linux the T1 value crosses the local session bus unencrypted (plain Secret Service session) at set-up and at each unlock, and unwiped copies in the buffers of the client and of the bus daemon can reach swap or a hibernation image; another user cannot read it, and on a disk stolen without full-disk encryption such a copy can reduce T1 to T2, never below (residual accepted 2026-11-04, ADR 0008 §2.3 rule 7 (b)). Each tier is described in section 2.3. T0 is built on macOS (ADR 0008 §2.2): macOS 26 is the documented minimum, macOS 27.3.1 is the version it was tested on, and a macOS upgrade and a second Mac were not tested. Windows and Linux T0 are designs that were not run (not built yet, S6).
 
 ## 4. Change log
 
@@ -2893,3 +2900,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-28 | [ADR 0009 §2.10](../adr/0009-data-plane.md#210-objects-of-a-node), [ADR 0021 §2.14](../adr/0021-mailbox-write-permission.md) | The owner of a node can order it to pull an object from other nodes. Section 2.8: `objects.db` holds the addresses of an order until its pull ends. Section 2.9: new "The connections of a pull", the dials in "With private networks", and the 12 MiB of a pull. Section 2.1, the row of the forwarder, and section 3: a node asks for blocks now, over direct connections only. No other bound changed |
 | 2026-12-28 | [ADR 0040](../adr/0040-member-node-forwarding.md), [ADR 0009 §2.10](../adr/0009-data-plane.md#210-objects-of-a-node) | A pull goes through a forwarder when no direct connection leads to a node of its order, and a node with objects serves them on the paths that come over its links. Section 2.1: the row of the forwarder. Section 2.9: "Forwarding for other nodes filled up", and "The connections of a pull" (the relays that an order names, one round of hole punching, what a forwarder learns). Section 3: the construction is in use. No bound changed |
 | 2026-12-29 | [ADR 0009 §2.2](../adr/0009-data-plane.md#22-transport-per-network) | Section 3.1, the data-plane bullet: the speed of 1 to 4 TCP connections to one node under 1% loss is measured, with and without `pnet`. A download uses one connection to a node, so a pull from one node misses the 2× criterion. No bound changed |
+| 2026-12-29 | [ADR 0008 §2.2](../adr/0008-keystore-second-factor.md#22-macos-secure-enclave-factor), [ADR 0008 §2.10](../adr/0008-keystore-second-factor.md#210-the-locator-file) | A new account on a Mac with a security chip is at tier T0. Section 1: T0 is built on macOS, not on Windows and Linux. Section 2.2: what the chip key protects, what an old copy still opens, and what was tested. Section 2.3: the two T0 bullets, the second one now built on macOS. Sections 2.6, 2.10, 2.13 and 3.1: the sentences that said the hardware factor was not built |

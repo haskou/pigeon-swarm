@@ -23,35 +23,33 @@ use crate::{
     tier::{FirstRunChoice, ResolvedTier, first_run_tier, tier_of},
 };
 
-/// The selection of a first run: what the hardware answer and, when the
-/// hardware is `Absent`, one `available` question to the T1 store of `ports`
-/// give. The one product question of the selection; the first run and the
-/// capability query both read it, and both map it through
-/// [`tier_of`](crate::tier::tier_of).
+/// The selection of a first run: what the answer of the security chip of `ports`
+/// and, when that is `Absent`, one `available` question to its T1 store give. The one product
+/// question of the selection; the first run and the capability query both read it, and both map
+/// it through [`tier_of`](crate::tier::tier_of).
 pub(crate) fn selection(ports: &Ports<'_>) -> keystore::FirstRunTier {
     let store = ports.os_keychain.source();
-    select_first_run_tier(hardware_availability(), || store.available())
+    select_first_run_tier(hardware_availability(ports.security_chip.source()), || {
+        store.available()
+    })
 }
 
 /// The level a first run writes by default, as the selection of this moment
-/// gives it, or `None` when a store that may be there cannot answer now (the
-/// user retries; no lower level is offered). A hardware key is the refusal that
-/// the creation gives. Asks the T1 store at most once and writes nothing.
-///
-/// # Errors
-/// `Protection` with a temporary `WrongAdapter` when the hardware reports a key.
-pub fn offered_level(ports: &Ports<'_>) -> Result<Option<ProtectionLevel>, KeyProtectionError> {
+/// gives it, or `None` when a chip or a store that may be there cannot answer now
+/// (the user retries; no lower level is offered). Asks the T1 store at most once,
+/// makes no key that is kept and writes nothing.
+#[must_use]
+pub fn offered_level(ports: &Ports<'_>) -> Option<ProtectionLevel> {
     offered_level_of(selection(ports))
 }
 
 /// The offer of `selected`, through the one rule of the first run ([`tier_of`]
 /// under `FollowSelection`).
-fn offered_level_of(selected: FirstRunTier) -> Result<Option<ProtectionLevel>, KeyProtectionError> {
-    match tier_of(selected, FirstRunChoice::FollowSelection) {
-        Ok(ResolvedTier::OsKeychain) => Ok(Some(ProtectionLevel::SystemLogin)),
-        Ok(ResolvedTier::PasswordOnly) => Ok(Some(ProtectionLevel::PasswordOnly)),
-        Err(_) if matches!(selected, FirstRunTier::Retry(_)) => Ok(None),
-        Err(error) => Err(error),
+fn offered_level_of(selected: FirstRunTier) -> Option<ProtectionLevel> {
+    match tier_of(selected, FirstRunChoice::FollowSelection).ok()? {
+        ResolvedTier::Hardware => Some(ProtectionLevel::Hardware),
+        ResolvedTier::OsKeychain => Some(ProtectionLevel::SystemLogin),
+        ResolvedTier::PasswordOnly => Some(ProtectionLevel::PasswordOnly),
     }
 }
 
@@ -119,10 +117,9 @@ mod target_tests;
 
 #[cfg(test)]
 mod offer_tests {
-    use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
     use pigeon_platform::keystore::TemporaryReason;
 
-    use super::{FirstRunTier, KeyProtectionError, ProtectionLevel, offered_level_of};
+    use super::{FirstRunTier, ProtectionLevel, offered_level_of};
 
     const REASONS: [TemporaryReason; 3] = [
         TemporaryReason::StoreLocked,
@@ -132,36 +129,23 @@ mod offer_tests {
 
     #[test]
     fn a_tier_the_first_run_gives_is_the_default_and_nothing_else_is() {
-        assert_eq!(
-            offered_level_of(FirstRunTier::OsKeychain).unwrap(),
-            Some(ProtectionLevel::SystemLogin)
-        );
-        assert_eq!(
-            offered_level_of(FirstRunTier::PasswordOnly).unwrap(),
-            Some(ProtectionLevel::PasswordOnly)
-        );
+        for (selected, level) in [
+            (FirstRunTier::Hardware, ProtectionLevel::Hardware),
+            (FirstRunTier::OsKeychain, ProtectionLevel::SystemLogin),
+            (FirstRunTier::PasswordOnly, ProtectionLevel::PasswordOnly),
+        ] {
+            assert_eq!(offered_level_of(selected), Some(level));
+        }
     }
 
     #[test]
     fn a_store_that_cannot_answer_is_the_retry_never_a_default() {
         for reason in REASONS {
             assert_eq!(
-                offered_level_of(FirstRunTier::Retry(reason)).unwrap(),
+                offered_level_of(FirstRunTier::Retry(reason)),
                 None,
                 "{reason:?}"
             );
         }
-    }
-
-    #[test]
-    fn a_hardware_key_is_the_refusal_of_the_first_run() {
-        let refused = offered_level_of(FirstRunTier::Hardware).unwrap_err();
-
-        assert!(matches!(
-            refused,
-            KeyProtectionError::Protection(LocalProtectionError::Factor(FactorError::Temporary(
-                TemporaryReason::WrongAdapter
-            )))
-        ));
     }
 }

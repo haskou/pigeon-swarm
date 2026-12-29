@@ -14,8 +14,6 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use p256::elliptic_curve::sec1::ToSec1Point as _;
-use p256::{NonZeroScalar, PublicKey};
 use pigeon_platform::capability::Presence;
 use pigeon_platform::keystore::{
     Availability, Created, FactorKind, FactorSource, FactorSourceError, HardwareInput, KeyLocator,
@@ -23,6 +21,8 @@ use pigeon_platform::keystore::{
     TemporaryReason,
 };
 use pigeon_platform::profile_lock::ProfileLock;
+
+use crate::mothers::software_chip::software_ecdh;
 
 /// What the adapter does when asked for its raw output.
 pub(crate) enum Behaviour {
@@ -108,18 +108,6 @@ fn input_bytes(input: HardwareInput<'_>) -> Vec<u8> {
     }
 }
 
-pub(super) fn software_ecdh(scalar: &[u8; 32], input: HardwareInput<'_>) -> Vec<u8> {
-    let HardwareInput::EcdhPeer(point) = input else {
-        panic!("an ECDH kind gets a peer point");
-    };
-    let scalar = NonZeroScalar::try_from(&scalar[..]).expect("a valid test scalar");
-    let peer = PublicKey::from_sec1_bytes(point).expect("a valid peer point");
-    let shared = (peer.to_projective() * *scalar)
-        .to_affine()
-        .to_sec1_point(false);
-    shared.as_bytes()[1..33].to_vec()
-}
-
 impl pigeon_platform::keystore::test_opening::OpenedForTests for TestSource {}
 
 impl FactorSource for TestSource {
@@ -167,7 +155,10 @@ impl FactorSource for TestSource {
         *self.last_input.lock().expect("input lock") = Some(input_bytes(input));
         let (bytes, count) = match &self.behaviour {
             Behaviour::SoftwareEcdh(scalar) => {
-                let bytes = software_ecdh(scalar, input);
+                let HardwareInput::EcdhPeer(peer) = input else {
+                    panic!("an ECDH kind gets a peer point");
+                };
+                let bytes = software_ecdh(scalar, peer).expect("a test scalar and a point");
                 let count = bytes.len();
                 (bytes, count)
             }

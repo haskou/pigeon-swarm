@@ -263,7 +263,7 @@ pub enum KeyLossReason {
 pub enum TemporaryReason {
     /// The store or keychain is locked.
     StoreLocked,
-    /// The TPM or resource manager is busy.
+    /// The TPM or resource manager is busy, or another call asks the security chip.
     Busy,
     /// The unlocked store refused the stored key to this program. The SDK tells
     /// the user that another build stored the key, so an adapter for which that is
@@ -275,7 +275,8 @@ pub enum TemporaryReason {
     /// A Secret Service was reached but the operation did not finish: a call or
     /// the handshake timed out, the operation deadline passed, the backlog was
     /// full, or the owner the operation was pinned to left the bus (spec section
-    /// 3.15.5, Bounds). That store may still hold its item.
+    /// 3.15.5, Bounds). That store may still hold its item. Or the security chip did
+    /// not answer in its time, or an earlier question to it never got an answer.
     ServiceInterrupted,
     /// The adapter for the wrap's kind is missing or reports another kind
     /// (a wrong build or platform, ADR 0008 section 2.7 rule 4).

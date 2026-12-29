@@ -19,14 +19,15 @@ use pigeon_store::{
 
 use crate::{
     by_kind::unlock_root_key, error::KeyProtectionError, handle::seed::stored_records,
-    password::password_text, ports::Ports,
+    held_lock::FileLock, password::password_text, ports::Ports,
 };
 
 /// Asks for the password again: derives the key of the key file at
 /// `database_path` (Argon2id, ADR 0002) and checks that its root key opens the
 /// seed sealed in `database`; returns the account the seed names. At the cost of
 /// `ports`, like every other read of the key files of the profile. Nothing is
-/// cleaned up, removed or stored here.
+/// cleaned up, removed or stored here but the mark of a question to the security
+/// chip, under `lock`, the lock the open profile holds.
 ///
 /// The wrap that the password opened is the one of **this** profile only if its
 /// root key opens the seed sealed in this profile's database. A key file copied
@@ -46,6 +47,7 @@ pub fn confirm_password(
     database_path: &Path,
     database: &Database,
     password: &[u8],
+    lock: &mut dyn FileLock,
     ports: &Ports<'_>,
 ) -> Result<(AccountId, ListingGrant<PasswordAct>), KeyProtectionError> {
     let typed = password_text(password)?;
@@ -53,8 +55,10 @@ pub fn confirm_password(
     let files = KeyFiles::with_kdf_cost(database_path, &PlatformFiles, ports.kdf_cost)?;
     let (key_file, locator) = files.read_for_unlock()?;
     // By the kind of the key file, as at an open (ADR 0008 section 2.7 rule 4):
-    // a T1 profile confirms with the password and the factor.
+    // a T0 or T1 profile confirms with the password and the factor.
     let unlocked = unlock_root_key(
+        &files,
+        lock,
         &key_file,
         locator.as_ref(),
         &password,

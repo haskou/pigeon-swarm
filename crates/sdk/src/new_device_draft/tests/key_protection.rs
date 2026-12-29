@@ -17,6 +17,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+use pigeon_key_protection::test_support::chip::{ChipScript, SoftwareChip};
 use pigeon_platform::{
     key_files::{KeyFileTarget, SiblingFile, StagingPromotion, TargetRole},
     keystore::{FactorSourceError, KeyLocator, KeyLossReason, Removal, TemporaryReason},
@@ -40,7 +41,9 @@ use crate::{
     },
     profile::{
         FirstRunChoice, KeyStoreClass, Profile, ProtectionLevel,
-        test_environment::{CountingKeyStore, Script, StoreCall, with_key_store},
+        test_environment::{
+            CountingKeyStore, Script, StoreCall, with_key_store, with_security_chip,
+        },
     },
     test_file_system::{FileOverrides, Forwarding},
 };
@@ -178,6 +181,35 @@ fn key_file_on_disk(database: &Path) -> (u8, Option<Vec<u8>>) {
         key_file.factor_kind(),
         locator.map(|locator| locator.payload().to_vec()),
     )
+}
+
+/// The draft root key moves onto a new key of the chip at the activation, and the
+/// draft itself asks the chip nothing.
+#[test]
+fn a_linked_profile_on_a_device_with_a_security_chip_is_at_the_hardware_level() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database_path(&directory);
+    let chip = SoftwareChip::new(ChipScript::present());
+    let store = CountingKeyStore::new(Script::present());
+    with_security_chip(&chip, || {
+        let drafted = drafted_on(&store);
+        let draft_key = drafted.draft.device_key();
+        assert_eq!(chip.calls(), []);
+
+        let linked = activate_on(&store, &drafted, &database, &PlatformFiles).unwrap();
+        assert_eq!(linked.protection().level(), ProtectionLevel::Hardware);
+        drop(linked);
+        assert_eq!(key_file_on_disk(&database).0, 0x05);
+
+        let environment = ProfileEnvironment::for_open();
+        let reopened =
+            Profile::open_existing_in(&database, PASSWORD.as_bytes(), &environment).unwrap();
+        assert_eq!(
+            reopened.signer().public_key().unwrap(),
+            draft_key.to_crypto()
+        );
+    });
+    assert_eq!(store.calls(), Vec::new(), "no item and no attempt");
 }
 
 #[test]

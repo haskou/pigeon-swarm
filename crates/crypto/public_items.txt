@@ -2025,6 +2025,8 @@ test-support fn mothers::seed_b()->Result<Seed,SeedError>
 test-support fn mothers::seed_c()->Result<Seed,SeedError>
 test-support fn mothers::seed_d()->Result<Seed,SeedError>
 test-support fn mothers::seed_e()->Result<Seed,SeedError>
+test-support fn mothers::software_chip::new_key()->HybridKey
+test-support fn mothers::software_chip::write_halves(locator:&HybridLocator<'_>,peer:&[u8;65],out:&mut RawOutput)->Option<HalvesWritten>
 test-support fn node_keys::seal_network_key_for_tests(_charter:&NodeCharter,key:&OperatorKey,network:&NetworkId,block:LockedBytes<32>)->Result<SealedNodeFile,NodeKeyFileError>
 test-support fn session::seen_base_key::SeenBaseKey::for_tests(signed_prekey_id:u32,kyber_prekey_id:u32,number:u32)->Result<SeenBaseKey,CryptoError>
 test-support fn signature_gate::VerificationGate<O>::for_tests(limit:NonZeroUsize,queue:NonZeroUsize)->Self in impl<O:GateOwner>
@@ -2043,6 +2045,7 @@ test-support mod kdf_timing
 test-support mod log_forms
 test-support mod mothers
 test-support mod mothers::doubles
+test-support mod mothers::software_chip
 test-support mod work_count
 test-support struct log_forms::Leak
 test-support struct log_forms::Watched

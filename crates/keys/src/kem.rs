@@ -320,9 +320,8 @@ mod tests {
     use pigeon_crypto_base::test_support::assert_zeroize_on_drop;
 
     use super::*;
-    use crate::test_support::{
-        decapsulated_secret, real_kem_public_key_bytes, real_kyber1024_pair_bytes,
-    };
+    use crate::software_chip::decapsulated_secret;
+    use crate::test_support::{real_kem_public_key_bytes, real_kyber1024_pair_bytes};
     use pigeon_crypto_primitives::random::AbortingRng;
 
     #[test]

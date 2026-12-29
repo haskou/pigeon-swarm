@@ -243,7 +243,7 @@ impl Profile {
 
     /// The key store of the environment this profile was opened or created in.
     pub(crate) fn key_store(&self) -> T1Store {
-        self.key_store.make()
+        self.key_store.make().os_keychain
     }
 
     /// The environment of a confirmation by password on this open profile: no

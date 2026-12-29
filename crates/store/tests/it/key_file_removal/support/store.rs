@@ -141,8 +141,8 @@ impl FactorSource for Store {
 pub(crate) const KEY_FILE: TargetRole = TargetRole::Sibling(SiblingFile::KeyFile);
 pub(crate) const T1_LOCATOR: TargetRole = TargetRole::Sibling(SiblingFile::Locator(0x10));
 
-/// The removals of the database files, the key file and the hardware locators,
-/// in the order of the removal.
+/// The removals of the database files, the key file, the hardware locators and the
+/// mark of a question to the chip, in the order of the removal.
 pub(crate) fn database_key_file_and_hardware_removals() -> Vec<Event> {
     let mut events = vec![Event::FileRemove(TargetRole::Database)];
     for sidecar in [SiblingFile::Wal, SiblingFile::Shm, SiblingFile::Journal] {
@@ -154,6 +154,9 @@ pub(crate) fn database_key_file_and_hardware_removals() -> Vec<Event> {
             SiblingFile::Locator(kind),
         )));
     }
+    events.push(Event::FileRemove(TargetRole::Sibling(
+        SiblingFile::ChipAsked,
+    )));
     events
 }
 

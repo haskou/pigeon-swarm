@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The T1 store doubles of the tests of this crate and of its dependent:
+//! The doubles of the tests of this crate and of its dependent: the T1 stores
 //! [`UnitKeyStore`], absent and refusing every call, and [`CountingKeyStore`],
 //! which keeps its items in memory, logs every call and can be scripted to fail
-//! or to crash. They stand in for the credential store, never for cryptography;
-//! a test double is built through the seal opening of `pigeon-platform`
-//! (`test-support`), so no product build holds one.
+//! or to crash; and the security chips of [`chip`]. They stand in for the
+//! credential store and the hardware, never for cryptography; a test double is
+//! built through the seal opening of `pigeon-platform` (`test-support`), so no
+//! product build holds one.
 
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
+pub mod chip;
 pub mod file_system;
 pub mod shared_lock;
 
-use crate::{ports::Ports, t1_store::T1Store, tier::FirstRunChoice};
+use self::chip::NoChip;
+use crate::{ports::Ports, security_chip::SecurityChip, t1_store::T1Store, tier::FirstRunChoice};
 use pigeon_crypto::{
     kdf::{
         UnlockBudget,
@@ -344,7 +347,8 @@ pub fn a_locked_store() -> CountingKeyStore {
 
 /// The owner of everything a [`Ports`] borrows, for a test: unknown memory (so
 /// no advisory check and never a raise), a stopped monotonic clock, a gate of
-/// its own, the Argon2id test cost and a T1 store of the test's choice. A test
+/// its own, the Argon2id test cost, a T1 store of the test's choice and no security
+/// chip unless the test gives one. A test
 /// takes the borrow with [`TestPorts::ports`].
 pub struct TestPorts {
     memory: Box<dyn MemoryProbe>,
@@ -352,6 +356,7 @@ pub struct TestPorts {
     gate: UpgradeGate,
     wall_clock: SystemClock,
     store: T1Store,
+    security_chip: SecurityChip,
     kdf_cost: KdfCost,
     first_run_choice: FirstRunChoice,
     raise_starts: Box<dyn Fn() + Send + Sync>,
@@ -365,6 +370,13 @@ impl TestPorts {
             store: T1Store::for_a_test(store),
             ..Self::default()
         }
+    }
+
+    /// These ports with `chip` as the security chip of the device.
+    #[must_use]
+    pub fn with_security_chip(mut self, chip: Box<dyn FactorSource>) -> Self {
+        self.security_chip = SecurityChip::for_a_test(chip);
+        self
     }
 
     /// These ports with another memory reading: the unlock raises the Argon2id
@@ -407,6 +419,7 @@ impl TestPorts {
             upgrade_gate: &self.gate,
             kdf_cost: self.kdf_cost,
             os_keychain: &self.store,
+            security_chip: &self.security_chip,
             first_run_choice: self.first_run_choice,
             wall_clock: &self.wall_clock,
             raise_starts: &*self.raise_starts,
@@ -423,6 +436,7 @@ impl Default for TestPorts {
             gate: UpgradeGate::new(),
             wall_clock: SystemClock,
             store: T1Store::for_a_test(Box::new(UnitKeyStore)),
+            security_chip: SecurityChip::for_a_test(Box::new(NoChip)),
             kdf_cost: test_cost::policy(),
             first_run_choice: FirstRunChoice::FollowSelection,
             raise_starts: Box::new(|| {}),

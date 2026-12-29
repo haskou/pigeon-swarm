@@ -100,7 +100,7 @@ fn remove_through(database: &Path, files: &dyn FileSystem) -> Result<ProfileRemo
 }
 
 /// The order of the module documentation of the removal: the database files,
-/// then the key file, then the locators.
+/// then the key file, then the locators and the mark of a question to the chip.
 #[test]
 fn the_database_files_go_first_then_the_key_file_then_every_locator() {
     let directory = tempfile::tempdir().unwrap();
@@ -125,6 +125,7 @@ fn the_database_files_go_first_then_the_key_file_then_every_locator() {
             ".locator-03",
             ".locator-04",
             ".locator-05",
+            ".chip-asked",
             ".locator-10",
         ]
     );
@@ -201,7 +202,7 @@ fn a_locator_that_cannot_be_removed_does_not_keep_the_others() {
 /// between two removals. The double tries at every read and every removal: the
 /// reads of the T1 steps (pending list and locator `0x10` before the files; key
 /// file and locator `0x10` at the listing, whose writer reads the list itself;
-/// list and key file at the clean-up) and the ten removals.
+/// list and key file at the clean-up) and the eleven removals.
 #[test]
 fn no_second_lock_of_the_database_can_be_taken_while_a_profile_is_removed() {
     let directory = tempfile::tempdir().unwrap();
@@ -220,8 +221,8 @@ fn no_second_lock_of_the_database_can_be_taken_while_a_profile_is_removed() {
     let attempts = second_opener.refused_while_running.into_inner();
     assert_eq!(
         attempts.len(),
-        16,
-        "ten removals and six reads, one attempt each"
+        17,
+        "eleven removals and six reads, one attempt each"
     );
     assert!(attempts.iter().all(|refused| *refused), "{attempts:?}");
 }

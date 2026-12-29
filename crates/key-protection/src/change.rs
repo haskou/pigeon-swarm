@@ -8,15 +8,15 @@
 //! byte of the key file as the unlock is:
 //! `none` (T2) re-wraps under the new password alone; `os-keychain` (T1) opens
 //! with the old password and the store factor and re-wraps under the new
-//! password and the same factor, over the locator the store read for this key
-//! file; any other kind is a temporary `WrongAdapter`. The key file is
+//! password and the same factor, `macos-se-hybrid` (T0) does so with the factor
+//! of the security chip, both over the locator the store read for this key file;
+//! any other kind is a temporary `WrongAdapter`. The key file is
 //! rewritten by one atomic write ([`KeyFiles::replace_root_key`]) under the
 //! lock the caller holds, the wrapped database key carried over byte for byte;
-//! the T1 item and locator stay. On every failure before the new key file is in
-//! place the old password stays valid. The one exception is the final directory
-//! sync after the rename: the port reports it as an error although the new wrap
-//! is in place, so either password may be valid and the caller tells the user
-//! to try the new one first.
+//! the T1 item, the key of the chip and the locator stay. On every failure before the new key
+//! file is in place the old password stays valid. The one exception is the final directory sync
+//! after the rename: the port reports it as an error although the new wrap is in place, so
+//! either password may be valid and the caller tells the user to try the new one first.
 
 use pigeon_crypto::{
     local_protection::{WrappedRootKey, factor_modes::FactorAccess, protection::Protection},
@@ -29,10 +29,11 @@ use pigeon_store::{
 };
 
 use crate::{
-    by_kind::t1_locator,
+    by_kind::key_locator,
     error::{KeyProtectionError, temporary},
     held_lock::FileLock,
     ports::Ports,
+    security_chip::ask_with_a_stored_key,
 };
 use pigeon_key_protection_charter::KeyProtectionCharter;
 
@@ -46,7 +47,7 @@ pub struct PasswordChange<'a, P: ?Sized> {
 }
 
 /// Re-wraps the root key of the key file of `files` under the new password,
-/// after proving the current one (and, on T1, the factor), and stores the new
+/// after proving the current one (and, on T0 and T1, the factor), and stores the new
 /// wrap. The cheap checks run before the key file is read: the new password
 /// against the set-time rules (ADR 0002 section 2.2), the old against the
 /// unlock rules; a key file that claims another protection than `opened`, the
@@ -72,6 +73,8 @@ pub fn change_password(
         return Err(StoreError::KeyFile(KeyFileError::KindMismatch).into());
     }
     let rewrapped = rewrap_root_key(
+        files,
+        lock,
         &key_file,
         locator.as_ref(),
         &PasswordChange {
@@ -89,8 +92,10 @@ pub fn change_password(
 }
 
 /// The wrap of the root key of `key_file` under `passwords.new`, by the kind
-/// of the key file. Nothing is written.
+/// of the key file. No key file is written.
 pub(crate) fn rewrap_root_key(
+    files: &KeyFiles<'_>,
+    lock: &mut dyn FileLock,
     key_file: &KeyFile,
     locator: Option<&Locator>,
     passwords: &PasswordChange<'_, Password>,
@@ -98,8 +103,17 @@ pub(crate) fn rewrap_root_key(
 ) -> Result<WrappedRootKey, KeyProtectionError> {
     match FactorKind::from_id(key_file.factor_kind()) {
         Some(FactorKind::None) => rewrap_password_only(key_file, passwords, ports),
-        Some(FactorKind::OsKeychain) => {
-            rewrap_with_os_keychain(key_file, locator, passwords, ports)
+        Some(kind @ FactorKind::OsKeychain) => {
+            let locator = key_locator(kind, locator)?;
+            let access = FactorAccess::new(ports.os_keychain.source(), &locator);
+            rewrap_with_the_factor(key_file, access, passwords, ports)
+        }
+        Some(kind @ FactorKind::MacosSeHybrid) => {
+            let locator = key_locator(kind, locator)?;
+            let access = FactorAccess::new(ports.security_chip.source(), &locator);
+            ask_with_a_stored_key(files, lock, || {
+                rewrap_with_the_factor(key_file, access, passwords, ports)
+            })
         }
         _ => Err(temporary(TemporaryReason::WrongAdapter)),
     }
@@ -123,16 +137,14 @@ fn rewrap_password_only(
     Ok(rewrapped)
 }
 
-/// The T1 re-wrap: the password and the factor of the store, over the locator the
-/// store read for this key file, byte for byte. The item and the locator stay.
-fn rewrap_with_os_keychain(
+/// The re-wrap of a kind with a factor: the password and the factor that `access`
+/// reads. The key or item and its locator stay.
+fn rewrap_with_the_factor(
     key_file: &KeyFile,
-    locator: Option<&Locator>,
+    access: FactorAccess<'_>,
     passwords: &PasswordChange<'_, Password>,
     ports: &Ports<'_>,
 ) -> Result<WrappedRootKey, KeyProtectionError> {
-    let locator = t1_locator(locator)?;
-    let access = FactorAccess::new(ports.os_keychain.source(), &locator);
     let rewrapped = ports.with(|unlock_environment| {
         pigeon_crypto::local_protection::factor_modes::change_password_with_factor(
             &key_file.root_key,

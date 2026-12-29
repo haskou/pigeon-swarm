@@ -38,7 +38,7 @@ pub(super) fn tier_failure(failure: StagedFailure<TierFailure>) -> TierFailure {
 /// [`tier_failure`] of a step after the keys.
 fn failure_of_a_staged_step(Failed { at, error, left }: Failed) -> TierFailure {
     match (at, left) {
-        // The staging database of the refused T1 keys is still there: no
+        // The staging database of the refused keys is still there: no
         // fallback past a file that could not go.
         (FailedAt::KeyFileRefused, Left::Stuck(leftover)) => {
             TierFailure::Failed(KeyProtectionError::from(leftover))
@@ -85,9 +85,9 @@ pub(super) fn failure_of_the_record(error: StoreError) -> TierFailure {
     }
 }
 
-/// The class of a failure of the crypto set-up or re-wrap: a store that cannot
-/// answer now is a refusal (the item, if one landed, is named by the entry);
-/// anything else is not.
+/// The class of a failure of the crypto set-up or re-wrap: a chip or a store that
+/// cannot answer now is a refusal (the item of a store, if one landed, is named by
+/// the entry); anything else is not.
 pub(super) fn failure_of_the_crypto_call(error: LocalProtectionError) -> TierFailure {
     match error {
         LocalProtectionError::Factor(FactorError::Temporary(_)) => {

@@ -104,8 +104,8 @@ fn the_removal_holds_the_profile_lock_until_the_last_file_went() {
     let attempts = opener.0.refused.into_inner();
     assert_eq!(
         attempts.len(),
-        10,
-        "four database files, the key file, five locators"
+        11,
+        "four database files, the key file, the mark of the chip, five locators"
     );
     assert!(attempts.iter().all(|refused| *refused), "{attempts:?}");
     drop(ProfileLock::acquire(&path).unwrap());
@@ -133,8 +133,8 @@ fn the_lock_is_held_from_the_check_to_the_last_removal() {
     let attempts = opener.0.refused.into_inner();
     assert_eq!(
         attempts.len(),
-        10,
-        "four database files, the key file, five locators"
+        11,
+        "four database files, the key file, the mark of the chip, five locators"
     );
     assert!(attempts.iter().all(|refused| *refused), "{attempts:?}");
     assert_eq!(file_names(directory.path()), Vec::<String>::new());
@@ -186,7 +186,7 @@ fn a_discarded_profile_is_removed_under_its_own_lock_and_leaves_only_the_lock_si
         "the T1 item is removed through the source"
     );
     let attempts = opener.0.refused.into_inner();
-    assert_eq!(attempts.len(), 10);
+    assert_eq!(attempts.len(), 11);
     assert!(attempts.iter().all(|refused| *refused), "{attempts:?}");
     assert_eq!(file_names(directory.path()), Vec::<String>::new());
     assert!(sibling(&path, ".lock").exists(), "the lock sidecar stays");

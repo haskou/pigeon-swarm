@@ -48,14 +48,18 @@ pub(super) fn swept_path(target: KeyFileTarget<'_>) -> io::Result<PathBuf> {
 }
 
 /// Whether the file of `role` can have temporaries: the product writes them only
-/// for the key file, the locators and the attempt list (whose own writers sweep
-/// them, module `attempt_list`), and a file of another name (a user's
-/// `notes.db.tmp` beside a database) is not ours to remove. Wildcard-free: a new
-/// form of [`SiblingFile`] does not compile here until it is decided.
+/// for the key file, the locators, the mark of a question to the chip and the
+/// attempt list (whose own writers sweep them, module `attempt_list`), and a file
+/// of another name (a user's `notes.db.tmp` beside a database) is not ours to
+/// remove. Wildcard-free: a new form of [`SiblingFile`] does not compile here
+/// until it is decided.
 fn holds_temporaries(role: TargetRole) -> bool {
     match role {
         TargetRole::Sibling(
-            SiblingFile::KeyFile | SiblingFile::Locator(_) | SiblingFile::AttemptList,
+            SiblingFile::KeyFile
+            | SiblingFile::Locator(_)
+            | SiblingFile::AttemptList
+            | SiblingFile::ChipAsked,
         ) => true,
         TargetRole::Database
         | TargetRole::Sibling(

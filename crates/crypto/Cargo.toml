@@ -24,11 +24,14 @@ lint-negative-controls = []
 # never compile it, so enable it from `[dev-dependencies]` or a test command
 # line only; `tools/guards` reports a product edge that enables it
 # (`crypto-test-support`). It also turns on the operation counts of
-# `pigeon-crypto-base` (`work_count`), which nothing else enables, and the
-# two counting calls of the key adapter (`pigeon-keys/work-count`).
+# `pigeon-crypto-base` (`work_count`), which nothing else enables, the two
+# counting calls of the key adapter (`pigeon-keys/work-count`) and its one
+# decapsulation for the software chip (`pigeon-keys/software-chip`). The other
+# libsignal helpers stay closed.
 test-support = [
     "pigeon-crypto-base/test-support",
     "pigeon-crypto-primitives/test-support",
+    "pigeon-keys/software-chip",
     "pigeon-keys/work-count",
 ]
 
@@ -152,7 +155,8 @@ zeroize = { workspace = true }
 pigeon-crypto = { path = ".", features = ["test-support"] }
 # The libsignal-backed test helpers of the key adapter (`pigeon_keys::test_support`),
 # for the unit tests and the integration binaries only: a dev-only edge, so
-# `test-support` above forwards to the operation counts alone, never to the helpers.
+# `test-support` above forwards to the operation counts and to the one decapsulation
+# of the software chip, never to the helpers.
 pigeon-keys = { workspace = true, features = ["test-support"] }
 # The test opening of the sealed factor port (ADR 0008 section 2.3 rule 5 (a)): the
 # counting adapters of `src/factor/test_source.rs` exist only under `cfg(test)`.

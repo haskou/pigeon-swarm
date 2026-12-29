@@ -25,8 +25,8 @@ fn the_offered_level_is_the_tier_the_selection_gives_and_the_store_is_asked_once
     let present = Tier::OsKeychain.store();
     let absent = Tier::PasswordOnly.store();
 
-    let t1 = offered_level(&ports_over(&present).ports()).unwrap();
-    let t2 = offered_level(&ports_over(&absent).ports()).unwrap();
+    let t1 = offered_level(&ports_over(&present).ports());
+    let t2 = offered_level(&ports_over(&absent).ports());
 
     assert_eq!(t1, Some(ProtectionLevel::SystemLogin));
     assert_eq!(t2, Some(ProtectionLevel::PasswordOnly));
@@ -38,7 +38,7 @@ fn the_offered_level_is_the_tier_the_selection_gives_and_the_store_is_asked_once
 fn a_store_that_cannot_answer_offers_nothing_and_writes_nothing() {
     let locked = a_locked_store();
 
-    let offered = offered_level(&ports_over(&locked).ports()).unwrap();
+    let offered = offered_level(&ports_over(&locked).ports());
 
     assert_eq!(offered, None);
     assert_eq!(locked.calls(), vec![StoreCall::Available]);

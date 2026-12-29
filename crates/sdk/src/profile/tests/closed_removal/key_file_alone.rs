@@ -239,6 +239,7 @@ fn a_call_stopped_at_any_file_is_finished_by_the_next_or_finds_no_key_file() {
         SiblingFile::Shm,
         SiblingFile::Journal,
         SiblingFile::KeyFile,
+        SiblingFile::ChipAsked,
         SiblingFile::Locator(0x02),
         SiblingFile::Locator(0x03),
         SiblingFile::Locator(0x04),
@@ -381,8 +382,8 @@ fn the_lock_is_held_from_the_look_that_decides_to_the_last_removal() {
     );
     let at_removals = opener.0.held_at_removals.into_inner();
     assert_eq!(
-        at_removals, [true; 9],
-        "three side files, the key file, five locators"
+        at_removals, [true; 10],
+        "three side files, the key file, the mark of the chip, five locators"
     );
     drop(ProfileLock::acquire(&path).unwrap());
 }

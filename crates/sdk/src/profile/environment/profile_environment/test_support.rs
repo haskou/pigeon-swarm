@@ -6,14 +6,22 @@
 //! has one store and no way to make it absent. The last call that names a store
 //! wins.
 
-use pigeon_key_protection::{t1_store::T1Store, test_support::UnitKeyStore};
+use pigeon_key_protection::{
+    security_chip::SecurityChip,
+    t1_store::T1Store,
+    test_support::{UnitKeyStore, chip::NoChip},
+};
 
 use super::ProfileEnvironment;
-use crate::profile::environment::KeyStoreOf;
+use crate::profile::environment::{KeyStoreOf, KeyStores};
 
-/// A T1 store that answers `Absent` and refuses every other call as temporary.
-fn absent_key_store() -> T1Store {
-    T1Store::for_a_test(Box::new(UnitKeyStore))
+/// A T1 store and a security chip that answer `Absent` and refuse every other
+/// call as temporary.
+fn absent_key_store() -> KeyStores {
+    KeyStores {
+        os_keychain: T1Store::for_a_test(Box::new(UnitKeyStore)),
+        security_chip: SecurityChip::for_a_test(Box::new(NoChip)),
+    }
 }
 
 impl ProfileEnvironment {
@@ -32,8 +40,8 @@ impl ProfileEnvironment {
     }
 
     /// This environment without a key store, at the same Argon2id cost: the T1
-    /// store is absent, so a new profile is protected by its password alone and
-    /// leaves no item in the credential store of the user.
+    /// store and the security chip are absent, so a new profile is protected by its password
+    /// alone and leaves no item in the credential store of the user.
     #[inline(never)]
     #[must_use]
     pub fn without_key_store(self) -> Self {

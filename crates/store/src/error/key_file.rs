@@ -101,8 +101,8 @@ pub enum KeyFileError {
     /// `pigeon_platform::profile_lock::canonical_database_path` refuses: not printable
     /// ASCII, one of `< > : " / \ | ? * ~`, a trailing `.` or space, a DOS device stem, or
     /// the tail of a file beside a profile (`.rootkey`, `.locator-<kk>`, `.lock`, `-wal`,
-    /// `-shm`, `-journal`, `.creating`, `.t1-attempts`, `.tmp`, `.tmp-<n>`, any ASCII
-    /// case).
+    /// `-shm`, `-journal`, `.creating`, `.t1-attempts`, `.chip-asked`, `.tmp`,
+    /// `.tmp-<n>`, any ASCII case).
     #[error("the database path cannot name the files of a profile")]
     InvalidPath,
 }

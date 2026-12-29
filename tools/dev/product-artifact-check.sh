@@ -180,8 +180,8 @@ PAC_MARKERS=(
     test_hooks
     # The feature-gated `test_support` modules: `pigeon-sdk` (setters of settings, the in-memory network and the own-device scene of tests), `pigeon-key-protection` (file system and lock
     # doubles), `pigeon-keys` (key helpers for the `pigeon-crypto` tests), `pigeon-crypto-base` (the wiped-on-drop probe) and `pigeon-core`
-    # (the signed prekey batch of tests); `wire_base_key` is the `pigeon-keys` reader of a first message's key.
-    test_support
+    # (the signed prekey batch of tests); `wire_base_key` is the `pigeon-keys` reader of a first message's key; `software_chip` is the software chip of `pigeon-crypto` and `pigeon-keys`.
+    test_support software_chip
     wire_base_key
     # The test-only items that other crates' tests call instead of a banned product function: the
     # file calls of the platform tests (`pigeon-fsio`, module `test_files`), the signer of a test

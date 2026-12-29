@@ -61,12 +61,16 @@ pub enum SiblingFile {
     /// `pigeon_platform::key_files`: `record_attempt`, `retire_attempts`,
     /// `record_superseded_name` and `remove_attempts_anyway`.
     AttemptList,
+    /// The mark of a question to the security chip that has no answer yet,
+    /// `<db>.chip-asked`: an empty file, no secret (ADR 0008 section 2.10).
+    ChipAsked,
 }
 
 impl SiblingFile {
     /// The suffix this file appends to the database path, exactly one of
     /// `.rootkey`, `.locator-<kk>` (lowercase hex), `-wal`, `-shm`,
-    /// `-journal`, `.creating`, `.creating-journal` and `.t1-attempts`.
+    /// `-journal`, `.creating`, `.creating-journal`, `.t1-attempts` and
+    /// `.chip-asked`.
     #[must_use]
     pub fn suffix(self) -> String {
         match self {
@@ -78,6 +82,7 @@ impl SiblingFile {
             Self::Staging => ".creating".to_owned(),
             Self::StagingJournal => ".creating-journal".to_owned(),
             Self::AttemptList => ".t1-attempts".to_owned(),
+            Self::ChipAsked => ".chip-asked".to_owned(),
         }
     }
 }
@@ -193,7 +198,8 @@ fn next_sibling_file(file: Option<SiblingFile>) -> Option<SiblingFile> {
         Some(SiblingFile::Journal) => Some(SiblingFile::Staging),
         Some(SiblingFile::Staging) => Some(SiblingFile::StagingJournal),
         Some(SiblingFile::StagingJournal) => Some(SiblingFile::AttemptList),
-        Some(SiblingFile::AttemptList) => None,
+        Some(SiblingFile::AttemptList) => Some(SiblingFile::ChipAsked),
+        Some(SiblingFile::ChipAsked) => None,
     }
 }
 
@@ -228,6 +234,7 @@ mod tests {
             (SiblingFile::Staging, ".creating"),
             (SiblingFile::StagingJournal, ".creating-journal"),
             (SiblingFile::AttemptList, ".t1-attempts"),
+            (SiblingFile::ChipAsked, ".chip-asked"),
         ] {
             assert_eq!(file.suffix(), suffix, "{file:?}");
         }

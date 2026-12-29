@@ -14,7 +14,7 @@ use pigeon_key_protection::{
     draft::new_draft,
     error::KeyProtectionError,
     ports::Ports,
-    set_up::{DraftKeys, begin_linked_t1},
+    set_up::{DraftKeys, begin_linked},
     staged::KeyFileTier,
     test_support::{CountingKeyStore, Script, TestPorts},
 };
@@ -137,7 +137,7 @@ fn a_linked_device_keeps_the_draft_wraps_on_t2_and_rewraps_them_on_t1() {
         let files = support::key_files(&path, &ports);
         let mut lock = pigeon_platform::profile_lock::ProfileLock::acquire(&path).unwrap();
 
-        let tier_of_the_file = begin_linked_t1(&files, &mut lock, &keys, &ports.ports()).unwrap();
+        let tier_of_the_file = begin_linked(&files, &mut lock, &keys, &ports.ports()).unwrap();
 
         match (tier, tier_of_the_file) {
             (Tier::OsKeychain, KeyFileTier::OsKeychain { .. }) => {
@@ -185,14 +185,14 @@ fn a_linked_device_falls_back_to_the_draft_wraps_only_under_the_password_only_ch
         );
         let mut lock = pigeon_platform::profile_lock::ProfileLock::acquire(&path).unwrap();
 
-        let followed = begin_linked_t1(
+        let followed = begin_linked(
             &support::key_files(&path, &following),
             &mut lock,
             &keys,
             &following.ports(),
         );
         assert!(followed.is_err(), "damaged list: {damaged_list}");
-        let chosen = begin_linked_t1(
+        let chosen = begin_linked(
             &support::key_files(&path, &choosing),
             &mut lock,
             &keys,

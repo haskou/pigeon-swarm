@@ -48,6 +48,8 @@ pub mod session_store;
 #[cfg(test)]
 mod session_store_tests;
 mod signal_error;
+#[cfg(any(test, feature = "software-chip"))]
+pub mod software_chip;
 pub mod store;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

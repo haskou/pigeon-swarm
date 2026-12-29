@@ -160,15 +160,18 @@ impl Profile {
     /// cannot link or revoke without it.
     ///
     /// # Errors
-    /// `Protection`, `PasswordEncoding`, `Password`, `Store`, `RecordMissing`.
+    /// `Protection`, `PasswordEncoding`, `Password`, `Store`, `RecordMissing`,
+    /// `LockPoisoned`.
     pub fn authorize(&self, password: &[u8]) -> Result<UserAuthorization, ProfileError> {
         // At the cost the profile was opened at, like every other read of its
         // key files (the profile keeps the cost of its environment).
         let environment = self.confirmation_environment();
+        let mut lock = self.lock.lock().map_err(|_| ProfileError::LockPoisoned)?;
         let (account_id, grant) = confirm_password(
             &self.database_path,
             &self.database,
             password,
+            &mut **lock,
             &environment.ports(),
         )?;
         Ok(UserAuthorization::new(

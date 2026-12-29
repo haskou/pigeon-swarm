@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Unlocking the key files of an existing profile (spec section 3.3, ADR 0002
 //! section 2.5, ADR 0008 sections 2.7 and 2.10): the password (and, on T1, the
-//! factor of the OS credential store) opens the root key, by the kind of the key
-//! file ([`crate::by_kind`]), a raised wrap is stored, the database key opens the
-//! database.
+//! factor of the OS credential store, or on T0 of the security chip) opens the root key, by the
+//! kind of the key file ([`crate::by_kind`]), a raised wrap is stored, the database key opens
+//! the database.
 
 use std::path::Path;
 
@@ -61,7 +61,15 @@ pub(crate) fn unlock(
     let password = Password::for_unlock(attempt.typed)?;
     // The policy reaches the root-key derivation only; the raise inside it
     // derives under `Checked` (ADR 0002 section 2.4.1 rule d).
-    let unlocked = unlock_root_key(key_file, locator, &password, attempt.ram, ports)?;
+    let unlocked = unlock_root_key(
+        files,
+        lock,
+        key_file,
+        locator,
+        &password,
+        attempt.ram,
+        ports,
+    )?;
     // The password opened the key file: only now is a wider mode found at
     // read set back to 0600 (ADR 0008 section 2.10). A failure does not fail
     // the unlock (the file holds no secret) and is retried at the next start.

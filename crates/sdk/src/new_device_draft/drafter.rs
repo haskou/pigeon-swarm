@@ -44,7 +44,7 @@ pub(super) struct Slots {
     /// erase, so this reference never keeps a secret alive.
     live: Mutex<Option<Shared>>,
     /// The environment of the activations, shared with the drafts so every wipe clears in the
-    /// environment (and the one T1 store) that the activation used.
+    /// environment (with its one security chip and one T1 store) that the activation used.
     environment: ProfileEnvironment,
     /// The paths of the activations that did not finish, cleared at every wipe (ADR 0025 R19).
     pub(super) leftovers: LeftoverRecord,
@@ -135,7 +135,7 @@ impl MemoryDrafter {
     }
 
     /// The environment of this drafter: its activation runs the set-up, the
-    /// clean-up and the first open of the profile in it (one T1 store).
+    /// clean-up and the first open of the profile in it (one security chip, one T1 store).
     pub(super) fn environment(&self) -> &Environment {
         self.slots.environment()
     }

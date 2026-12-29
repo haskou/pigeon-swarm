@@ -22,7 +22,7 @@ use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::{
     database::Database,
     error::{KeyFileError, StoreError},
-    key_files::{KeyFile, KeyFiles},
+    key_files::{KeyFile, KeyFiles, Locator},
 };
 
 use crate::{
@@ -37,6 +37,15 @@ use pigeon_key_protection_charter::KeyProtectionCharter;
 /// What a `begin` hands to [`create_staged`] for the key file: the tier it
 /// made the keys at and what that tier writes the key file from.
 pub enum KeyFileTier<'lock> {
+    /// T0: the locator of the key of the security chip and the key file, created
+    /// exclusively, under the lock of the call.
+    #[non_exhaustive]
+    Hardware {
+        /// The wraps the key file is created from.
+        key_file: KeyFile,
+        /// The state that finds the key of the chip.
+        locator: Locator,
+    },
     /// T1: the key file is written from its recorded attempt, which holds the
     /// profile lock until it is written.
     #[non_exhaustive]
@@ -135,11 +144,13 @@ pub enum StagedFailure<E> {
     Staged(Failed),
 }
 
-/// The key file of a staged creation on its way: T2 holds the lock itself, T1
-/// holds it in its attempt.
+/// The key file of a staged creation on its way: T0 and T2 hold the lock
+/// themselves, T1 holds it in its attempt.
 enum PendingKeyFile<'lock> {
-    PasswordOnly {
+    /// T0 with the locator of its key, T2 without one.
+    WithoutAnAttempt {
         key_file: KeyFile,
+        locator: Option<Locator>,
         lock: &'lock mut ProfileLock,
     },
     OsKeychain(LinkedT1<'lock>),
@@ -154,7 +165,7 @@ impl PendingKeyFile<'_> {
         key: &DatabaseKey,
     ) -> Result<Database, StoreError> {
         match self {
-            Self::PasswordOnly { lock, .. } => files.create_staging_database(lock, key),
+            Self::WithoutAnAttempt { lock, .. } => files.create_staging_database(lock, key),
             Self::OsKeychain(linked) => linked.create_staging_database(files, key),
         }
     }
@@ -162,9 +173,16 @@ impl PendingKeyFile<'_> {
     /// Step 4: the key file, exclusively. The borrow of the lock ends here.
     fn write(self, files: &KeyFiles<'_>) -> Result<(), StoreError> {
         match self {
-            Self::PasswordOnly { key_file, lock } => {
-                files.create(lock, &key_file, None, &KeyProtectionCharter::mint())
-            }
+            Self::WithoutAnAttempt {
+                key_file,
+                locator,
+                lock,
+            } => files.create(
+                lock,
+                &key_file,
+                locator.as_ref(),
+                &KeyProtectionCharter::mint(),
+            ),
             Self::OsKeychain(linked) => linked.write_key_files(files),
         }
     }
@@ -187,8 +205,14 @@ pub fn create_staged<M: Borrow<DatabaseKey>, E>(
     let (tier, made) = begin(&mut *lock).map_err(StagedFailure::Begin)?;
     let pending = match tier {
         KeyFileTier::OsKeychain { linked } => PendingKeyFile::OsKeychain(linked),
-        KeyFileTier::PasswordOnly { key_file } => PendingKeyFile::PasswordOnly {
+        KeyFileTier::Hardware { key_file, locator } => PendingKeyFile::WithoutAnAttempt {
             key_file,
+            locator: Some(locator),
+            lock: &mut *lock,
+        },
+        KeyFileTier::PasswordOnly { key_file } => PendingKeyFile::WithoutAnAttempt {
+            key_file,
+            locator: None,
             lock: &mut *lock,
         },
     };

@@ -34,9 +34,14 @@ const LOCATORS: [&str; 5] = [
     "profile.db.locator-10",
 ];
 
-/// The key file, every locator, and the fixed and a numbered temporary of each.
+/// The mark of a question to the security chip.
+const CHIP_MARK: &str = "profile.db.chip-asked";
+
+/// The key file, every locator, the mark of a question to the chip, and the fixed
+/// and a numbered temporary of each.
 fn key_files_with_temporaries() -> Vec<String> {
-    std::iter::once(KEY_FILE)
+    [KEY_FILE, CHIP_MARK]
+        .into_iter()
         .chain(LOCATORS)
         .flat_map(|file| {
             [

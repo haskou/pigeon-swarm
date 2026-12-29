@@ -5,6 +5,7 @@
 //! <db>.rootkey        version 1 | wrapped root key (80 or 94) | wrapped database key (61)
 //! <db>.locator-<kk>   version 1 | kind byte | the kind's locator; at most `locator_max_len`
 //! <db>.t1-attempts    the T1 attempt list (module `attempts`)
+//! <db>.chip-asked     a question to the security chip without an answer (module `chip_mark`)
 //! ```
 //!
 //! They sit outside `SQLCipher` because they are read before it opens; none holds a secret. Every
@@ -30,6 +31,7 @@ use pigeon_platform::profile_lock::{ProfileLock, canonical_database_path};
 use crate::error::{KeyFileError, StoreError};
 
 mod attempts;
+mod chip_mark;
 mod file_system;
 mod incomplete_creation;
 mod locator;

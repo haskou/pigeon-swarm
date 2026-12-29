@@ -12,7 +12,8 @@
 //!   (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`, `CONIN$`, `CONOUT$`, any ASCII
 //!   case): Windows reads `AUX .db` as the device `AUX` (`RtlIsDosDeviceName_U`);
 //! - it does not end, in any ASCII case, in a reserved tail: `.lock`, `.rootkey`, `.locator-<2
-//!   hex>`, `-wal`, `-shm`, `-journal`, `.creating`, `.t1-attempts`, `.tmp`, `.tmp-<digits>`.
+//!   hex>`, `-wal`, `-shm`, `-journal`, `.creating`, `.t1-attempts`, `.chip-asked`,
+//!   `.tmp`, `.tmp-<digits>`.
 
 /// Bytes refused anywhere in a database file name: the characters Windows
 /// reserves in a file name (`:` also names an NTFS stream) and `~`, which
@@ -28,10 +29,10 @@ const NUMBERED_DEVICE_STEMS: [&str; 2] = ["COM", "LPT"];
 
 /// Tails compared as they are, ignoring ASCII case: the lock sidecar, the key
 /// file, the `SQLite` sidecars (`-journal` also ends `.creating-journal`), the
-/// staging database of an activation, the attempt list of T1 set-ups, and the fixed temporary
-/// file of an atomic write
+/// staging database of an activation, the attempt list of T1 set-ups, the mark of a question to
+/// the security chip, and the fixed temporary file of an atomic write
 /// (`key_files::write_atomically`).
-const FIXED_TAILS: [&str; 8] = [
+const FIXED_TAILS: [&str; 9] = [
     super::LOCK_SUFFIX,
     ".rootkey",
     "-wal",
@@ -39,6 +40,7 @@ const FIXED_TAILS: [&str; 8] = [
     "-journal",
     ".creating",
     ".t1-attempts",
+    ".chip-asked",
     ".tmp",
 ];
 

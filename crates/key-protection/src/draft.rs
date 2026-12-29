@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The keys of the draft of a new device (ADR 0025 section 2.8.5): a root key
 //! with a password-only wrap, the database key sealed under it, and the device
-//! key, all in memory. The draft holds no credential-store item: a link on T1
-//! re-wraps the root key at its activation
-//! ([`begin_linked_t1`](crate::set_up::begin_linked_t1)).
+//! key, all in memory. The draft holds no credential-store item and no key of the
+//! security chip: a link on T0 or T1 re-wraps the root key at its activation
+//! ([`begin_linked`](crate::set_up::begin_linked)).
 
 use pigeon_crypto::{
     device_auth::DeviceAuthKey,
@@ -39,7 +39,8 @@ pub struct Draft {
 
 /// Makes the keys of a draft for the account of `seed`, protected by
 /// `password`. Argon2id at the spec floor: about a second and 256 MiB (ADR
-/// 0002). Password only: the draft holds no item of the credential store.
+/// 0002). Password only: the draft holds no item of the credential store and no key
+/// of the security chip.
 ///
 /// The device key is hedged with the system clock, not the clock of `ports`: the
 /// clock of `ports` is the one the root key hedge reads, so a failing wall clock

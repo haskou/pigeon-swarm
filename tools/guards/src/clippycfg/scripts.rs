@@ -28,11 +28,18 @@ pub struct ReviewedScript {
 }
 
 /// Every build script of the repository (members and tooling crates).
-pub const REVIEWED_BUILD_SCRIPTS: &[ReviewedScript] = &[ReviewedScript {
-    path: "crates/proto/build.rs",
-    sha256: "7d6e345a314144f1e35491f8080c3745bd8f7ce4fae8b85798f35535498322bb",
-    reason: "prints rerun-if-changed for three .proto files and runs prost_build::compile_protos on them with skip_debug on RegisterRequest; prints no rustc-cfg and reads no environment variable (its generated files are pinned in APPROVED_BUILD_SCRIPTS)",
-}];
+pub const REVIEWED_BUILD_SCRIPTS: &[ReviewedScript] = &[
+    ReviewedScript {
+        path: "crates/proto/build.rs",
+        sha256: "7d6e345a314144f1e35491f8080c3745bd8f7ce4fae8b85798f35535498322bb",
+        reason: "prints rerun-if-changed for three .proto files and runs prost_build::compile_protos on them with skip_debug on RegisterRequest; prints no rustc-cfg and reads no environment variable (its generated files are pinned in APPROVED_BUILD_SCRIPTS)",
+    },
+    ReviewedScript {
+        path: "crates/macos/build.rs",
+        sha256: "9051266a1d740fc963ae35304fed4a4a33ab6398627fb86bb6d141f00e6d93df",
+        reason: "runs xcrun swiftc on crates/macos/swift for Apple silicon on a Mac and prints link lines; prints no rustc-cfg",
+    },
+];
 
 /// The SHA-256 of `data` as 64 lowercase hex digits (the `RustCrypto` `sha2` crate).
 #[must_use]

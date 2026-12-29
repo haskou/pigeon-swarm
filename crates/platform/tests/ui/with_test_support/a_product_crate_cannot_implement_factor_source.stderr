@@ -9,11 +9,16 @@ help: the trait `OpenedForTests` is not implemented for `InMemoryStore`
    |
  9 | struct InMemoryStore;
    | ^^^^^^^^^^^^^^^^^^^^
-help: the trait `keystore::seal::Sealed` is implemented for `OsKeychainSource`
+help: the following other types implement trait `keystore::seal::Sealed`
   --> src/keystore/os_keychain.rs
    |
    | impl Sealed for OsKeychainSource {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `OsKeychainSource`
+   |
+  ::: src/keystore/security_chip.rs
+   |
+   | impl Sealed for SecurityChipSource {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `SecurityChipSource`
    = note: required for `InMemoryStore` to implement `keystore::seal::Sealed`
 note: required by a bound in `FactorSource`
   --> src/keystore.rs
@@ -24,3 +29,4 @@ note: required by a bound in `FactorSource`
    = help: the following types implement the trait:
              T
              pigeon_platform::keystore::OsKeychainSource
+             pigeon_platform::keystore::SecurityChipSource

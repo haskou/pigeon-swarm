@@ -577,13 +577,14 @@ fn in_the_repository_every_tooling_build_script_needs_its_reviewed_digest() {
     for needle in [
         "tools/third/build.rs: build script without a reviewed row",
         "crates/proto/build.rs: a reviewed row names a build script the workspace no longer has",
+        "crates/macos/build.rs: a reviewed row names a build script the workspace no longer has",
     ] {
         assert!(
             problems.iter().any(|problem| problem.starts_with(needle)),
             "{needle}\n{problems:#?}"
         );
     }
-    assert_eq!(problems.len(), 2, "{problems:#?}");
+    assert_eq!(problems.len(), 3, "{problems:#?}");
 }
 
 /// The findings about `Cargo.lock` files only: the scratch tree is a guard-bearing repository, so the

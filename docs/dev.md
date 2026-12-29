@@ -2608,7 +2608,7 @@ answer, and this guide has no step around it.
 
 | Input | Version | Why the build asks for it |
 | --- | --- | --- |
-| Command Line Tools | 27.3.0 | `clang`, `ld`, `make`, `git` and the macOS SDK; `perl` ships with the system. `rusqlite` with `bundled-sqlcipher-vendored-openssl` compiles SQLCipher and OpenSSL (`openssl-src` needs `perl` and `make`); `aws-lc-sys` and `objc2-exception-helper` compile C with `clang` |
+| Command Line Tools | 27.3.0 | `clang`, `swiftc`, `ld`, `make`, `git` and the macOS SDK; `perl` ships with the system. `pigeon-macos` compiles its Swift part (`crates/macos/swift`) with `swiftc`, always through `/usr/bin/xcrun`. `rusqlite` with `bundled-sqlcipher-vendored-openssl` compiles SQLCipher and OpenSSL (`openssl-src` needs `perl` and `make`); `aws-lc-sys` and `objc2-exception-helper` compile C with `clang` |
 | macOS SDK frameworks | the SDK of the Command Line Tools (`xcrun --show-sdk-version`) | `wry` and `tao` link WebKit, AppKit, Foundation, CoreFoundation and CoreGraphics, `muda` links AppKit, `pigeon-platform` links Security. There is no GTK, `webkit2gtk`, `libsoup` or `libxdo` on macOS |
 | `protoc` | 21.12 (`osx-aarch_64`), the same release as the 3.21.12 of the Linux image | the prost build scripts of `pigeon-proto`, `libsignal-protocol` and `spqr`; `PROTOC` names the binary. The release file `protoc-21.12-osx-aarch_64.zip` has the SHA-256 `96839af0caed64352442fc8236f4bdf7c1cd6efcfaa98fa5db37307a73fc7c70`; compare it before you unpack it. |
 | Rust toolchain | the channel of `rust-toolchain.toml`, profile `minimal` with `clippy` and `rustfmt` | the release build of the client compiles through `clippy-driver`, so `clippy` is not optional. `rustup-init` 1.29.3 for `aarch64-apple-darwin` has the SHA-256 `63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f`; compare it before you run it. |
@@ -2765,3 +2765,128 @@ before you use the node. The lines hold addresses of the local network: keep the
 
 Only written results go back from the Mac to the Linux machine. A profile folder, a recovery seed, a password and a
 picture of the screen stay on the Mac and are deleted there.
+
+## The security chip on a Mac
+
+The tests of the Swift part of `pigeon-macos` (`crates/macos/src/sys/chip/tests.rs`) need Apple silicon with macOS 26 or
+later, so every other run ignores them. The block below builds the tests twice, as a debug and as a release program, and
+signs both the way the app is signed. The second program then loads the key files that the first one wrote, as after an
+update of the app. That row comes before the rows of the changed files. Run it from the root of the checkout, with `cargo` on the `PATH`,
+after `cargo fetch --locked --target aarch64-apple-darwin`; the block itself uses no network. It uses new throwaway keys and one
+temporary folder, which it deletes at the end, and it installs nothing.
+
+```sh
+(
+  set -euo pipefail
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  mkdir "$work/keys"
+  export CARGO_TARGET_DIR="$work/target" PIGEON_CHIP_TEST_DIR="$work/keys"
+  build() {
+    cargo test -p pigeon-macos --lib --no-run --locked --offline "$@" 2>&1 | tee /dev/stderr |
+      sed -n 's/^ *Executable .*(\(.*\))$/\1/p'
+  }
+  items() { security dump-keychain "$HOME/Library/Keychains/login.keychain-db" 2>/dev/null | LC_ALL=C awk '/^ *"svce"<blob>="pigeon-swarm/ { n++ } END { print n + 0 }'; }
+  run() {
+    "$work/$1" --ignored --nocapture --test-threads=1 "sys::chip::tests::$2" 2>&1 | tee "$work/log"
+    grep -q "^test result: ok. $3 passed" "$work/log"
+  }
+  echo "tree: $(git rev-parse 'HEAD^{tree}')"
+  git status --short
+  sw_vers
+  xcrun --sdk macosx swiftc --version
+  cp "$(build)" "$work/first"
+  cp "$(build --release)" "$work/second"
+  for program in first second; do
+    codesign -f -s - -o runtime -i io.github.haskou.pigeonswarm.dev "$work/$program"
+    codesign -dvvv "$work/$program" 2>&1 | grep -E 'flags=|^CDHash='
+    otool -L "$work/$program" | grep -E 'CryptoKit|swift'
+  done
+  find "$work/target/debug" -name libpigeon_chip.a -exec ar -t {} +
+  before=$(items)
+  run first chip_ 3
+  run first new_keys_ 1
+  run first written_keys_ 1
+  run second written_keys_ 1
+  run first changed_key_files_ 1
+  after=$(items)
+  echo "keychain items: $before before, $after after"
+  test "$before" = "$after"
+  echo "Done, the security chip passed every test"
+)
+```
+
+Only the last line, `Done, the security chip passed every test`, means that the block worked. Before it:
+
+- `git status` prints nothing: the tree is the commit.
+- Each program has `flags=0x10002(adhoc,runtime)`, and the two `CDHash` lines differ.
+- `otool` names `CryptoKit`. A library with `@rpath` in its path must have `weak` at the end of its line; without it the
+  program does not start.
+- `ar` names one object file for `chip` and another one for `software_keys`.
+- `chip-row: raw rows = 4 of 4`, and two `chip-row: changed ciphertext byte` lines with `another result`.
+- The sizes of the two key files, and the longest time of the probe, of `create` and of `derive`.
+- Two `chip-row: same results in process` lines, with two process numbers.
+- Eight `chip-row: changed P-256 file` lines and eight `chip-row: changed ML-KEM file` lines, one changed byte each. Each
+  names the step that refused the file, `another result` or
+  `ended the program`: CryptoKit stops a program that loads some of these files, so each one is asked in a child process that
+  ends without a crash report. `the same result` is the one outcome that is a failure.
+- Then two lines with a changed byte in both files, both exactly `Decapsulation`: the ML-KEM key is used before the P-256
+  file is loaded. After them `chip-row: changed key files = 18 of 18`.
+- The number of Pigeon Swarm entries in the login keychain is the same before and after. An entry under another name would not show.
+
+No window and no question may appear while the block runs. `security dump-keychain` without `-d` reads names only, never a stored
+value, and the block prints only the number of our entries. The output names the home folder. Replace that path before you send
+it to anyone.
+
+### The chip through the crates of the app
+
+The second block asks the same chip through `pigeon-platform` and `pigeon-crypto`: the time limit, the classes of the errors
+and the whole set-up of a hardware key, whose ML-KEM-1024 secret `pigeon-crypto` makes itself and compares with the answer of
+the chip. It needs the build inputs of "macOS app" above, with `PROTOC` set, and the same `cargo fetch` first. It uses
+throwaway keys, writes none of them to a file and deletes its temporary folder.
+
+```sh
+(
+  set -euo pipefail
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  export CARGO_TARGET_DIR="$work/target"
+  build() {
+    cargo test -p "$1" --lib --no-run --locked --offline 2>&1 | tee /dev/stderr |
+      sed -n 's/^ *Executable .*(\(.*\))$/\1/p'
+  }
+  items() { security dump-keychain "$HOME/Library/Keychains/login.keychain-db" 2>/dev/null | LC_ALL=C awk '/^ *"svce"<blob>="pigeon-swarm/ { n++ } END { print n + 0 }'; }
+  run() {
+    "$work/$1" --include-ignored --nocapture --test-threads=1 "$2" 2>&1 | tee "$work/log"
+    grep -q "^test result: ok. $3 passed" "$work/log"
+  }
+  echo "tree: $(git rev-parse 'HEAD^{tree}')"
+  git status --short
+  sw_vers
+  cp "$(build pigeon-platform)" "$work/platform"
+  cp "$(build pigeon-crypto)" "$work/crypto"
+  for program in platform crypto; do
+    codesign -f -s - -o runtime -i io.github.haskou.pigeonswarm.dev "$work/$program"
+    codesign -dvvv "$work/$program" 2>&1 | grep -E 'flags=|^CDHash='
+  done
+  before=$(items)
+  run platform keystore::security_chip::mac_tests::real_chip_ 2
+  run platform key_files::refusal_error::settings_tests:: 2
+  run crypto hardware_key::real_chip_tests::real_chip_ 1
+  after=$(items)
+  echo "keychain items: $before before, $after after"
+  test "$before" = "$after"
+  echo "Done, the crates of the app and the security chip agree"
+)
+```
+
+Only the last line, `Done, the crates of the app and the security chip agree`, means that the block worked. Before it:
+
+- `chip-row: presence = NotEnforced` and `chip-row: remove = Ok(AbsentFinal)`.
+- `chip-row: damaged ML-KEM key file = Some(KeyLost(KeyRejected))`.
+- `chip-row: encapsulated secret equal twice` and `chip-row: opened again`, each for `new root key` and `existing root key`.
+- For each of these two set-ups four `chip-row: changed` lines (`ciphertext`, `P-256 key file`, `ML-KEM key file`, `check`),
+  all with `the key is lost`: the check of the locator refuses each before the chip is asked, and the program lives.
+- The number of Pigeon Swarm entries in the login keychain is the same before and after.
+
+What the first block says of windows, questions and the home folder holds here too.

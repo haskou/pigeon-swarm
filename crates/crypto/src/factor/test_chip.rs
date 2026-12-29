@@ -9,10 +9,13 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use p256::NonZeroScalar;
+use pigeon_crypto_primitives::factor::hybrid::locator_check;
 use pigeon_keys::kem::{KEM_CIPHERTEXT_LEN, generate_pair};
 use pigeon_keys::test_support::decapsulated_secret;
 use pigeon_platform::capability::Presence;
-use pigeon_platform::keystore::hybrid::{HALF_LEN, HalvesWritten, HybridKey, HybridLocator};
+use pigeon_platform::keystore::hybrid::{
+    CHECK_LEN, HALF_LEN, HalvesWritten, HybridKey, HybridLocator,
+};
 use pigeon_platform::keystore::{
     Availability, Created, FactorKind, FactorSource, FactorSourceError, HardwareInput, KeyLocator,
     KeyLossReason, NewKey, PreparedLocator, RawOutput, Removal, TemporaryReason,
@@ -110,7 +113,8 @@ impl TestChip {
 }
 
 /// The three parts of a locator payload, read and written by hand: a test
-/// changes one and keeps the others.
+/// changes one and keeps the others. The payload written has the right check, so
+/// a changed part reaches the chip.
 #[derive(Clone)]
 pub(crate) struct Parts {
     pub(crate) ciphertext: Vec<u8>,
@@ -121,7 +125,9 @@ pub(crate) struct Parts {
 impl Parts {
     /// The parts of a payload the product wrote.
     pub(crate) fn of(locator: &KeyLocator) -> Self {
-        let (ciphertext, rest) = locator.bytes().split_at(KEM_CIPHERTEXT_LEN);
+        let (body, check) = locator.bytes().split_at(locator.bytes().len() - CHECK_LEN);
+        assert_eq!(check, locator_check(body), "the check of the payload");
+        let (ciphertext, rest) = body.split_at(KEM_CIPHERTEXT_LEN);
         let (ecdh_key_file, rest) = key_file(rest);
         let (kem_key_file, rest) = key_file(rest);
         assert!(rest.is_empty(), "no byte after the last key file");
@@ -139,6 +145,8 @@ impl Parts {
             bytes.extend_from_slice(&length.to_be_bytes());
             bytes.extend_from_slice(key_file);
         }
+        let check = locator_check(&bytes);
+        bytes.extend_from_slice(&check);
         KeyLocator::new(bytes)
     }
 }

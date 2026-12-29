@@ -92,9 +92,10 @@ the ML-KEM result has not been asked of a chip yet.
 - **Using the key.** `crypto` computes the peer point with RFC 9380 `hash_to_curve`, so no peer private key exists, and
   passes the point and the ciphertext. The adapter returns the two raw results, 32 bytes each. `crypto` checks each one
   alone and runs the HKDF over both.
-- **What is built.** The `crypto` side, the port and the locator, pinned by the vectors of section 2.11. Not built yet:
-  the macOS adapter (section 2.5 D1), planned for a later platform release. It needs macOS 26 on Apple silicon, the first
-  macOS whose CryptoKit has an ML-KEM-1024 key in the Secure Enclave.
+- **What is built.** The `crypto` side, the port and the locator, pinned by the vectors of section 2.11, and the macOS
+  adapter (section 2.5 D1): `security_chip_source` in `crates/platform/src/keystore/security_chip.rs`, over the leaf
+  `pigeon-macos` (ADR 0004 section 15). No set-up uses it yet: `hardware_availability` answers `Absent` on every
+  system. It needs macOS 26 on Apple silicon, the first macOS whose CryptoKit has an ML-KEM-1024 key in the Secure Enclave.
 - **The withdrawn kind.** Kind `0x01` used the P-256 result alone. It had no adapter and wrapped no key. Its id and its
   two strings are never used again (section 2.8 rule 4).
 
@@ -354,11 +355,12 @@ Rules:
    (section 2.8) and lends it to the adapter as `&mut`. The adapter writes exactly that many bytes and returns the count;
    `crypto` refuses any other count. An adapter of a hybrid kind returns one count per half and no sum, because a sum of 64
    also fits a half of 31 bytes and one of 33. No buffer allocated by Swift or C crosses the boundary and there is no foreign `free`.
-   Copies inside the foreign library (CryptoKit's `SharedSecret`, `tss-esapi`'s `Digest`, CNG buffers) are dropped by
+   Copies inside the foreign library (CryptoKit's `SharedSecret` and `SymmetricKey`, `tss-esapi`'s `Digest`, CNG buffers) are dropped by
    the adapter right after the copy; whether they are wiped is the library's (residual risk, the same class as
    ADR 0002 §2.10). Each platform binding records what its library
    does with its copy and closes this residual for its platform: the copy is avoided (the library writes into a
-   caller buffer that the adapter wipes) or wiped. For macOS it is wiped: Apple states that CryptoKit "automatically
+   caller buffer that the adapter wipes) or wiped. For macOS it is wiped, the `SharedSecret` of the P-256 half and the
+   `SymmetricKey` of the ML-KEM half alike: Apple states that CryptoKit "automatically
    handles tasks that make your app more secure, like overwriting sensitive data during memory deallocation"
    ([Apple CryptoKit](https://developer.apple.com/documentation/cryptokit)). The sentence is general and names no type;
    for a closed library the word of its maker is the proof that exists. The Swift part keeps each secret in
@@ -375,17 +377,18 @@ Rules:
 5. **The secret-carrying types are sealed.** `RawOutput`, `Factor` and the type that carries the T1 value
    have no `Debug`, `Display`, `Serialize` or `Clone` (a bare `Zeroizing<T>` is `Clone`, and `Serialize` under
    `zeroize`'s `serde` feature, so neither is used as the public type). Compile-fail tests (`trybuild`) bound to the real types prove it, the ADR 0001 section 2.5.1 pattern.
-6. **The hardware keys are non-exportable.** Not built yet: no hardware adapter exists. A key file of the Secure Enclave
-   is encrypted by the chip and only that chip can load it. The design of the other key
+6. **The hardware keys are non-exportable.** A key file of the Secure Enclave
+   is encrypted by the chip and only that chip can load it (built for macOS). The design of the other key
    templates is not published yet; the work is planned for milestone M4 (Windows and Linux TPM).
 
 **Error classes** (the T1 store row is pinned and tested):
 
 | Platform | Key loss | Temporary failure |
 |---|---|---|
-| T0, every hybrid kind, before the chip is asked | a locator payload that is not in the one encoding of section 2.10 (`KeyRejected`) | another adapter (`WrongAdapter`) |
+| T0, every hybrid kind, before the chip is asked | a locator payload that is not in the one encoding of section 2.10, or whose check is wrong (`KeyRejected`). The kind is looked at first, then the form, then the check, and only then the chip is asked | another adapter (`WrongAdapter`) |
 | T0, every kind, after the chip answered | none | a wrong count, an all-zero result, two equal halves; at creation also an ML-KEM result that is not the encapsulated secret, or two different factors (`AdapterFault`) |
-| T0, the chip itself (macOS SE, Windows TPM, Linux TPM) | Not built yet | Not built yet; a chip that is absent or does not answer is `ServiceUnavailable` on macOS (section 2.3 rule 1) |
+| T0, the Secure Enclave of a Mac | the chip refuses a key file at its load or its use, then makes, loads and uses two fresh keys well, then refuses the key files again (`KeyRejected`): Apple names no error for a key of another chip, so only this comparison decides | no chip, an Intel Mac or a macOS older than 26 (`ServiceUnavailable`, section 2.3 rule 1); no answer within the 10 s of an operation (`ServiceInterrupted`); a call while another one asks the chip (`Busy`); an input, a key file, a public key or a result of another length, a refused peer point (`AdapterFault`); a malformed locator given to a removal (`AdapterFault`); every other failure, every error of a creation, and a refused key file beside fresh keys that fail too (`Unclassified`) |
+| T0, the Windows TPM and the Linux TPM | Not built yet | Not built yet |
 | T1 store | the item does not exist in a store that has a default collection, lists at least one collection, every one unlocked, and holds the mark of the store tag of the name and the witness of the name (`KeyMissing`; section 2.7 Prepare and the store mark, The witness of a name) | store locked, no storage access, no D-Bus session or Secret Service, no default collection, no collection listed, platform failure, a proven absence in a store without the mark of the store tag of the name (`AnotherStore`), a proven absence without the witness of the name |
 
 The T1 store row is written for Linux. On macOS the store is the one login keychain, with no collections and no bus: the
@@ -648,9 +651,9 @@ The reasons: the first paragraph and rules 1 to 6 above state the reason of each
 
 Built for every row: the `crypto` column, the raw length that `crypto` requires and the label
 (`crates/crypto/src/factor_construction.rs`, `crates/crypto-primitives/src/factor.rs` and, for the hybrid kind,
-`crates/crypto-primitives/src/factor/hybrid.rs`, pinned by the vectors of section 2.11). Not built yet: the `platform`
-adapter of each T0 row (sections 2.2 and 2.4), so what the `platform` column says of a T0 row is the output its
-adapter must write.
+`crates/crypto-primitives/src/factor/hybrid.rs`, pinned by the vectors of section 2.11). The `platform` adapter of
+`0x05` is built (section 2.2). Not built yet: the adapter of each other T0 row (section 2.4), so what the `platform`
+column says of such a row is the output its adapter must write.
 
 The tier is the high nibble (`0x0_` T0, `0x1_` T1, `0x2_` T2) for readability only: the reader matches the
 whole byte against this table and refuses anything else. The web factor kinds (passkey PRF, non-extractable
@@ -697,8 +700,8 @@ Rules:
    vectors cross-platform.
    **The ciphertext** of an ML-KEM half cannot be a constant: it belongs to the public key of one chip key. So it is
    stored in the locator file, which any program of the same user can write. That does no harm:
-   (a) *Replacing it, or a key file, only closes the wrap.* The factor changes, so the wrap does not open. The same person
-   could delete the file.
+   (a) *Replacing it, or a key file, only closes the wrap.* The factor changes, so the wrap does not open. A key file
+   written on purpose can also end the app (section 2.10). The same person could delete the file.
    (b) *A chosen ciphertext teaches nothing.* ML-KEM is built to resist chosen ciphertexts, the app gives the
    answer of a wrong password and shows no secret, and any program of the same user can ask the chip directly anyway.
    (c) *No new wrap is ever made under a planted ciphertext.* A creation makes its own ciphertext in memory, compares the
@@ -706,6 +709,7 @@ Rules:
    that same ciphertext.
    (d) *A copied disk is not enough.* It holds the ciphertext and two encrypted key files. The ML-KEM secret needs the
    private key, which only that chip can load, and that holds against a quantum computer too.
+   The check of the locator (section 2.10) is stored too, and it is no input of the factor.
 4. **One construction per kind.** Two constructions never share an id or a label (the RSA fallback is its own
    kind, not a mode of `windows-tpm`). Changing a construction means a new id and a new label (`.v2`), never a new
    meaning for an old one (ADR 0001 section 2.4.1 label rule). A new kind name with `.v1` counts as a new label. The id
@@ -1140,18 +1144,35 @@ here.
   length of the P-256 key file          u16 big-endian, 1 to 1024
   P-256 key file
   length of the ML-KEM-1024 key file    u16 big-endian, 1 to 5120
-  ML-KEM-1024 key file                  and no byte after it
+  ML-KEM-1024 key file
+  check                                 32 bytes, and no byte after it
+
+  check = SHA-256("pigeon.factor-macos-se-hybrid-locator.v1" ‖ 0x00 ‖ every byte before the check)
   ```
 
-  Any other payload is refused before the chip is asked, as key loss (`KeyRejected`). The ciphertext is the one input of a
+  Any other payload is refused before the chip is asked, as key loss (`KeyRejected`). **The check** is there because a damaged
+  file can end the whole app: inside CryptoKit a `try!` ends the program at some P-256 key files, and no caller can catch
+  that (on a Mac with macOS 27.3.1, two of eight files with one changed bit did it). With the check a damaged file never reaches the
+  chip. The check has no key, so it proves no origin and is no authentication: a program that can write the file can write a
+  right check too. `crates/crypto-primitives/src/factor/hybrid.rs` computes it (`locator_check`) and the codec takes it as a
+  function, so a `HybridLocator` exists only after the check passed. A removal needs the form alone. It asks no chip, and a
+  damaged key is as gone as a sound one.
+
+  **The order inside the chip call** is the second line: the ML-KEM key is loaded and used before the P-256 file is loaded,
+  because the chip refused every changed ML-KEM file with an error. On another Mac, after a chip reset or with a new logic
+  board the chip is expected to refuse the ML-KEM key, which is used first, and the person restores from the seed. This was
+  not measured on a second Mac. If the program ends there instead, it ends again at the next try: a mark that stops the
+  second try is not built yet (planned for milestone MMAC).
+
+  The ciphertext is the one input of a
   factor that a locator holds, and section 2.8 rule 3 says why that does no harm. The peer point and the public keys are not in it. A
-  key file is opaque, so its length is its whole check; every string of 1568 bytes is one ciphertext. The ML-KEM public
+  key file is opaque, so only its length is judged; every string of 1568 bytes is one ciphertext. The ML-KEM public
   key is checked at creation and not stored. A chip that returns an empty key file, or one above its limit, ends the
-  creation with `AdapterFault` and nothing written. Apple gives no size for an ML-KEM key file. The limit of 5120 bytes holds a whole ML-KEM-1024 private key
+  creation with `AdapterFault` and nothing written. Apple gives no size for an ML-KEM key file; one Mac with macOS 27.3.1 gave 1833 bytes, and 284 for the P-256 file. The limit of 5120 bytes holds a whole ML-KEM-1024 private key
   (3168) and public key (1568) with the overhead of the P-256 key file, which has 284 bytes (K2).
 - **Reading it:** the reader opens **the locator whose kind equals the header's kind** and ignores the others. It
   refuses a file larger than the cap of the kind before parsing: **8192 bytes** for the hybrid kind `0x05` (its largest
-  payload is 7716 bytes) and **4096 bytes** for every other (the TPM public and private blobs
+  payload is 7748 bytes) and **4096 bytes** for every other (the TPM public and private blobs
   of `linux-tpm` are well under 2 KiB). It refuses a kind byte inside
   the file that differs from the name. No locator for the header's kind, a mismatch, an oversized or truncated
   file or an unknown format version is key loss of ADR 0008 §2.3 rule 1 (the factor cannot be produced), and like every
@@ -1709,7 +1730,21 @@ Invariants (ADR 0008):
 - A T1 item is created only under the name of a `RecordedAttempt` (module `attempt`).
 - `FactorSource` is sealed: a product crate cannot pass an in-memory or file store where
   the UI says "protected by your system login" (section 2.13 rule (a)); the T1 store comes
-  from one function, `os_keychain_source`, which takes only a `&KeyProtectionCharter` (no state) and does no I/O.
+  from one function, `os_keychain_source`, which takes only a `&KeyProtectionCharter` (no state) and does no I/O. The
+  security chip of a Mac comes from `security_chip_source` in the same way.
+
+**Module notes: `crates/platform/src/keystore/security_chip.rs`.**
+
+- The source exists on every target, so no caller needs a `cfg`; off macOS it is `Absent` and refuses every call as
+  `WrongAdapter`.
+- `presence` answers `NotEnforced` without a look at the chip or the locator, because any program of the user can edit the
+  locator file. `remove` checks the form of the locator and answers `AbsentFinal`: no store holds the key, and its end is
+  the deletion of the locator file by the caller.
+- An operation (at most two tries and a probe) runs on one worker thread, which owns the locked memory that the Swift
+  part writes into. The caller waits 10 s at most, as for the Keychain. The caller's buffer is written only after a
+  success; a late answer is dropped and wiped by the worker, and until then a further call is `Busy`.
+- `available` makes two fresh keys in memory, loads them from their key files and uses them. A good answer is remembered
+  until a call fails; no other answer is remembered.
 
 **Module notes: `crates/platform/src/keystore/attempt.rs`.**
 
@@ -2340,7 +2375,7 @@ Negative / accepted:
 
 ## 5. Follow-ups
 
-Open work, all not built yet: the macOS binding (reproduces the `macos-se-hybrid` rows of 2.11; a later platform release); the Windows TPM binding (endianness, PCP raw-secret support, the RSA signature vector with a key fixture, the profile ACL; milestone M4); the Linux TPM binding (against `swtpm`; the HMAC key template and an import of the 2.11 HMAC key where `swtpm` allows it; milestone M4); the web factor kinds (milestone M4); T1 on the macOS Keychain (the run of its unlock, lock and upgrade paths on a Mac, a later platform release) and the Windows Credential Manager (milestone MPLAT), with the rules of 2.3 rule 5: no mock in release. The closing work of the residuals is named in
+Open work, all not built yet: the use of the macOS adapter by the set-up of a profile (a later platform release); the Windows TPM binding (endianness, PCP raw-secret support, the RSA signature vector with a key fixture, the profile ACL; milestone M4); the Linux TPM binding (against `swtpm`; the HMAC key template and an import of the 2.11 HMAC key where `swtpm` allows it; milestone M4); the web factor kinds (milestone M4); T1 on the macOS Keychain (the run of its unlock, lock and upgrade paths on a Mac, a later platform release) and the Windows Credential Manager (milestone MPLAT), with the rules of 2.3 rule 5: no mock in release. The closing work of the residuals is named in
 their rows (2.3 rule 7 (b), 2.7, section 3).
 
 ## 6. References

@@ -182,7 +182,7 @@ keep the format (backticked package names, three cells).
 | `pigeon-crypto` | `pigeon-store-charter` | `StoredRevocations::from_store` and `StoredReloadState::from_store` take a `&StoreCharter` (ADR 0011 section 2.6.7); the tests of `crypto` mint one, no public item returns or re-exports it. |
 | `pigeon-crypto` | `pigeon-directory-charter` | `FetchedDeviceList::from_node` and `FetchedAnswers::from_node` take a `&DirectoryCharter` (ADR 0011 section 2.6.5); the tests of `crypto` mint one, no public item returns or re-exports it. |
 | `pigeon-crypto` | `pigeon-key-protection-charter` | `create_password_only`, `create_password_only_with_seed`, `unlock_password_only`, `change_password`, `create_with_factor`, `unlock_with_factor`, `change_password_with_factor`, `create_with_os_keychain`, `rewrap_onto_os_keychain`, `create_with_new_hardware_key`, `rewrap_onto_new_hardware_key`, `ExistingRootKeyT1Wrap::into_attempt` and `Unlocked::into_parts` take a `&KeyProtectionCharter` as their last argument; the code and the unit tests of `crypto` call private twins, its integration tests mint one through a dev edge with `mint`, and no public item returns or re-exports the charter. |
-| `pigeon-platform` | `pigeon-key-protection-charter` | `keystore::os_keychain_source` takes a `&KeyProtectionCharter`, the one product constructor of the T1 store; `platform` has no `mint` edge of any kind, so its tests call a private twin. |
+| `pigeon-platform` | `pigeon-key-protection-charter` | `keystore::os_keychain_source` takes a `&KeyProtectionCharter`, the one product constructor of the T1 store, and so does `keystore::security_chip_source`, the one of the security chip of a Mac; `platform` has no `mint` edge of any kind, so its tests call a private twin. |
 | `pigeon-store` | `pigeon-store-charter` | The load path of the contact rows mints the charter for `StoredRevocations::from_store` and `StoredReloadState::from_store` (ADR 0011 section 2.6.7): the one product caller. |
 | `pigeon-store` | `pigeon-key-protection-charter` | `KeyFiles::record_attempt`, `create_t1`, `create_staging_database_for_attempt`, `clean_up_attempts`, `remove_anyway`, `remove_anyway_preview`, `change_kind`, `change_kind_to_t1`, `create`, `replace_root_key` and `RemoveAnywayConfirmation::confirmed_by_the_user` take a `&KeyProtectionCharter` as their last argument; the code and the unit tests of `store` call private twins (`change_kind_to_t1` forwards the charter it was given), its integration tests mint one through a dev edge with `mint`. |
 | `pigeon-store` | `pigeon-crypto` | Database key handling and record encryption go through the facade, never a crypto library (section 13.2). |
@@ -1126,7 +1126,8 @@ sets `unsafe_code = "forbid"`. The decision is a second unsafe leaf, on the patt
    under `cfg(target_os = "macos")` in `src/sys` that only translates between the typed values and the system call.
    The macOS half is type-checked and linted for `aarch64-apple-darwin` by the macOS row of the `clippy` recipe, its
    test code included; its tests run only on a Mac.
-5. **The one secret-bearing call** is `Keychain::read_value`: the length of the framework's buffer is compared with
+5. **The secret-bearing calls** are `Keychain::read_value` and the two of item 11 that write chip results. For
+   `Keychain::read_value` the length of the framework's buffer is compared with
    the expected one before any copy, the value is copied once into a `Zeroizing<Vec<u8>>`, and the buffer is wiped
    before `SecKeychainItemFreeContent` frees it (`take_value`). `Keychain::create` passes the caller's buffer by
    pointer and makes no `CFData` of it. `StoredValue` has no `Debug`, `Display` or `Clone`. Nothing in the crate is a
@@ -1160,9 +1161,41 @@ sets `unsafe_code = "forbid"`. The decision is a second unsafe leaf, on the patt
     left out on purpose: such a build gets T2, not a lock-out. It takes no argument, reads no file, variable or setting, reaches no keychain and
     returns the status as it came. `pigeon-platform` has the table: only a success lets the T1 adapter set up a
     Keychain key (ADR 0008 section 2.3 rule 3). It is no authorization of another program and nothing else reads it.
+11. **The security chip** (`src/chip.rs`, `src/sys/chip.rs`, `swift/chip.swift`). CryptoKit has no C interface, so a
+    small Swift part makes the calls of the kind `macos-se-hybrid` (ADR 0008 section 2.7), with one P-256 key and one
+    ML-KEM-1024 key.
+    - *Build.* `build.rs` runs `/usr/bin/xcrun --sdk macosx swiftc`, with `DEVELOPER_DIR`, `SDKROOT` and `TOOLCHAINS`
+      removed, only when the target is `aarch64-apple-darwin` and the host is a Mac; there a missing compiler or an
+      error stops the build. Everywhere else it does nothing. The result is a static library for macOS 11.0, the least
+      version of the Rust target; all calls of macOS 26 stand behind an availability check, so a program still starts
+      on an older system. The script writes no Rust and sets no `cfg`. The Swift version is recorded, not pinned.
+    - *Interface.* Three C functions: `pigeon_chip_probe`, `pigeon_chip_create` and `pigeon_chip_derive`. Every buffer
+      belongs to Rust, starts zeroed and has a fixed size; the lengths that vary are checked on both sides before a
+      pointer is read. The answer is one number per step that failed, with no error text; a number that no step has is
+      `ChipError::Unknown`. There is no call to delete a key: a key exists only as its key file, which the chip
+      encrypts, and nothing is stored in a Keychain. `pigeon-platform` holds the time limit and decides what a failure
+      means for the key.
+    - *Order.* The ML-KEM key is loaded and used before the P-256 file is loaded, in the probe too. Inside CryptoKit a
+      `try!` ends the program at some P-256 files, and no caller can catch it (seen on macOS 27.3.1 with one changed bit).
+      The chip refused every changed ML-KEM file with an error, at the latest when the key was used. ADR 0008 section 2.10
+      has the check that keeps a damaged file away from the chip, and what is not known of the files of another chip.
+    - *Secrets.* One Swift function per half asks for its result and copies it once, by `copyHalf`, into the
+      32 bytes that the caller lent; it is never in a `Data`, an `Array` or a `String`. What the Apple library does
+      with its own copy is in ADR 0008 section 2.7 rule 1.
+    - *Access.* Both keys get `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` with no flags, given by the Swift part
+      and never left to a default of the library.
+    - *Tests.* A second Swift file, `swift/software_keys.swift`, runs the same two functions with software keys of known
+      bytes, for the tests only. It is its own object file, which a program that does not name it does not link.
+    - An Intel Mac has no Swift part and every call answers `ChipError::Absent`.
 
 **Consequences.** A Linux run proves the portable half; the macOS row of the `clippy` recipe type-checks and lints the
-macOS half, tests included, without running it. The real-keychain tests run on a Mac.
+macOS half, tests included, without running it. No Linux run reads the Swift files, the match between the Swift and the
+Rust declarations, or the link. The real-keychain tests and the tests of the security chip run on a Mac
+(`docs/dev.md`, "The security chip on a Mac").
 
 **Source.** The macOS SDK headers `SecKeychain.h`, `SecKeychainItem.h`, `SecItem.h`, `SecAccess.h`, `SecACL.h`,
-`SecCode.h`, `SecRequirement.h`, `CSCommon.h`, `SecBase.h`, `CFLocale.h`, `CFArray.h`, `CFString.h` and `sys/acl.h`; the declarations of `core-foundation` 0.9.4, `core-foundation-sys` 0.8.7 and `libc` 0.2.191.
+`SecCode.h`, `SecRequirement.h`, `CSCommon.h`, `SecBase.h`, `CFLocale.h`, `CFArray.h`, `CFString.h` and `sys/acl.h`; the declarations of `core-foundation` 0.9.4, `core-foundation-sys` 0.8.7 and `libc` 0.2.191;
+the Apple pages of
+[`SecureEnclave.P256.KeyAgreement.PrivateKey`](https://developer.apple.com/documentation/cryptokit/secureenclave/p256/keyagreement/privatekey),
+[`SecureEnclave.MLKEM1024.PrivateKey`](https://developer.apple.com/documentation/cryptokit/secureenclave/mlkem1024/privatekey) and
+[`MLKEM1024.PrivateKey`](https://developer.apple.com/documentation/cryptokit/mlkem1024/privatekey) (the seed is d, then z).

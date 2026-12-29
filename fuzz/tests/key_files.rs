@@ -154,6 +154,9 @@ fn the_hybrid_payload_seeds_read_up_to_the_byte_after_the_end() {
     for payload in [&shortest, &real_size, &longest] {
         assert!(run(HYBRID_LOCATOR, payload), "{} bytes", payload.len());
         assert!(!run(HYBRID_LOCATOR, &payload[..payload.len() - 1]));
+        let mut damaged = payload.clone();
+        damaged[0] ^= 1;
+        assert!(!run(HYBRID_LOCATOR, &damaged), "a wrong check");
     }
     assert!(!run(HYBRID_LOCATOR, &too_long));
     assert!(!run(HYBRID_LOCATOR, &[]));

@@ -478,8 +478,11 @@ file, a password file or a lock sidecar as protected.
   negative cases of the data directory. Two gaps stay open, and the platform release closes both: (1) the unlock, lock
   and upgrade paths of the Keychain adapter have not run against a real login Keychain; (2) the command-line client
   has not run from a Mac. A third is of the same kind: only parts of the repository
-  have been built and run natively on a Mac (macOS 27.3): some tests of the platform crates and of the desktop client,
-  and test builds of the client with their window open. A release build of the client and its local bundle with an
+  have been built and run natively on a Mac: on macOS 27.3, some tests of the platform crates and of the desktop client,
+  and test builds of the client with their window open; on macOS 27.3.1 (Apple Silicon), a debug build of the
+  command-line client, which only printed its version, the tests of `pigeon-platform` (520 passed; the 34 ignored ones,
+  among them those that use a login Keychain, did not run) and a small Swift program, with no Pigeon Swarm entry in the
+  login Keychain before or after. A release build of the client and its local bundle with an
   ad-hoc signature were also made there (Apple M5). That bundle was opened on 2026-12-23 and 2026-12-24, on an empty
   profile with no account and not from the Finder; what its page showed was not checked. The whole test suite has
   not been run there. Until
@@ -599,6 +602,9 @@ What follows from it ([ADR 0008 §2.12](../adr/0008-keystore-second-factor.md#21
   the application binary is outside this protection (rule 4).
 - A user who picks the no-password wrap accepts that anyone who can pass the presence check on that device opens the
   data (rule 5).
+- A program that runs as the same user can also change or delete the files of a profile. On a Mac it can write a key file
+  that ends the app when the security chip loads it. The account is then opened again by a restore from the seed; no
+  secret is exposed ([ADR 0008 §2.10](../adr/0008-keystore-second-factor.md#210-the-locator-file)).
 
 **The desktop client (built; it runs on Linux, and the target gate admits macOS, where no build is supported yet).** Its rules do not narrow this class. While a profile is unlocked, secrets are
 in clear in the client process and in the helper processes of the system webview, which `harden_process` does not

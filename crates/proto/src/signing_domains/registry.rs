@@ -173,6 +173,12 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     // Withdrawn with its peer point below: the factor kind 0x01, a P-256 key alone.
     (b"pigeon.factor.macos-se.v1", Kind::HkdfInfo),
     (b"pigeon.factor.macos-se-hybrid.v1", Kind::HkdfInfo),
+    // ADR 0008 section 2.10: the check of the locator of that kind, which finds
+    // damage and proves no origin.
+    (
+        b"pigeon.factor-macos-se-hybrid-locator.v1",
+        Kind::HashPrefix,
+    ),
     (b"pigeon.factor.windows-tpm.v1", Kind::HkdfInfo),
     (b"pigeon.factor.windows-tpm-rsa.v1", Kind::HkdfInfo),
     (b"pigeon.factor.linux-tpm.v1", Kind::HkdfInfo),

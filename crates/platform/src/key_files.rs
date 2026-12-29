@@ -54,7 +54,7 @@ mod operator_key;
 mod owner_only_file;
 mod promotion;
 mod read;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod refusal_error;
 mod sealed_file;
 mod settings_file;

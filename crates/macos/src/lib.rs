@@ -13,12 +13,14 @@
 //! cannot be called; the value of an item never passes through a `CFData`.
 //!
 //! Rules: one operation and a `// SAFETY:` comment per `unsafe` block
-//! (`undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`). The only call that handles a
-//! secret is the read of a stored value: the framework's buffer is wiped before it is freed and
-//! the copy handed out is a zeroizing buffer with no `Debug` or `Display`.
+//! (`undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`). Two calls handle a secret. The
+//! read of a stored value wipes the framework's buffer before it is freed and hands out a zeroizing
+//! buffer with no `Debug` or `Display`. The security chip (`chip`, over the Swift part in `swift/`)
+//! writes its two results into memory that the caller owns and nowhere else.
 
 pub mod acl;
 pub mod boot_session;
+pub mod chip;
 pub mod keychain;
 pub mod language;
 pub mod signature;

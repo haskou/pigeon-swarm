@@ -137,11 +137,27 @@ impl FactorSource for Chip {
 const ECDH_KEY_FILE: &[u8] = b"the P-256 key file";
 const KEM_KEY_FILE: &[u8] = b"the ML-KEM-1024 key file";
 
-/// `ciphertext ‖ length ‖ P-256 key file ‖ length ‖ ML-KEM key file`, written
-/// by hand.
+/// `ciphertext ‖ length ‖ P-256 key file ‖ length ‖ ML-KEM key file ‖ check`,
+/// written by hand.
 fn payload(ciphertext: &[u8]) -> Vec<u8> {
+    checked(body(ciphertext, ECDH_KEY_FILE, KEM_KEY_FILE))
+}
+
+/// `body` and its right check.
+fn checked(mut body: Vec<u8>) -> Vec<u8> {
+    let check = locator_check(&body);
+    body.extend_from_slice(&check);
+    body
+}
+
+/// A payload with key files of the sizes a real chip gives, or larger.
+fn payload_of_real_size() -> Vec<u8> {
+    checked(body(&vector("kem.ciphertext"), &[0xE1; 284], &[0xE2; 3000]))
+}
+
+fn body(ciphertext: &[u8], ecdh_key_file: &[u8], kem_key_file: &[u8]) -> Vec<u8> {
     let mut bytes = ciphertext.to_vec();
-    for key_file in [ECDH_KEY_FILE, KEM_KEY_FILE] {
+    for key_file in [ecdh_key_file, kem_key_file] {
         let length = u16::try_from(key_file.len()).expect("a short key file");
         bytes.extend_from_slice(&length.to_be_bytes());
         bytes.extend_from_slice(key_file);
@@ -159,6 +175,16 @@ fn peer() -> [u8; PEER_POINT_LEN] {
 
 fn derive_with(chip: &Chip, locator: &KeyLocator) -> Result<[u8; 32], FactorFailure> {
     derive(chip, locator, &peer()).map(|factor| *factor.test_bytes())
+}
+
+/// `bytes` as a locator is key loss, and the chip is not asked.
+#[track_caller]
+fn assert_lost_without_asking(name: &str, bytes: Vec<u8>) {
+    let chip = Chip::of_the_vectors();
+    let result = derive_with(&chip, &KeyLocator::new(bytes));
+    let lost = FactorSourceError::KeyLost(KeyLossReason::KeyRejected);
+    assert_eq!(result.err(), Some(FactorFailure::Source(lost)), "{name}");
+    assert!(chip.asked().is_empty(), "{name}");
 }
 
 fn derive_from(ecdh: &[u8], kem: &[u8]) -> Result<[u8; 32], FactorFailure> {
@@ -335,23 +361,69 @@ fn two_equal_halves_are_an_adapter_fault() {
 #[test]
 fn a_malformed_locator_is_key_loss_and_the_chip_is_not_asked() {
     assert_the_vector_derives();
-    let whole = payload(&vector("kem.ciphertext"));
-    let trailing = [whole.as_slice(), &[0]].concat();
-    let mut no_key_files = vector("kem.ciphertext");
-    no_key_files.extend_from_slice(&[0; 4]);
-    for (name, bytes) in [
+    let ciphertext = vector("kem.ciphertext");
+    let whole = body(&ciphertext, ECDH_KEY_FILE, KEM_KEY_FILE);
+    for (name, body) in [
         ("empty", Vec::new()),
-        ("the ciphertext alone", vector("kem.ciphertext")),
+        ("the ciphertext alone", ciphertext.clone()),
         ("one byte less", whole[..whole.len() - 1].to_vec()),
-        ("one byte more", trailing),
-        ("empty key files", no_key_files),
+        ("one byte more", [whole.as_slice(), &[0]].concat()),
+        ("empty key files", body(&ciphertext, &[], &[])),
     ] {
-        let chip = Chip::of_the_vectors();
-        let result = derive_with(&chip, &KeyLocator::new(bytes));
-        let lost = FactorSourceError::KeyLost(KeyLossReason::KeyRejected);
-        assert_eq!(result.err(), Some(FactorFailure::Source(lost)), "{name}");
-        assert!(chip.asked().is_empty(), "{name}");
+        assert_lost_without_asking(name, checked(body));
     }
+    assert_lost_without_asking("no byte at all", Vec::new());
+}
+
+/// Made with another tool: Python `hashlib.sha256(b"PREFIX" + b"\0" + body)` with
+/// the prefix of ADR 0008 section 2.10 and the bytes 0x00 to 0x0F as the body.
+#[test]
+fn the_check_of_a_body_is_the_hash_another_tool_gives() {
+    let body: Vec<u8> = (0..16).collect();
+    let check = [
+        0x8B, 0x6A, 0xB5, 0x22, 0x1E, 0xFA, 0xCD, 0xCF, 0xA2, 0x49, 0x74, 0x46, 0xD7, 0x5B, 0x4F,
+        0x43, 0x2F, 0x72, 0x61, 0x2F, 0x0B, 0xC0, 0x10, 0x42, 0xF7, 0xD6, 0x9F, 0x17, 0xF9, 0xF8,
+        0x00, 0x7D,
+    ];
+    assert_eq!(locator_check(&body), check);
+}
+
+/// One changed bit anywhere, in the ciphertext, a length, a key file or the
+/// check: the damaged file never reaches the chip, which could end the program.
+#[test]
+fn a_changed_bit_in_any_byte_is_key_loss_and_the_chip_is_not_asked() {
+    let whole = payload_of_real_size();
+    for at in 0..whole.len() {
+        assert_lost_without_asking(&format!("byte {at}"), flipped(&whole, at));
+    }
+}
+
+#[test]
+fn a_cut_a_longer_or_a_zeroed_payload_is_key_loss_and_the_chip_is_not_asked() {
+    let whole = payload_of_real_size();
+    for length in 0..whole.len() {
+        assert_lost_without_asking(&format!("{length} bytes"), whole[..length].to_vec());
+    }
+    for trailing in [0x00, 0xE2] {
+        assert_lost_without_asking("one byte more", [&whole[..], &[trailing]].concat());
+    }
+    for zeroed in [1, 32, 33, 512, 3032, whole.len()] {
+        let mut bytes = whole.clone();
+        bytes[whole.len() - zeroed..].fill(0);
+        assert_lost_without_asking(&format!("the last {zeroed} bytes zero"), bytes);
+    }
+}
+
+/// Control of the two tests above: only the check is missing here, and the
+/// payload with its check asks the chip once.
+#[test]
+fn a_payload_without_its_check_is_key_loss_and_with_it_reaches_the_chip_once() {
+    let whole = payload_of_real_size();
+    let body = whole[..whole.len() - 32].to_vec();
+    assert_lost_without_asking("no check", body);
+    let chip = Chip::of_the_vectors();
+    assert!(derive_with(&chip, &KeyLocator::new(whole)).is_ok());
+    assert_eq!(chip.asked().len(), 1);
 }
 
 #[test]

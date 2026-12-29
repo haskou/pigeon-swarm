@@ -9,16 +9,22 @@ help: the trait `keystore::seal::Sealed` is not implemented for `InMemoryStore`
    |
  9 | struct InMemoryStore;
    | ^^^^^^^^^^^^^^^^^^^^
-help: the trait `keystore::seal::Sealed` is implemented for `OsKeychainSource`
+help: the following other types implement trait `keystore::seal::Sealed`
   --> src/keystore/os_keychain.rs
    |
    | impl Sealed for OsKeychainSource {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `OsKeychainSource`
+   |
+  ::: src/keystore/security_chip.rs
+   |
+   | impl Sealed for SecurityChipSource {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `SecurityChipSource`
 note: required by a bound in `FactorSource`
   --> src/keystore.rs
    |
    | pub trait FactorSource: seal::Sealed + Send + Sync {
    |                         ^^^^^^^^^^^^ required by this bound in `FactorSource`
    = note: `FactorSource` is a "sealed trait", because to implement it you also need to implement `pigeon_platform::keystore::seal::Sealed`, which is not accessible; this is usually done to force you to use one of the provided types that already implement it
-   = help: the following type implements the trait:
+   = help: the following types implement the trait:
              pigeon_platform::keystore::OsKeychainSource
+             pigeon_platform::keystore::SecurityChipSource

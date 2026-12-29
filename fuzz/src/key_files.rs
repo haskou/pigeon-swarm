@@ -28,9 +28,10 @@
 //!   entries it was not asked to drop ([`attempt_list::expected_after_retire`]).
 
 use pigeon_crypto::local_protection::factor_kind_is_none;
+use pigeon_crypto::local_protection::factor_modes::hardware_key::locator_check;
 use pigeon_platform::key_files::SiblingFile;
 use pigeon_platform::keystore::hybrid::{
-    CIPHERTEXT_LEN, ECDH_KEY_FILE_MAX_LEN, HybridLocator, KEM_KEY_FILE_MAX_LEN,
+    CHECK_LEN, CIPHERTEXT_LEN, ECDH_KEY_FILE_MAX_LEN, HybridLocator, KEM_KEY_FILE_MAX_LEN,
 };
 use pigeon_platform::keystore::{FactorSourceError, KeyLocator, KeyLossReason};
 use pigeon_store::error::StoreError;
@@ -58,9 +59,9 @@ pub const DECODERS: [&str; 5] = [
 const VERSION: u8 = 0x01;
 
 /// The longest payload of a hybrid locator: the ciphertext and two key files at their limits, each
-/// after its length (ADR 0008 section 2.10).
+/// after its length, and the check (ADR 0008 section 2.10).
 const HYBRID_PAYLOAD_MAX_LEN: usize =
-    CIPHERTEXT_LEN + 2 + ECDH_KEY_FILE_MAX_LEN + 2 + KEM_KEY_FILE_MAX_LEN;
+    CIPHERTEXT_LEN + 2 + ECDH_KEY_FILE_MAX_LEN + 2 + KEM_KEY_FILE_MAX_LEN + CHECK_LEN;
 
 /// Runs the decoder byte 0 picks on the rest; `None` for an empty input.
 #[must_use]
@@ -111,11 +112,11 @@ fn locator(decoder: &'static str, fixture: &mut Fixture, input: &[u8]) -> bool {
 }
 
 /// The input as the payload of a locator of a hybrid kind (C1, C2): an accepted one is exactly what
-/// the encoder writes from the three parts read, and a refused one is key loss, the class an unlock
-/// answers before it asks the chip.
+/// the encoder writes from the three parts read, with the check of the product, and a refused one is
+/// key loss, the class an unlock answers before it asks the chip.
 fn hybrid_locator(decoder: &'static str, input: &[u8]) -> bool {
     let locator = KeyLocator::new(input.to_vec());
-    let read = match HybridLocator::decode(&locator) {
+    let read = match HybridLocator::decode(&locator, locator_check) {
         Ok(read) => read,
         Err(error) => {
             check_agreement(
@@ -127,8 +128,12 @@ fn hybrid_locator(decoder: &'static str, input: &[u8]) -> bool {
         }
     };
     check_read_bound(decoder, length(input), length_of(HYBRID_PAYLOAD_MAX_LEN));
-    let written =
-        HybridLocator::encode(read.ciphertext(), read.ecdh_key_file(), read.kem_key_file());
+    let written = HybridLocator::encode(
+        read.ciphertext(),
+        read.ecdh_key_file(),
+        read.kem_key_file(),
+        locator_check,
+    );
     let Ok(written) = written else {
         breach("C1", decoder, "the encoder refuses what the decoder read");
     };
@@ -280,7 +285,8 @@ pub fn seeds() -> Vec<Vec<u8>> {
 }
 
 /// The layout of a hybrid payload, written by the harness: the shortest, one of the size of a real
-/// key, the longest, and that one with a byte after it.
+/// key, the longest, and that one with a byte after it. A mutation seldom gives a right check, so most
+/// inputs of this decoder end at the form or at the check.
 #[must_use]
 pub fn hybrid_payloads() -> [Vec<u8>; 4] {
     let longest = hybrid_payload_layout(ECDH_KEY_FILE_MAX_LEN, KEM_KEY_FILE_MAX_LEN);
@@ -295,7 +301,7 @@ pub fn hybrid_payloads() -> [Vec<u8>; 4] {
 }
 
 /// A payload with key files of these lengths: the ciphertext, then each key file after its length as
-/// two bytes, big-endian (ADR 0008 section 2.10).
+/// two bytes, big-endian, then the check (ADR 0008 section 2.10).
 fn hybrid_payload_layout(ecdh_key_file: usize, kem_key_file: usize) -> Vec<u8> {
     let mut payload = vec![0x6C; CIPHERTEXT_LEN];
     for length in [ecdh_key_file, kem_key_file] {
@@ -305,6 +311,8 @@ fn hybrid_payload_layout(ecdh_key_file: usize, kem_key_file: usize) -> Vec<u8> {
         payload.extend_from_slice(&prefix.to_be_bytes());
         payload.resize(payload.len() + length, 0x6C);
     }
+    let check = locator_check(&payload);
+    payload.extend_from_slice(&check);
     payload
 }
 

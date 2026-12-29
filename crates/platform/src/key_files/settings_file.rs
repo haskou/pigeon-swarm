@@ -175,6 +175,7 @@ fn read_file(path: &Path) -> Result<Option<Vec<u8>>, SettingsFileError> {
 #[cfg(unix)]
 fn read_as(path: &Path, user: u32) -> Result<Option<Vec<u8>>, SettingsFileError> {
     use super::descriptor::{OpenFailure, classify_open_error, judge_opened};
+    use super::refusal_error::refusal_error;
     use pigeon_fsio::key_file::open_no_follow;
 
     let mut opened = match open_no_follow(path) {
@@ -188,7 +189,7 @@ fn read_as(path: &Path, user: u32) -> Result<Option<Vec<u8>>, SettingsFileError>
         }
     };
     let facts = opened.facts().map_err(SettingsFileError::Read)?;
-    judge_opened(&opened, &facts, user).map_err(|refusal| refused(&refusal, user))?;
+    judge_opened(&opened, &facts, user).map_err(|refusal| refusal_error(path, user, refusal))?;
     read_capped(&mut opened).map(Some)
 }
 
@@ -206,25 +207,6 @@ fn read_capped(
         return Err(SettingsFileError::TooLarge);
     }
     Ok(bytes)
-}
-
-/// The error of a refusal of the descriptor judge.
-#[cfg(unix)]
-fn refused(refusal: &super::descriptor::DescriptorRefusal, user: u32) -> SettingsFileError {
-    use super::descriptor::DescriptorRefusal;
-    match refusal {
-        DescriptorRefusal::NotRegular => SettingsFileError::NotRegular,
-        DescriptorRefusal::NotOwned { owner } => SettingsFileError::NotOwned {
-            owner: *owner,
-            user,
-        },
-        DescriptorRefusal::OpenToOthers { mode } => SettingsFileError::OpenToOthers { mode: *mode },
-        DescriptorRefusal::HardLinked { links } => SettingsFileError::HardLinked { links: *links },
-        #[cfg(target_os = "macos")]
-        DescriptorRefusal::ExtendedAcl(reason) => {
-            SettingsFileError::ExtendedAcl { reason: *reason }
-        }
-    }
 }
 
 #[cfg(test)]

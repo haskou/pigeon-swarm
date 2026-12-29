@@ -4,13 +4,20 @@
 //! key, so its factor needs both results.
 //!
 //! [`HybridLocator`] is the one encoding of its locator payload:
-//! `ciphertext (1568) ‖ u16 BE length ‖ P-256 key file (1..=1024) ‖ u16 BE
-//! length ‖ ML-KEM key file (1..=5120)`, with no byte after it. The file around
-//! it (version and kind) is `pigeon-store`'s. A payload of any other shape is
-//! refused here, before a chip is asked. Bytes only: nothing here derives.
+//! `body ‖ check (32)`, where the body is `ciphertext (1568) ‖ u16 BE length ‖
+//! P-256 key file (1..=1024) ‖ u16 BE length ‖ ML-KEM key file (1..=5120)`, with
+//! no byte after the check. The file around it (version and kind) is
+//! `pigeon-store`'s. A payload of any other shape, or with another check, is
+//! refused here, before a chip is asked.
+//!
+//! The check finds damage: a changed key file can end the whole program inside
+//! the library of the chip (ADR 0008 section 2.10). It proves no origin, because
+//! anyone who can write the file can write a new check. Its hash is a
+//! [`CheckOf`] of the caller, `pigeon-crypto-primitives` in the product. Bytes
+//! only: nothing here derives or hashes.
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use super::{FactorSourceError, KeyLocator, KeyLossReason, TemporaryReason};
 
@@ -27,6 +34,11 @@ pub const HALF_LEN: usize = 32;
 pub const ECDH_KEY_FILE_MAX_LEN: usize = 1024;
 /// The largest ML-KEM-1024 key file a locator holds.
 pub const KEM_KEY_FILE_MAX_LEN: usize = 5120;
+/// Length of the check, the last bytes of a payload.
+pub const CHECK_LEN: usize = 32;
+
+/// The check of a body: every byte of the payload before the check.
+pub type CheckOf = fn(&[u8]) -> [u8; CHECK_LEN];
 
 /// The two keys a chip just made: the state that finds each one again and the
 /// ML-KEM public key to encapsulate to. No secret key byte in the clear.
@@ -49,7 +61,8 @@ pub struct HalvesWritten {
     pub kem: usize,
 }
 
-/// A locator payload of a hybrid kind, read whole and in its one encoding.
+/// A locator payload of a hybrid kind, read whole, in its one encoding and with
+/// the right check. [`HybridLocator::decode`] is the only way to one.
 #[derive(Clone, Copy)]
 pub struct HybridLocator<'a> {
     ciphertext: &'a [u8; CIPHERTEXT_LEN],
@@ -58,7 +71,7 @@ pub struct HybridLocator<'a> {
 }
 
 impl<'a> HybridLocator<'a> {
-    /// The payload of a new key.
+    /// The payload of a new key, with the check that `check_of` gives.
     ///
     /// # Errors
     ///
@@ -68,6 +81,7 @@ impl<'a> HybridLocator<'a> {
         ciphertext: &[u8; CIPHERTEXT_LEN],
         ecdh_key_file: &[u8],
         kem_key_file: &[u8],
+        check_of: CheckOf,
     ) -> Result<KeyLocator, FactorSourceError> {
         let mut payload = ciphertext.to_vec();
         for (key_file, max_len) in [
@@ -78,22 +92,31 @@ impl<'a> HybridLocator<'a> {
             payload.extend_from_slice(&length.to_be_bytes());
             payload.extend_from_slice(key_file);
         }
+        let check = check_of(&payload);
+        payload.extend_from_slice(&check);
         Ok(KeyLocator::new(payload))
     }
 
-    /// Reads the payload of `locator`.
+    /// Reads the payload of `locator`: its form first, then its check against
+    /// `check_of`.
     ///
     /// # Errors
     ///
     /// [`KeyLossReason::KeyRejected`] for every payload that
-    /// [`Self::encode`] does not write.
-    pub fn decode(locator: &'a KeyLocator) -> Result<Self, FactorSourceError> {
-        Self::read(locator.bytes()).ok_or(UNUSABLE_LOCATOR)
+    /// [`Self::encode`] with the same `check_of` does not write.
+    pub fn decode(locator: &'a KeyLocator, check_of: CheckOf) -> Result<Self, FactorSourceError> {
+        let (body, check) = split_check(locator).ok_or(UNUSABLE_LOCATOR)?;
+        let read = Self::read(body).ok_or(UNUSABLE_LOCATOR)?;
+        if check_of(body) == *check {
+            Ok(read)
+        } else {
+            Err(UNUSABLE_LOCATOR)
+        }
     }
 
-    /// The three parts of `payload`; `None` unless they are all of it.
-    fn read(payload: &'a [u8]) -> Option<Self> {
-        let (ciphertext, rest) = payload.split_first_chunk()?;
+    /// The three parts of `body`; `None` unless they are all of it.
+    fn read(body: &'a [u8]) -> Option<Self> {
+        let (ciphertext, rest) = body.split_first_chunk()?;
         let (ecdh_key_file, rest) = split_key_file(rest, ECDH_KEY_FILE_MAX_LEN)?;
         let (kem_key_file, rest) = split_key_file(rest, KEM_KEY_FILE_MAX_LEN)?;
         rest.is_empty().then_some(Self {
@@ -122,11 +145,25 @@ impl<'a> HybridLocator<'a> {
     }
 }
 
+/// Whether `locator` has the form of a hybrid payload. Its check is not looked
+/// at, so this says nothing about damage and gives no [`HybridLocator`]: enough
+/// for a removal, which asks no chip.
+pub(super) fn has_the_form(locator: &KeyLocator) -> bool {
+    split_check(locator).is_some_and(|(body, _)| HybridLocator::read(body).is_some())
+}
+
+/// The body of the payload and the check after it; `None` for a payload that is
+/// shorter than a check.
+fn split_check(locator: &KeyLocator) -> Option<(&[u8], &[u8; CHECK_LEN])> {
+    locator.bytes().split_last_chunk()
+}
+
 /// A chip that returned a key file of another size made no key this program
 /// can use.
 const FAULTY_KEY_FILE: FactorSourceError =
     FactorSourceError::Temporary(TemporaryReason::AdapterFault);
-/// A payload outside the one encoding finds no key (ADR 0008 section 2.10).
+/// A payload outside the one encoding, or a damaged one, finds no key (ADR 0008
+/// section 2.10).
 const UNUSABLE_LOCATOR: FactorSourceError = FactorSourceError::KeyLost(KeyLossReason::KeyRejected);
 
 /// The length to write before `key_file`; `None` for an empty one or one above

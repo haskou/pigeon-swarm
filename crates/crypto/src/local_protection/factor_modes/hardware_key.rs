@@ -6,7 +6,8 @@
 //!
 //! The order is fixed: every check that needs no key; for an existing root key
 //! the proving open with the password, then its database key; the chip makes one
-//! key; this crate encapsulates to the public key it returned; the locator; the
+//! key; this crate encapsulates to the public key it returned; the locator with
+//! its check; the
 //! chip is asked for the factor twice, and each time its ML-KEM half must be the
 //! encapsulated secret; the two factors must be equal; then the wrap. The caller
 //! gets the locator only with the wrap: on any error nothing is there to store.
@@ -16,13 +17,16 @@ mod fault_tests;
 #[cfg(test)]
 mod opening_tests;
 #[cfg(test)]
+mod real_chip_tests;
+#[cfg(test)]
 mod refusal_tests;
 #[cfg(test)]
 mod tests;
 
+use pigeon_crypto_primitives::factor::hybrid;
 use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_keys::kem::{KemPublicKey, ML_KEM_1024_KEY_TYPE, encapsulate};
-use pigeon_platform::keystore::hybrid::HybridLocator;
+use pigeon_platform::keystore::hybrid::{CHECK_LEN, HybridLocator};
 use pigeon_platform::keystore::{FactorSource, KeyLocator, TemporaryReason};
 
 use super::existing_root_key::open_existing_root_key;
@@ -203,6 +207,14 @@ fn check_before_a_key_is_made(
     FactorKindId::from_byte(kind.id()).ok_or(LocalProtectionError::Internal)
 }
 
+/// The check of the body of a hybrid locator payload, for a reader of such a
+/// payload outside this crate (ADR 0008 section 2.10). It finds damage and
+/// proves no origin.
+#[must_use]
+pub fn locator_check(body: &[u8]) -> [u8; CHECK_LEN] {
+    hybrid::locator_check(body)
+}
+
 /// Makes the key and its locator and proves it: the factor comes back only when
 /// the chip gave it twice from the secret encapsulated here (ADR 0008 section
 /// 2.8 rule 2). No locator the caller holds is read, so nothing is ever wrapped
@@ -218,8 +230,13 @@ fn make_key(
         .map_err(|_| temporary(TemporaryReason::AdapterFault))?;
     let (ciphertext, encapsulated) =
         encapsulate(&public, &mut AbortingRng).map_err(|_| LocalProtectionError::Internal)?;
-    let locator = HybridLocator::encode(&ciphertext, &key.ecdh_key_file, &key.kem_key_file)
-        .map_err(FactorError::from)?;
+    let locator = HybridLocator::encode(
+        &ciphertext,
+        &key.ecdh_key_file,
+        &key.kem_key_file,
+        hybrid::locator_check,
+    )
+    .map_err(FactorError::from)?;
     let factor = gated_factor(
         FactorAccess::new(source, &locator),
         environment.password_rule,

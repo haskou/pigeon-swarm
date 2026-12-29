@@ -11,7 +11,6 @@ use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::*;
 use crate::clock::tests::clock_at_millis;
-use crate::factor::test_chip::TestChip;
 use crate::kdf::cost::test_cost;
 use crate::kdf::{RamPolicy, UnlockBudget};
 use crate::local_protection::database_key::create_database_key;
@@ -50,7 +49,7 @@ pub(super) struct Stored {
 }
 
 /// The set-up of a new root key.
-pub(super) fn create_new(chip: &TestChip) -> Result<Stored, LocalProtectionError> {
+pub(super) fn create_new(chip: &dyn FactorSource) -> Result<Stored, LocalProtectionError> {
     let gate = UpgradeGate::new();
     let seed = Seed::from_provisioning(SEED).expect("canonical");
     create_with_new_hardware_key_ungated(
@@ -92,7 +91,7 @@ pub(super) fn password_only_profile() -> Profile {
 
 pub(super) fn move_onto_a_new_key(
     profile: &Profile,
-    chip: &TestChip,
+    chip: &dyn FactorSource,
 ) -> Result<ExistingRootKeyHardwareWrap, LocalProtectionError> {
     let gate = UpgradeGate::new();
     rewrap_onto_new_hardware_key_ungated(
@@ -105,7 +104,7 @@ pub(super) fn move_onto_a_new_key(
 }
 
 /// The set-up of an existing root key.
-pub(super) fn create_for_existing(chip: &TestChip) -> Result<Stored, LocalProtectionError> {
+pub(super) fn create_for_existing(chip: &dyn FactorSource) -> Result<Stored, LocalProtectionError> {
     let profile = password_only_profile();
     let moved = move_onto_a_new_key(&profile, chip)?;
     Ok(Stored {
@@ -116,7 +115,7 @@ pub(super) fn create_for_existing(chip: &TestChip) -> Result<Stored, LocalProtec
 }
 
 /// The two set-ups, by name.
-pub(super) type SetUp = fn(&TestChip) -> Result<Stored, LocalProtectionError>;
+pub(super) type SetUp = fn(&dyn FactorSource) -> Result<Stored, LocalProtectionError>;
 pub(super) const SET_UPS: [(&str, SetUp); 2] = [
     ("new root key", create_new),
     ("existing root key", create_for_existing),
@@ -126,7 +125,7 @@ pub(super) const SET_UPS: [(&str, SetUp); 2] = [
 pub(super) fn open(
     wrap: &WrappedRootKey,
     password: &str,
-    chip: &TestChip,
+    chip: &dyn FactorSource,
     locator: &KeyLocator,
 ) -> Result<RootKey, LocalProtectionError> {
     let gate = UpgradeGate::new();

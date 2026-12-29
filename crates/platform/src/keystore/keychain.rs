@@ -27,3 +27,4 @@ mod worker;
 pub(super) use self::calls::{
     available, boot_of_t1_name, create, prepare_locator, raw_output, remove,
 };
+pub(super) use self::worker::OPERATION_DEADLINE;

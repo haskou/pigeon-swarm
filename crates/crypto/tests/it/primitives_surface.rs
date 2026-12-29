@@ -118,6 +118,11 @@ const ALLOWED_PARAMETERS: &[Allowed] = &[
         reason: "the P-256 point of the kind, which the chip multiplies, never a key",
     },
     Allowed {
+        shape: "body:&[u8]",
+        only_in: Some(&["factor::hybrid::locator_check"]),
+        reason: "the bytes of a locator before its check, which is no key, no factor and no proof",
+    },
+    Allowed {
         shape: "&KemSharedSecret",
         only_in: Some(&["factor::hybrid::derive_for_creation"]),
         reason: "the encapsulated secret the ML-KEM half is compared with, no input of the derive",

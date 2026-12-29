@@ -361,7 +361,7 @@ outside 1 to 8, a name of 0 or more than 4096 bytes and a name listed twice) fro
 out; C2 bounds every accepted file by the cap of its bounded read (`KEY_FILE_MAX_LEN`, `locator_max_len` of the kind,
 `ATTEMPT_LIST_MAX_LEN`); C4 holds the reader to the locator of the key file's kind exactly when that kind
 has one, and the clean-up to refuse a list exactly when the decoder does. The payload of a hybrid kind has C1
-and C2 too: the encoder writes the same bytes from the three parts read, at most 7716 of them, and a refused
+and C2 too: the encoder writes the same bytes from the three parts read and the check of the product, at most 7748 of them, and a refused
 payload is key loss.
 
 Every breached oracle panics on the fuzzing thread and the artifact is written, as in "Crash rule"; the panic

@@ -12,7 +12,8 @@
 //! call (section 2.9 rule 1); [`FactorSource::remove`] never runs because an
 //! unlock failed (section 2.3 rule 1); a T1 item is created only under a
 //! [`RecordedAttempt`]; [`FactorSource`] is sealed (section 2.3 rule 5 (a)),
-//! and the T1 store comes only from [`os_keychain_source`]. Notes: ADR 0008
+//! the T1 store comes only from [`os_keychain_source`], and the security chip
+//! of a Mac only from [`security_chip_source`]. Notes: ADR 0008
 //! section 2.10.2, `keystore.rs`.
 
 use hybrid::{HalvesWritten, HybridKey, HybridLocator};
@@ -30,6 +31,7 @@ mod keychain;
 mod os_keychain;
 #[cfg(target_os = "linux")]
 mod secret_service;
+mod security_chip;
 mod selection;
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 mod t1_name;
@@ -43,6 +45,7 @@ pub use attempt::{Created, NameBoot, NewKey, PreparedLocator, Removal, retires_t
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use os_keychain::os_keychain_source_ungated;
 pub use os_keychain::{OsKeychainSource, boot_of_t1_name, os_keychain_source};
+pub use security_chip::{SecurityChipSource, security_chip_source};
 pub use selection::{FirstRunTier, hardware_availability, select_first_run_tier};
 
 /// The seal of [`FactorSource`] (ADR 0008 section 2.3 rule 5 (a)): `pub` in a

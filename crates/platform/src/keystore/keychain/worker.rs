@@ -18,8 +18,9 @@ use super::classify::CallFailure;
 
 /// The longest one keychain call may take.
 pub(super) const CALL_BOUND: Duration = Duration::from_secs(2);
-/// The longest one operation may take, every call included.
-pub(super) const OPERATION_DEADLINE: Duration = Duration::from_secs(10);
+/// The longest one operation may take, every call included. The security chip
+/// has the same bound (`keystore/security_chip/operations.rs`).
+pub(in crate::keystore) const OPERATION_DEADLINE: Duration = Duration::from_secs(10);
 
 /// The name of the worker thread, for the system's thread list.
 const WORKER_NAME: &str = "pigeon-keychain";

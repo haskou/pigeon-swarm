@@ -20,7 +20,7 @@ use crate::local_protection::format::KeySource;
 use crate::local_protection::protection::{ProtectionLevel, UnlockMode};
 
 const CLOSED: Option<LocalProtectionError> = Some(LocalProtectionError::WrongPasswordOrFactor);
-const KEY_REJECTED: Option<LocalProtectionError> = Some(LocalProtectionError::Factor(
+pub(super) const KEY_REJECTED: Option<LocalProtectionError> = Some(LocalProtectionError::Factor(
     FactorError::KeyLost(KeyLossReason::KeyRejected),
 ));
 
@@ -155,6 +155,35 @@ fn a_malformed_locator_at_an_unlock_never_reaches_the_chip() {
         let result = open(&stored.wrap, PASSWORD, &chip, &KeyLocator::new(bytes));
         assert_eq!(result.err(), KEY_REJECTED, "{length} bytes");
         assert_eq!(chip.calls(), (0, 0), "{length} bytes");
+    }
+}
+
+/// The locator a set-up returns is the one encoding of its parts and ends with
+/// the check of the bytes before it.
+#[test]
+fn both_set_ups_return_a_locator_with_the_check_of_its_body() {
+    for (name, set_up) in SET_UPS {
+        let stored = set_up(&TestChip::good()).expect(name);
+        let read = HybridLocator::decode(&stored.locator, locator_check);
+        assert!(read.is_ok(), "{name}");
+        let (body, check) = stored.locator.bytes().split_last_chunk().expect("a check");
+        assert_eq!(*check, locator_check(body), "{name}");
+    }
+}
+
+/// One changed bit in a file on the disk is told apart from a wrong password,
+/// and the chip never sees the damaged part.
+#[test]
+fn a_damaged_locator_at_an_unlock_is_key_loss_and_never_reaches_the_chip() {
+    let stored = create_new(&TestChip::good()).expect("a set-up");
+    let whole = stored.locator.bytes();
+    for at in [0, 1567, 1568, 1570, 1602, whole.len() - 33, whole.len() - 1] {
+        let mut bytes = whole.to_vec();
+        bytes[at] ^= 1;
+        let chip = TestChip::good();
+        let result = open(&stored.wrap, PASSWORD, &chip, &KeyLocator::new(bytes));
+        assert_eq!(result.err(), KEY_REJECTED, "byte {at}");
+        assert_eq!(chip.calls(), (0, 0), "byte {at}");
     }
 }
 

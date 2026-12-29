@@ -171,6 +171,25 @@ pub fn free_port() -> u16 {
         .port()
 }
 
+#[test]
+fn a_private_listen_address_that_the_host_does_not_have_stops_the_start_and_is_named() {
+    let place = Place::new();
+    seal(&place, &OPERATOR_KEY, NETWORK);
+    let port = free_port();
+    let listening_on = |host: &str| {
+        let listen = format!("0a=/ip4/{host}/tcp/{port}");
+        private_node(&place, &["--private-listen", &listen])
+    };
+
+    // An address of the documentation block (RFC 5737), which no host has.
+    let refusal = refuse(listening_on("192.0.2.1"));
+    let expected = format!("cannot listen on /ip4/192.0.2.1/tcp/{port}");
+    assert!(refusal.reason().contains(&expected), "{}", refusal.reason());
+
+    let log = serve(listening_on("127.0.0.1")).stop();
+    assert!(log.contains("private network listening"), "{log}");
+}
+
 /// The `/p2p/<peer-id>` part of the line that reports the private listener.
 pub fn private_peer(log: &str) -> String {
     let line = log

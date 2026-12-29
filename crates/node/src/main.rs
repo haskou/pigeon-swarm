@@ -54,7 +54,9 @@ use pigeon_node::{
     object_cli::{self, ObjectCommand},
     objects::{self, ObjectServing, ObjectStoreError},
     peer_cache::{self, PeerCache},
-    private_network::{OpenedNetwork, PrivateInstance, RunningNetworks, open_private_networks},
+    private_network::{
+        InstanceEnded, OpenedNetwork, PrivateInstance, RunningNetworks, open_private_networks,
+    },
     status::unix_now,
     status_file::remove_status,
     status_publisher::StatusPublisher,
@@ -410,6 +412,12 @@ fn private_instances(
         .collect())
 }
 
+/// Refuses the end of a run that a private network caused, `ended`: the error names the network,
+/// so the program exits with a failure that a supervisor sees.
+fn require_none_ended(ended: Option<InstanceEnded>) -> Result<(), Box<dyn std::error::Error>> {
+    ended.map_or(Ok(()), |ended| Err(ended.into()))
+}
+
 async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     config.validate()?;
     // Before anything is created: a refused invitation makes no data directory.
@@ -538,14 +546,35 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     looking_for_members.abort();
     // The node dropped its sender: the publisher removes the status file and ends.
     publishing.await?;
-    failed.map_or(Ok(()), |ended| Err(ended.into()))
+    require_none_ended(failed)
 }
 
 #[cfg(test)]
 mod tests {
     use std::error::Error as _;
 
+    use pigeon_platform::key_files::NodeInstanceName;
+
     use super::*;
+
+    #[test]
+    fn a_private_network_that_ended_is_an_error_with_its_name() {
+        let name = "0a".repeat(32);
+        let ended = InstanceEnded::ListenerClosed {
+            network: NodeInstanceName::new(&name).unwrap(),
+            reason: Some(std::io::Error::other("interface gone")),
+        };
+        let error = require_none_ended(Some(ended)).unwrap_err();
+        assert_eq!(
+            chain_text(error.as_ref()),
+            format!("the listener of the private network {name} closed: interface gone")
+        );
+    }
+
+    #[test]
+    fn a_run_that_no_private_network_ended_is_no_error() {
+        assert!(require_none_ended(None).is_ok());
+    }
 
     #[test]
     fn a_status_file_that_cannot_be_removed_names_itself_and_leaves_the_io_error_to_the_source() {

@@ -3,7 +3,13 @@
 //! them does not depend on which one ends first. Real files, opened as the node
 //! opens them; only the moment at which each thread ends is set by the test.
 
-use std::{collections::BTreeSet, fs, sync::Condvar, time::Duration};
+use std::{
+    collections::BTreeSet,
+    fs,
+    panic::{AssertUnwindSafe, catch_unwind, panic_any},
+    sync::Condvar,
+    time::Duration,
+};
 
 use super::*;
 use crate::{
@@ -68,16 +74,21 @@ struct Outcome {
     errors: Vec<String>,
 }
 
+/// What the sets of `scene` under `root` are opened with.
+fn opening<'node>(scene: &'node Scene, root: &'node Path) -> Opening<'node> {
+    Opening {
+        config: &scene.config,
+        shared: &scene.shared,
+        public: &scene.public,
+        root,
+    }
+}
+
 /// Opens the private networks of `scene`, whose threads end in `order`. The
 /// mailboxes of `too_full` do not fit their share.
 fn opened_in(scene: &Scene, order: [&str; 3], too_full: &[&str]) -> Outcome {
     let root = files::root(&scene.config.data_dir).unwrap();
-    let opening = Opening {
-        config: &scene.config,
-        shared: &scene.shared,
-        public: &scene.public,
-        root: &root,
-    };
+    let opening = opening(scene, &root);
     let networks = scene.config.private_networks().unwrap();
     let networks: Vec<_> = networks.iter().collect();
     let turns = Turns::new(order);
@@ -188,6 +199,32 @@ fn of_two_networks_that_do_not_fit_the_first_one_of_the_configuration_is_named()
         let refused = opened_in(&scene, order, &[TWO, THREE]).served.unwrap_err();
         assert!(refused.contains(&first), "{order:?}: {refused}");
     }
+}
+
+/// A panic is a fault of the program, never a damaged file: the network does not pass as a closed
+/// one beside the two that opened.
+#[test]
+fn a_panic_while_one_network_opens_is_the_panic_of_the_start_and_gives_no_set() {
+    const PANIC: &str = "a fault while the stores open";
+    let data = tempfile::tempdir().unwrap();
+    let scene = scene(data.path());
+    let root = files::root(&scene.config.data_dir).unwrap();
+    let opening = opening(&scene, &root);
+    let networks = scene.config.private_networks().unwrap();
+    let networks: Vec<_> = networks.iter().collect();
+    let open = |one: &Wanted<'_>| {
+        if one.network.id() == &id(TWO) {
+            panic_any(PANIC);
+        }
+        opening.private_set(one)
+    };
+
+    let start = AssertUnwindSafe(|| private_sets(&scene.config, &networks, open));
+    let Err(panic) = catch_unwind(start) else {
+        panic!("the start went on after the panic");
+    };
+
+    assert_eq!(panic.downcast_ref::<&str>(), Some(&PANIC));
 }
 
 /// The empty set is opened first, so a start that it stops has made no other

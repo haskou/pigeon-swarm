@@ -2,6 +2,8 @@
 //! What an account proof opens (ADR 0039 section 2.2): the set of a network, for one
 //! request of a member, and the list of his networks. Every step is counted: a refused
 //! request is looked up in memory and reads no file.
+//! And what a sweep of the intro queues closes when it finds a damaged file (ADR 0038
+//! section 2.5).
 
 use pigeon_proto::{
     directory::{ErrorCode, RecordKind},
@@ -11,6 +13,7 @@ use pigeon_proto::{
 use super::*;
 use crate::{
     directory::test_support::{Account, Device, Fixture, answer, fetch},
+    intro::wiring::INTRO_DB_FILE,
     networks::{
         Settled,
         test_support::{ABSENT, ONE, Scene, TWO, id, proof, unreadable},
@@ -30,6 +33,19 @@ fn list(networks: &[&str]) -> DirectoryResponse {
         networks: networks.iter().map(|name| id(name)).collect(),
         incomplete: false,
     }
+}
+
+/// Stores a blob, expired long ago, in the queue `queue_key` of `network`. Returns the connection.
+fn expired_blob(scene: &Scene, network: &str, queue_key: &[u8]) -> rusqlite::Connection {
+    let file = scene.set_folder(network).join(INTRO_DB_FILE);
+    let intro = rusqlite::Connection::open(file).unwrap();
+    intro
+        .execute(
+            "INSERT INTO intro_blobs (queue_key, linking, stored_at, blob) VALUES (?1, 0, 1, x'00')",
+            [queue_key],
+        )
+        .unwrap();
+    intro
 }
 
 /// What a routed request came to, and the floor of its answer.
@@ -265,4 +281,33 @@ fn the_proof_opens_only_the_requests_that_need_a_member() {
         let routed = networks.notify(&one, Some(&member), kind).unwrap();
         assert_eq!(routed.candidate().is_some(), opened, "{kind:?}");
     }
+}
+
+#[tokio::test]
+async fn a_sweep_that_finds_a_damaged_intro_file_closes_its_network_and_no_other() {
+    const EVERY: Duration = Duration::from_millis(10);
+    let scene = Scene::new();
+    let networks = scene.open();
+    expired_blob(&scene, ONE, &[7; 2]);
+    let sound = expired_blob(&scene, TWO, &[7; 32]);
+    let is_swept = || {
+        let count = "SELECT count(*) FROM intro_blobs";
+        let left: i64 = sound.query_row(count, [], |row| row.get(0)).unwrap();
+        left == 0
+    };
+
+    let sweeps = tokio::spawn(networks.expiry_sweeps(EVERY));
+    let both_swept = async {
+        while networks.served(&id(ONE)).is_some() || !is_swept() {
+            tokio::time::sleep(EVERY).await;
+        }
+    };
+    let waited = tokio::time::timeout(Duration::from_secs(20), both_swept).await;
+    sweeps.abort();
+
+    assert!(
+        waited.is_ok(),
+        "the damaged one is open, or the sound one not swept"
+    );
+    assert!(networks.served(&id(TWO)).is_some(), "the sound one closed");
 }
